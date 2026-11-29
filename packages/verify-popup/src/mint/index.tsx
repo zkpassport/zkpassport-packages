@@ -17,10 +17,11 @@ import { Resolving } from "./resolving"
 import type { ZKPassportQRCodeOptions } from "@zkpassport/ui/hosted"
 import type { ScanProgress } from "../verify/waiting"
 import { Intro } from "../verify/intro"
-import { isStalledAttempt } from "../verify/lane"
+import { codeReplaced, codeShown, type Attempts } from "../verify/lane"
 import { Scan } from "../verify/scan"
 import { useRequestUrl } from "../verify/use-request-url"
 import { Waiting } from "../verify/waiting"
+import { describePhoneError } from "../verify/phone-errors"
 import { useRequest } from "../request"
 import {
   mintInProgress,
@@ -57,8 +58,12 @@ export function CredentialFlow({ request, credential, rpHost, send }: Credential
   // nothing to retry
   if ("error" in resolved) {
     return (
-      <FlowCard name={appName} logo={request.logo} screenKey="error">
-        <ErrorScreen message={resolved.error} />
+      <FlowCard screenKey="error">
+        <ErrorScreen
+          title="This site isn’t set up yet"
+          message={`${appName} can’t save verifications on this network yet.`}
+          detail={resolved.error}
+        />
       </FlowCard>
     )
   }
@@ -112,6 +117,8 @@ export function FlowBody({
     useCredentialFlow({ request, credential, appName, chain, send })
   const switchChain = useSwitchChain()
   const disconnect = useDisconnect()
+  // Kept here because starting over rebuilds the verify step
+  const [attempts, setAttempts] = useState<Attempts>({})
 
   // Verifying costs the user real work, and a verified proof waiting to be
   // minted is lost with the window. Resolving and the endings are cheap.
@@ -125,10 +132,13 @@ export function FlowBody({
         return (
           <VerifyStep
             appName={appName}
+            logo={request.logo}
             rpHost={rpHost}
             purpose={request.purpose}
             options={step.cardOptions}
             progress={scan}
+            attempts={attempts}
+            onAttempts={setAttempts}
             onStartAgain={startOver}
             onChangeWallet={onChangeWallet}
           />
@@ -147,7 +157,10 @@ export function FlowBody({
             onSwitchChain={() => switchChain.mutate({ chainId: chain.id })}
             onMint={mint}
             onChangeWallet={() => disconnect.mutate()}
-            onStartOver={startOver}
+            onStartOver={() => {
+              setAttempts(codeReplaced(attempts, true))
+              startOver()
+            }}
             onCheckTransaction={checkTransaction}
           />
         )
@@ -166,8 +179,6 @@ export function FlowBody({
 
   return (
     <FlowCard
-      name={appName}
-      logo={request.logo}
       progress={progressSegments(step.kind, payer !== undefined, phase)}
       screenKey={step.kind}
     >
@@ -207,25 +218,35 @@ function progressSegments(
  */
 function VerifyStep({
   appName,
+  logo,
   rpHost,
   purpose,
   options,
   progress,
+  attempts,
+  onAttempts,
   onStartAgain,
   onChangeWallet,
 }: {
   appName: string
+  logo?: string
   rpHost: string
   purpose?: string
   options: ZKPassportQRCodeOptions
   progress: ScanProgress | null
+  attempts: Attempts
+  onAttempts: (attempts: Attempts) => void
   onStartAgain: () => void
   onChangeWallet?: () => void
 }) {
   const [consented, setConsented] = useState(false)
-  const [failure, setFailure] = useState<string | null>(null)
-  const [stalledAttempts, setStalledAttempts] = useState(0)
-  const codeShownAt = useRef<number | null>(null)
+  const [failure, setFailure] = useState<{
+    title?: string
+    message: string
+    detail?: string
+    retryLabel?: string
+    explained?: boolean
+  } | null>(null)
   const req = useRequest(
     {
       // The policy's domain is read from the chain, not from the opener
@@ -249,39 +270,67 @@ function VerifyStep({
       onProving: options.onGeneratingProof,
       onProof: options.onProofGenerated,
       onResult: (result) => {
-        if (!result.verified) setFailure("Your ID could not be verified. Please try again.")
+        if (!result.verified) {
+          setFailure({
+            title: "Verification didn’t finish",
+            message: "Your ID could not be verified. Try again.",
+          })
+        }
         options.onResult?.(result)
       },
       onReject: () => {
-        setFailure("The request was declined on your phone.")
+        setFailure({
+          title: "Request declined",
+          message: "You declined the request in ZKPassport. Start again if that was a mistake.",
+          retryLabel: "Start again",
+          explained: true,
+        })
         options.onReject?.()
       },
       onError: (message) => {
-        setFailure(String(message))
+        const known = describePhoneError(String(message), appName)
+        setFailure(
+          known
+            ? { title: known.title, message: known.message }
+            : {
+                title: "Verification didn’t finish",
+                message: "Something went wrong on your phone. Try again.",
+                detail: String(message),
+              },
+        )
         options.onError?.(message)
       },
     },
   )
 
   useEffect(() => {
-    codeShownAt.current = req.url ? Date.now() : null
+    if (req.url) onAttempts(codeShown(attempts))
   }, [req.url])
 
-  const link = useRequestUrl(req.url, options, stalledAttempts)
+  const link = useRequestUrl(req.url, options, attempts.stalledAttempts)
   const appClip = useContinueToAppClip(link.url, () => setConsented(true))
 
   const tryAgain = () => {
     setFailure(null)
-    if (isStalledAttempt(codeShownAt.current, Date.now())) setStalledAttempts((n) => n + 1)
+    onAttempts(codeReplaced(attempts, failure?.explained))
     req.retry()
   }
 
-  if (failure) return <ErrorScreen message={failure} onRetry={tryAgain} />
-  if (progress) return <Waiting progress={progress} onStartAgain={onStartAgain} />
+  const startAgain = () => {
+    onAttempts(codeReplaced(attempts))
+    onStartAgain()
+  }
+
+  if (failure) {
+    const { explained: _explained, ...shown } = failure
+    return <ErrorScreen {...shown} onRetry={tryAgain} />
+  }
+  if (progress) return <Waiting progress={progress} onStartAgain={startAgain} />
   if (!consented) {
     return (
       <Intro
         appName={appName}
+        logo={logo}
         query={req.query}
         purpose={purpose}
         onContinue={appClip.onContinue}

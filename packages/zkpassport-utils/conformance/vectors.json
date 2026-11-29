@@ -71,6 +71,77 @@
       "commitment": "0x260abafd2a3531d54ac6b4595a8a231bee885906858d3fa97d9dc09e8121c69e"
     },
     {
+      "name": "bind_user_address_custom_data_aztec_testnet",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "aztec_testnet",
+        "chainId": 679261766,
+        "customData": "order-42",
+        "maxLength": 509
+      },
+      "commitment": "0x0b4cce7b81e1963b13087036d0fc5ff3060d0edf45c27d6c6f747fa1e7b84977"
+    },
+    {
+      "name": "bind_custom_data_aztec_testnet",
+      "proofType": "bind",
+      "params": {
+        "chain": "aztec_testnet",
+        "chainId": 679261766,
+        "customData": "café",
+        "maxLength": 509
+      },
+      "commitment": "0x2cdf0e30c99518e409928a17887182aacccb916383502d62fbe7800adba694be"
+    },
+    {
+      "name": "bind_user_address_custom_data_ethereum",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "ethereum",
+        "chainId": 1,
+        "customData": "order-42",
+        "maxLength": 509
+      },
+      "commitment": "0x1ff84abadecca8ab2811fea5e979734569706e228c21582c527e1dfa45fb544d"
+    },
+    {
+      "name": "bind_user_address_custom_data_base",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "base",
+        "chainId": 8453,
+        "customData": "order-42",
+        "maxLength": 509
+      },
+      "commitment": "0x22dab7bbdf2eb10510bd1382dab54f9a566bc6aa2ae63edc3462d1b742368b96"
+    },
+    {
+      "name": "bind_user_address_custom_data_ethereum_sepolia",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "ethereum_sepolia",
+        "chainId": 11155111,
+        "customData": "order-42",
+        "maxLength": 509
+      },
+      "commitment": "0x1884cc45d47980a6cde8b675f53880939e37bf4cae2940f3aa3567b267337e7f"
+    },
+    {
+      "name": "bind_user_address_longest_custom_data_aztec_testnet",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "aztec_testnet",
+        "chainId": 679261766,
+        "customData": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "maxLength": 509
+      },
+      "commitment": "0x2cd32cda22a96a1553abdf79c0719ed6466eb38d9d69c882779fa8f921a27b07"
+    },
+    {
       "name": "nationality_in_fra_deu_ita",
       "proofType": "nationality_inclusion",
       "params": { "countries": ["FRA", "DEU", "ITA"] },
@@ -144,6 +215,32 @@
         "revocationRoot": "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
       },
       "commitment": "0x1ec0db9cde1f07c72a2fb5ce008c18bd9ad150477fef05665aba7e09bb5dfa11"
+    },
+    {
+      "name": "attested_id_ios",
+      "proofType": "attested_id",
+      "params": {
+        "rootKeyLeaf": "0x2532418a107c5306fa8308c22255792cf77e4a290cbce8a840a642a3e591340b",
+        "environment": 1,
+        "appIdHash": "0x1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b",
+        "integrityPublicKeyHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "facematchMode": 2,
+        "revocationRoot": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "commitment": "0x278a2c9e6cce77d0b89a9e961c6b4f2d154155c78585dc951bd11c61abe674f3"
+    },
+    {
+      "name": "attested_id_android",
+      "proofType": "attested_id",
+      "params": {
+        "rootKeyLeaf": "0x16700a2d9168a194fc85f237af5829b5a2be05b8ae8ac4879ada34cf54a9c211",
+        "environment": 1,
+        "appIdHash": "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
+        "integrityPublicKeyHash": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
+        "facematchMode": 2,
+        "revocationRoot": "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
+      },
+      "commitment": "0x2c1191ed307fa5424b06b511082cf6df074c3777c0cb04b15cea10a9c19fc4be"
     }
   ]
 }

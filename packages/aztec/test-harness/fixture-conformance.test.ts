@@ -40,11 +40,19 @@ const namedVector = (name: string) => vectors.vectors.find((v) => v.name === nam
 test("every constant in fixtures.nr is checked here", () => {
   expect(Object.keys(anchors).sort()).toEqual([
     "AGE_18_COMMITMENT",
+    "ATTESTED_ID_ANDROID_COMMITMENT",
+    "ATTESTED_ID_IOS_COMMITMENT",
     "BIND_ACCOUNT",
     "BIND_BASE_COMMITMENT",
     "BIND_COMMITMENT",
+    "BIND_CUSTOM_DATA_BASE_COMMITMENT",
+    "BIND_CUSTOM_DATA_COMMITMENT",
+    "BIND_CUSTOM_DATA_ETHEREUM_COMMITMENT",
+    "BIND_CUSTOM_DATA_ETHEREUM_SEPOLIA_COMMITMENT",
+    "BIND_CUSTOM_DATA_WITHOUT_ACCOUNT_COMMITMENT",
     "BIND_ETHEREUM_COMMITMENT",
     "BIND_ETHEREUM_SEPOLIA_COMMITMENT",
+    "BIND_LONGEST_CUSTOM_DATA_COMMITMENT",
     "BIRTHDATE_COMMITMENT",
     "DISCLOSE_COMMITMENT",
     "EXPIRY_DATE_COMMITMENT",
@@ -84,6 +92,8 @@ test.each([
   ["FACE_MATCH_IOS_STRICT_COMMITMENT", "facematch_ios_strict"],
   ["FACE_MATCH_IOS_APP_CLIP_REGULAR_COMMITMENT", "facematch_ios_app_clip_regular"],
   ["FACE_MATCH_ANDROID_STRICT_COMMITMENT", "facematch_android_strict"],
+  ["ATTESTED_ID_IOS_COMMITMENT", "attested_id_ios"],
+  ["ATTESTED_ID_ANDROID_COMMITMENT", "attested_id_android"],
 ])("%s matches the published %s vector", (anchor, name) => {
   expect(hex(anchor)).toBe(namedVector(name).commitment)
 })
@@ -168,6 +178,27 @@ test.each([
   expect(hex(anchor)).toBe(namedVector(name).commitment)
 })
 
+// Custom data, after chain ids of each length and without an account
+test.each([
+  ["BIND_CUSTOM_DATA_COMMITMENT", "bind_user_address_custom_data_aztec_testnet"],
+  ["BIND_CUSTOM_DATA_ETHEREUM_COMMITMENT", "bind_user_address_custom_data_ethereum"],
+  ["BIND_CUSTOM_DATA_BASE_COMMITMENT", "bind_user_address_custom_data_base"],
+  [
+    "BIND_CUSTOM_DATA_ETHEREUM_SEPOLIA_COMMITMENT",
+    "bind_user_address_custom_data_ethereum_sepolia",
+  ],
+  ["BIND_LONGEST_CUSTOM_DATA_COMMITMENT", "bind_user_address_longest_custom_data_aztec_testnet"],
+])("%s matches the published %s vector", (anchor, name) => {
+  expect(namedVector(name).params.userAddress).toBe(hex("BIND_ACCOUNT"))
+  expect(hex(anchor)).toBe(namedVector(name).commitment)
+})
+
+test("BIND_CUSTOM_DATA_WITHOUT_ACCOUNT_COMMITMENT matches the published vector without an address", () => {
+  const { params, commitment } = namedVector("bind_custom_data_aztec_testnet")
+  expect("userAddress" in params).toBe(false)
+  expect(hex("BIND_CUSTOM_DATA_WITHOUT_ACCOUNT_COMMITMENT")).toBe(commitment)
+})
+
 test("FIXTURE_PUBLIC_INPUTS matches the disclose fixture's public inputs", () => {
   const pis = anchors.FIXTURE_PUBLIC_INPUTS
   expect(Array.isArray(pis)).toBe(true)
@@ -191,8 +222,23 @@ test("the age fixture's param commitments are the age anchor and its bind commit
   expect(params.toSorted()).toEqual(expected.toSorted())
 })
 
-test("the age fixture is bound to the BIND_ACCOUNT anchor", () => {
-  expect(BigInt(ageFixture.bindAddress)).toBe(BigInt(anchors.BIND_ACCOUNT as string))
+// An Aztec address is the x coordinate of a Grumpkin point (y^2 = x^3 - 17), and a note can only be
+// encrypted to an address that is one
+test("the age fixture is bound to a valid Aztec address", () => {
+  const p = 21888242871839275222246405745257275088548364400416034343698204186575808495617n
+  const pow = (base: bigint, exponent: bigint): bigint => {
+    let result = 1n
+    for (let b = base % p, e = exponent; e > 0n; e >>= 1n, b = (b * b) % p) {
+      if (e & 1n) {
+        result = (result * b) % p
+      }
+    }
+    return result
+  }
+
+  const x = BigInt(ageFixture.bindAddress)
+  const ySquared = (((x * x) % p) * x - 17n + p) % p
+  expect(pow(ySquared, (p - 1n) / 2n)).toBe(1n)
 })
 
 test("proof fixtures were generated from the pinned circuits commit", () => {
