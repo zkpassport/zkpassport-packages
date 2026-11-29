@@ -323,11 +323,12 @@ let verified = verify_device_attested_proof_for_user(self.context, self.msg_send
    window before that date. Apps that need recent screening set a short `validity_period`.
    An Android face match's revocation root is the exception: as on L1, it must be accepted when
    the transaction lands, not at the proof's date.
-9. **Face matches and device attestations are checked against attestation keys and app ids pinned
-   in the library.** `zkpassport::app_attest` holds the L1 verifier's `AppAttest` constants, which
-   `test-harness/fixture-conformance.test.ts` holds it to. The registry only checks an Android
-   attestation's revocation root. A new ZKPassport app or attestation root key takes a library
-   update, as it takes a verifier update on L1.
+9. **Face matches are checked against attestation keys and app ids pinned in the library.**
+   `zkpassport::app_attest` holds the L1 verifier's `AppAttest` constants: it is generated from
+   that library by `test-harness/generate-app-attest.ts`, and
+   `test-harness/fixture-conformance.test.ts` fails while it is stale. The registry only checks
+   an Android face match's revocation root. A new ZKPassport app or attestation root key takes a
+   library update, as it takes a verifier update on L1.
 10. **A camera read is attested by ZKPassport's app, not signed by the document's issuer.** Tier 2
     trusts the app and the platform's attestation that it read the document's printed data and
     matched its holder's face; nothing chains to the issuing state. An app that needs issuer-signed
