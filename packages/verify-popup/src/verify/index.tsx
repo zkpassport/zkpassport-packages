@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import type { QueryBuilderResult } from "@zkpassport/sdk"
 import type { PopupConfigureMessage } from "@zkpassport/sdk/popup"
+import { describeQuery, isMobileLike } from "@zkpassport/ui/hosted"
 
 import type { OutgoingEvent } from "../app"
 import { FlowCard } from "../shared/flow-card"
@@ -11,12 +12,12 @@ import { ErrorScreen } from "../shared/error"
 import { resolveTrustedDomain } from "../shared/trusted-domain"
 import { useRequest } from "../request"
 import { readSession, updateSession, type Session } from "../session"
-import { Intro } from "./intro"
-import { isStalledAttempt } from "./lane"
+import { Intro, IntroAsks } from "./intro"
+import { codeReplaced, codeShown, type Attempts } from "./lane"
 import { describePhoneError } from "./phone-errors"
 import { Scan } from "./scan"
 import { useRequestUrl } from "./use-request-url"
-import { Waiting, withProof, type ScanProgress } from "./waiting"
+import { Waiting, withProof, type PhoneState, type ScanProgress } from "./waiting"
 
 /** A rejected promise on `success` keeps the result from being shown as verified. */
 export type SendEvent = (message: OutgoingEvent) => void | Promise<void>
@@ -32,7 +33,15 @@ type VerifyFlowProps = {
 
 type DomainResolution = { domain: string } | { error: string } | null
 
-type Failure = { title?: string; message: string; keepsBridge?: boolean; explained?: boolean }
+type Failure = {
+  title?: string
+  message: string
+  // The raw reason, kept for a bug report but folded away from the explanation
+  detail?: string
+  retryLabel?: string
+  keepsBridge?: boolean
+  explained?: boolean
+}
 
 /**
  * Settles which domain the request is made under before anything is sent to the bridge: the
@@ -64,16 +73,27 @@ export function VerifyFlow({ request, query, rpHost, session, send }: VerifyFlow
 
   if (resolution && "error" in resolution) {
     return (
-      <FlowCard name={appName} logo={request.logo} screenKey="error">
-        <ErrorScreen message={resolution.error} onRetry={() => setAttempt((n) => n + 1)} />
+      <FlowCard screenKey="error">
+        <ErrorScreen
+          title="This site isn’t set up yet"
+          message={`${appName} can’t use ZKPassport verification from this page yet.`}
+          detail={resolution.error}
+          onRetry={() => setAttempt((n) => n + 1)}
+        />
       </FlowCard>
     )
   }
 
   if (!resolution) {
     return (
-      <FlowCard name={appName} logo={request.logo} screenKey="intro">
-        <Intro appName={appName} query={null} purpose={request.purpose} onContinue={() => {}} />
+      <FlowCard screenKey="intro">
+        <Intro
+          appName={appName}
+          logo={request.logo}
+          query={null}
+          purpose={request.purpose}
+          onContinue={() => {}}
+        />
       </FlowCard>
     )
   }
@@ -84,7 +104,6 @@ export function VerifyFlow({ request, query, rpHost, session, send }: VerifyFlow
       request={request}
       query={query}
       appName={appName}
-      logo={request.logo}
       session={session}
       send={send}
     />
@@ -96,7 +115,6 @@ type VerifyRequestProps = {
   request: PopupConfigureMessage["request"]
   query: PopupConfigureMessage["query"]
   appName: string
-  logo?: string
   session: Session
   send: SendEvent
   onRequestCreated?: (
@@ -110,29 +128,32 @@ export function VerifyRequest({
   request,
   query,
   appName,
-  logo,
   session,
   send,
   onRequestCreated,
 }: VerifyRequestProps) {
   // Coming back to this page should not ask for anything the user has already done
-  const [consented, setConsented] = useState(session.resumed)
+  const [consented, setConsented] = useState(() => session.resumed || isMobileLike())
   // A dashboard policy arrives as {}: the real checks come back from the SDK
   const hasQuery = Object.keys(query ?? {}).length > 0
   const [scan, setScan] = useState<ScanProgress | null>(() => progressSoFar(session))
+  const [phone, setPhone] = useState<PhoneState>(() =>
+    scan !== null && session.resumed && readSession(session)?.keyPair ? "checking" : null,
+  )
   const [verified, setVerified] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
-  const [stalledAttempts, setStalledAttempts] = useState(
-    () => readSession(session)?.stalledAttempts ?? 0,
-  )
+  const [attempts, setAttempts] = useState<Attempts>(() => {
+    const stored = readSession(session)
+    return { codeOnScreen: stored?.codeOnScreen, stalledAttempts: stored?.stalledAttempts }
+  })
 
-  const codeShownAt = useRef<number | null>(null)
-
-  const countStalledAttempt = () => {
-    if (!isStalledAttempt(codeShownAt.current, Date.now())) return
-    const next = stalledAttempts + 1
-    setStalledAttempts(next)
-    updateSession(session, { stalledAttempts: next })
+  const recordAttempts = (next: Attempts) => {
+    if (next === attempts) return
+    setAttempts(next)
+    updateSession(session, {
+      codeOnScreen: next.codeOnScreen,
+      stalledAttempts: next.stalledAttempts,
+    })
   }
 
   const failWith = (reason: Failure) => {
@@ -149,8 +170,9 @@ export function VerifyRequest({
   const startAgain = () => {
     setFailure(null)
     setScan(null)
+    setPhone(null)
     updateSession(session, { stage: undefined })
-    countStalledAttempt()
+    recordAttempts(codeReplaced(attempts))
     req.retry()
   }
 
@@ -183,7 +205,12 @@ export function VerifyRequest({
           .then(() => setVerified(true), failFrom)
       },
       onReject: () => {
-        failWith({ message: "The request was declined on your phone.", explained: true })
+        failWith({
+          title: "Request declined",
+          message: "You declined the request in ZKPassport. Start again if that was a mistake.",
+          retryLabel: "Start again",
+          explained: true,
+        })
         send({ type: "rejected" })
       },
       onError: (message) => {
@@ -191,26 +218,38 @@ export function VerifyRequest({
         failWith(
           known
             ? { title: known.title, message: known.message, explained: true }
-            : { message: String(message) },
+            : {
+                title: "Verification didn’t finish",
+                message: "Something went wrong on your phone. Try again.",
+                detail: String(message),
+              },
         )
         send({ type: "error", message: String(message), code: known?.code })
       },
       onConnectionLost: () => {
-        failWith({ message: "The connection to your phone was lost.", keepsBridge: true })
+        failWith({
+          title: "Lost connection to your phone",
+          message: "Check your phone is online, then reconnect.",
+          keepsBridge: true,
+        })
       },
+      onPhoneConnected: (connected) =>
+        setPhone((current) => (current === null ? null : connected ? "connected" : "gone")),
     },
   )
 
   useEffect(() => {
-    codeShownAt.current = req.url ? Date.now() : null
+    if (req.url) recordAttempts(codeShown(attempts))
   }, [req.url])
 
   // From the moment the request is live: closing drops the bridge, and once the
   // phone has joined it also throws away work in progress
   useConfirmClose(!verified && !failure)
 
-  const link = useRequestUrl(req.url, request, stalledAttempts)
+  const link = useRequestUrl(req.url, request, attempts.stalledAttempts)
   const appClip = useContinueToAppClip(link.url, () => setConsented(true))
+
+  const askedQuery = req.query ?? (hasQuery ? query : null)
 
   const screen = (() => {
     if (verified) return "done"
@@ -226,23 +265,26 @@ export function VerifyRequest({
     const explained = failure?.explained
     setFailure(null)
     if (keepsBridge) return req.resume()
-    if (!explained) countStalledAttempt()
+    recordAttempts(codeReplaced(attempts, explained))
     req.retry()
   }
 
   return (
-    <FlowCard name={appName} logo={logo} screenKey={screen}>
+    <FlowCard screenKey={screen}>
       {screen === "done" ? <Done outcome={{ kind: "verified" }} appName={appName} /> : null}
       {screen === "error" && failure ? (
         <ErrorScreen
           title={failure.title}
           message={failure.message}
+          detail={failure.detail}
           onRetry={tryAgain}
-          retryLabel={failure.keepsBridge ? "Reconnect" : undefined}
+          retryLabel={failure.keepsBridge ? "Reconnect" : failure.retryLabel}
           onStartOver={failure.keepsBridge ? startAgain : undefined}
         />
       ) : null}
-      {screen === "waiting" && scan ? <Waiting progress={scan} onStartAgain={startAgain} /> : null}
+      {screen === "waiting" && scan ? (
+        <Waiting progress={scan} onStartAgain={startAgain} phone={phone} requestUrl={link.url} />
+      ) : null}
       {screen === "scan" ? (
         <Scan
           state={req.state}
@@ -250,12 +292,22 @@ export function VerifyRequest({
           qrSvg={link.qrSvg}
           onNewCode={startAgain}
           appClipOpened={appClip.appClipOpened}
+          sessionId={session.id}
+          asks={
+            <IntroAsks
+              appName={appName}
+              logo={request.logo}
+              items={askedQuery ? describeQuery(askedQuery) : null}
+              purpose={request.purpose}
+            />
+          }
         />
       ) : null}
       {screen === "intro" ? (
         <Intro
           appName={appName}
-          query={req.query ?? (hasQuery ? query : null)}
+          logo={request.logo}
+          query={askedQuery}
           purpose={request.purpose}
           onContinue={appClip.onContinue}
         />

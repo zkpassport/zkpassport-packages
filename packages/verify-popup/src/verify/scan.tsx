@@ -1,12 +1,19 @@
-import { useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { copyRequestForInstall } from "@zkpassport/ui/app-link"
 import { isInAppBrowser, isMobileLike } from "@zkpassport/ui/hosted"
 
 import { ICON_ZKP_MARK } from "../shared/icons"
-import { Heading, Main, Primary } from "../shared/controls"
-import { LinkActions } from "../shared/link-actions"
-import { StoreBadges } from "../shared/store-badges"
-import { useOpenApp } from "../shared/use-open-app"
+import { FootLinks, Heading, LockLine, Main, Primary } from "../shared/controls"
+import { CopyLink, LinkActions } from "../shared/link-actions"
+import { StoreBadges, storeUrlFor } from "../shared/store-badges"
+import {
+  canOpenAppClip,
+  isOnAppClipPage,
+  openAppClipPage,
+  useOpenApp,
+} from "../shared/use-open-app"
 import type { RequestState } from "../request"
+import { isAppClipLane } from "./lane"
 
 export function Scan({
   state,
@@ -14,12 +21,16 @@ export function Scan({
   qrSvg,
   onNewCode,
   appClipOpened,
+  sessionId,
+  asks,
 }: {
   state: RequestState
   url: string | null
   qrSvg: string | null
   onNewCode?: () => void
   appClipOpened?: boolean
+  sessionId?: string
+  asks?: ReactNode
 }) {
   const [qrRevealed, setQrRevealed] = useState(false)
   const [mobile] = useState(isMobileLike)
@@ -30,6 +41,8 @@ export function Scan({
         key={url ?? "preparing"}
         requestUrl={url}
         appClipOpened={appClipOpened}
+        sessionId={sessionId}
+        asks={asks}
         onRevealQr={() => setQrRevealed(true)}
         onStartAgain={onNewCode}
       />
@@ -39,12 +52,10 @@ export function Scan({
   return (
     <div className="flow-body">
       <Main>
-        <Heading title={mobile ? "Scan from another device" : "Continue on your phone"} />
-        <p className="flow-lede">
-          {mobile
-            ? "Open the camera on another phone and scan this code. Your ID is read on that phone, not this one."
-            : "Scan this code with your phone’s camera to continue."}
-        </p>
+        <Heading
+          title={mobile ? "Scan from another phone" : "Scan with your phone"}
+          hint={mobile ? undefined : "Continue on your iPhone or Android phone"}
+        />
         <div className="scan-slot" data-state={state}>
           <div className="scan-skeleton" />
           <div
@@ -55,18 +66,23 @@ export function Scan({
             <div className="scan-mark" dangerouslySetInnerHTML={{ __html: ICON_ZKP_MARK }} />
           ) : null}
         </div>
+        <div className="scan-foot">
+          <LockLine>Your ID never leaves your phone</LockLine>
+        </div>
+      </Main>
+      <FootLinks>
+        {url ? <CopyLink url={url} /> : null}
         {mobile ? (
           <button type="button" className="scan-reveal" onClick={() => setQrRevealed(false)}>
-            Open the ZKPassport app instead
+            Open ZKPassport on this phone instead
           </button>
         ) : null}
-        <Fallback url={url} />
         {url && onNewCode ? (
           <button type="button" className="scan-reveal" onClick={onNewCode}>
             Having trouble? Get a new code
           </button>
         ) : null}
-      </Main>
+      </FootLinks>
     </div>
   )
 }
@@ -74,11 +90,15 @@ export function Scan({
 function ContinueInApp({
   requestUrl,
   appClipOpened,
+  sessionId,
+  asks,
   onRevealQr,
   onStartAgain,
 }: {
   requestUrl: string | null
   appClipOpened?: boolean
+  sessionId?: string
+  asks?: ReactNode
   onRevealQr: () => void
   onStartAgain?: () => void
 }) {
@@ -88,98 +108,153 @@ function ContinueInApp({
   const { openState, openApp } = useOpenApp(requestUrl, {
     probe: !inAppBrowser,
     opened: appClipOpened,
+    sessionId,
   })
   const opening = openState === "opening"
   const handedOff = openState === "opened"
+  const appNotFound = openState === "nothing-opened"
+  // Where no App Clip can open, Continue leads to a page about the app first, so a tap never
+  // fires the app link at a phone that may not have the app
+  const [onAppPage, setOnAppPage] = useState(false)
+  // The App Clip link opens ZKPassport on an iPhone without installing first. Whether the clip can
+  // read this ID is only known once it has the ID, so nothing here promises it can
+  const appClip = isAppClipLane(requestUrl)
+  // The page iOS shows the App Clip banner and card on, so it is the app page from the start
+  const [onAppClipPage] = useState(isOnAppClipPage)
+  // A tap on Open ZKPassport that finds no app goes on to the store, with the request copied
+  // during the tap for the app to pick up after the install
+  const storeOnMiss = useRef(false)
+  useEffect(() => {
+    if (!appNotFound || !storeOnMiss.current) return
+    storeOnMiss.current = false
+    const storeUrl = storeUrlFor(requestUrl)
+    if (storeUrl) window.location.assign(storeUrl)
+  }, [appNotFound, requestUrl])
+  const openOrInstall = () => {
+    copyRequestForInstall(requestUrl)
+    storeOnMiss.current = true
+    openApp()
+  }
+
+  const anotherPhone = (
+    <button type="button" className="scan-reveal" onClick={onRevealQr}>
+      Use another phone instead
+    </button>
+  )
+  const escape =
+    inAppBrowser && requestUrl ? (
+      <div className="scan-escape">
+        <p className="scan-sub">
+          This app&rsquo;s built-in browser can&rsquo;t reach ZKPassport. Open this link in your
+          browser instead.
+        </p>
+        <LinkActions url={requestUrl} />
+      </div>
+    ) : null
+
+  if (handedOff) {
+    return (
+      <div className="flow-body">
+        <Main>
+          <Heading title="Approve in ZKPassport" />
+          <p className="flow-lede">Slide to verify in the app. This page carries on by itself.</p>
+          {/* Still offered once the app seems to have opened, so a probe that wrongly concludes it
+              did costs the user nothing */}
+          {appClip ? null : (
+            <div className="scan-hero">
+              <div className="scan-install">
+                <p className="scan-sub">Don&rsquo;t have the app yet?</p>
+                <StoreBadges requestUrl={requestUrl} />
+              </div>
+            </div>
+          )}
+        </Main>
+        <FootLinks>
+          <button type="button" className="scan-reveal" onClick={openApp}>
+            Open ZKPassport again
+          </button>
+          {onStartAgain ? (
+            <button type="button" className="scan-reveal" onClick={onStartAgain}>
+              Having trouble? Start again
+            </button>
+          ) : null}
+          {anotherPhone}
+        </FootLinks>
+      </div>
+    )
+  }
+
+  if (onAppClipPage || onAppPage || appNotFound) {
+    const clipPrompt = onAppClipPage && !appNotFound
+    return (
+      <div className="flow-body">
+        <Main>
+          <Heading title="Verify with the ZKPassport app" lock="Your ID never leaves your phone" />
+          <div className="scan-store" role={appNotFound ? "status" : undefined}>
+            <p className="flow-lede">
+              {appNotFound ? (
+                "ZKPassport isn’t on this phone yet. Get it, then open it here."
+              ) : clipPrompt ? (
+                <>
+                  Tap <strong>Open</strong> in the banner above, or <strong>Open App Clip</strong>{" "}
+                  on the card.
+                </>
+              ) : (
+                "Get the free app to continue."
+              )}
+            </p>
+            {clipPrompt ? <p className="scan-sub">No banner? Get the ZKPassport app.</p> : null}
+            <StoreBadges requestUrl={requestUrl} />
+          </div>
+          <div className="scan-hero">
+            {clipPrompt && requestUrl ? (
+              <button
+                type="button"
+                className="scan-reveal"
+                onClick={() => openAppClipPage(requestUrl)}
+              >
+                Show the banner again
+              </button>
+            ) : null}
+            {anotherPhone}
+            <p className="scan-sub">Already have the app?</p>
+            <Primary busy={opening} forward onClick={openOrInstall}>
+              {opening ? "Opening…" : "Open ZKPassport"}
+            </Primary>
+            {escape}
+          </div>
+        </Main>
+      </div>
+    )
+  }
+
+  const onContinue = () => {
+    if (requestUrl && canOpenAppClip(requestUrl)) openApp()
+    else setOnAppPage(true)
+  }
 
   return (
     <div className="flow-body">
       <Main>
-        <Heading title={handedOff ? "Check your phone" : "Continue in the app"} />
-        <p className="flow-lede">
-          {handedOff
-            ? "Approve the request in the ZKPassport app. This page carries on by itself."
-            : "Open the ZKPassport app to scan your ID. Your ID is read on your phone and never sent to a server."}
-        </p>
-        <div className="scan-hero" data-state={openState}>
-          {handedOff ? (
-            <>
-              <button type="button" className="scan-reveal" onClick={openApp}>
-                Open the app again
-              </button>
-              {onStartAgain ? (
-                <button type="button" className="scan-reveal" onClick={onStartAgain}>
-                  Having trouble? Start again
-                </button>
-              ) : null}
-            </>
-          ) : requestUrl ? (
-            <Primary busy={opening} onClick={openApp}>
-              {opening ? "Opening…" : "Open ZKPassport App"}
+        <Heading
+          title={asks ? "Verify your identity privately" : "Continue on this phone"}
+          lock="Your ID never leaves your phone"
+        />
+        {asks}
+        <div className="scan-hero">
+          {anotherPhone}
+          {requestUrl ? (
+            <Primary busy={opening} forward onClick={onContinue}>
+              {opening ? "Opening…" : "Continue"}
             </Primary>
           ) : (
             <span className="flow-primary" aria-disabled="true">
               Preparing…
             </span>
           )}
-          {inAppBrowser && requestUrl ? (
-            <div className="scan-escape">
-              <p className="scan-fallback-hint">
-                This app&rsquo;s built-in browser can&rsquo;t reach ZKPassport. Open this link in
-                your browser instead.
-              </p>
-              <LinkActions url={requestUrl} />
-            </div>
-          ) : null}
-          {handedOff ? null : (
-            <InstallOptions requestUrl={requestUrl} appNotFound={openState === "nothing-opened"} />
-          )}
-          <button type="button" className="scan-reveal" onClick={onRevealQr}>
-            Scan a QR code with another device instead
-          </button>
+          {escape}
         </div>
       </Main>
-    </div>
-  )
-}
-
-// Always on screen, so a probe that wrongly concludes the app is missing costs the user nothing
-function InstallOptions({
-  requestUrl,
-  appNotFound,
-}: {
-  requestUrl: string | null
-  appNotFound: boolean
-}) {
-  return (
-    <div className="scan-install">
-      <p className="scan-install-title" role={appNotFound ? "status" : undefined}>
-        {appNotFound ? "App not found" : "Don’t have the app yet?"}
-      </p>
-      <p className="scan-install-note">
-        {appNotFound
-          ? "Install the ZKPassport app, then tap Open again. It reads the chip in your passport or ID card, and that data never leaves your phone."
-          : "Verification happens in the ZKPassport app: it reads the chip in your passport or ID card, and that data never leaves your phone. Free on iOS and Android."}
-      </p>
-      <StoreBadges requestUrl={requestUrl} />
-    </div>
-  )
-}
-
-function Fallback({ url }: { url: string | null }) {
-  const [failed, setFailed] = useState(false)
-
-  if (!url) return null
-
-  return (
-    <div className="scan-fallback">
-      <p className="scan-fallback-label">Can&rsquo;t scan the code?</p>
-      <LinkActions url={url} onCopyFailedChange={setFailed} />
-      <p className="scan-fallback-hint" role={failed ? "alert" : undefined}>
-        {failed
-          ? "Couldn’t reach the clipboard. Select the QR code and use your browser’s share menu."
-          : "Send the link to your phone and open it there."}
-      </p>
     </div>
   )
 }

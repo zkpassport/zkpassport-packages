@@ -11,9 +11,10 @@ Example Aztec contracts that use them, and an end-to-end test on a local Aztec n
 [zkpassport/aztec-examples](https://github.com/zkpassport/aztec-examples).
 
 The verifier accepts outer proofs of ZKPassport circuits 0.23.x made with `bb` 6.0.0, the version the
-Aztec 6.0.0 protocol runs. It only accepts proofs of a passport or ID card read from its chip
-(verification method 100). Proofs of other documents, such as Aadhaar or a device-attested camera
-read, need checks that the L1 verifier runs and this library does not, so it rejects them.
+Aztec 6.0.0 protocol runs: proofs of a passport or ID card read from its chip (verification method
+100, tier 1) with `verify_zkpassport_proof`, and of an ID read by the camera of ZKPassport's app and
+attested by the device (methods 200 and 201, tier 2) with `verify_device_attested_proof`. Proofs of
+other documents, such as Aadhaar (101), come from other outer circuits, which it doesn't verify yet.
 
 ## Workspace Layout
 
@@ -23,8 +24,8 @@ already supplies it: `registry_contract/`, `verifier/`, and `core/` for the `zkp
 | Package | Type | Purpose | Key dependencies |
 |---|---|---|---|
 | `zkpassport_registry_contract` | `contract` | The registry. Roles (`admin`/`operator`) are plain `PublicMutable`, writes take effect instantly. Everything else: `paused`, per-registry root sets (certificate/circuit/sanctions/Android attestation revocation) with validity windows and revocation, version-accepted VK sets, and the OPRF pubkey hash, is `DelayedPublicMutable` (24h delay). Exposes `update_root` (operator), policy setters (admin or operator), and private view functions (`assert_proof_valid`, `assert_sanctions_root_valid`, `assert_attestation_revocation_root_accepted`, `assert_root_valid_at_timestamp`) that verifiers can bind to. | `aztec` (git, tag `v6.0.0`) |
-| `zkpassport` | `lib` | Pure, no-`aztec`-dependency core: outer-proof recursion (`verify_outer_proof_core`), public-input parsing, the circuits-version encoding and policy (`version.nr`), ZKPassport's app ids and the attestation root keys a face match is checked against (`app_attest.nr`, the L1 verifier's `AppAttest` constants), a face match's parameters, the parser for their capsule payload and the L1 verifier's policy for them (`face_match.nr`), and commitment wrappers (`age_commitment`, `disclose_commitment`, `sanctions_commitment`, `bind_commitment`, `birthdate_commitment`, `expiry_date_commitment`, `nationality_inclusion_commitment`, `nationality_exclusion_commitment`, `issuing_country_inclusion_commitment`, `issuing_country_exclusion_commitment`) over the ZKPassport circuits' own Noir libs, and `face_match_commitment`, which computes the circuits 0.23.0 face match commitment itself. | `bb_proof_verification` (git, tag `v6.0.0`), `poseidon` (git, tag `v0.3.0`), plus the ZKPassport `circuits` commitment libs (git, tag `noir-v1.0.0`) — see Pins below |
-| `zkpassport_aztec_verifier` | `lib` | The glue Aztec apps actually depend on: re-exports `zkpassport`'s `app_attest`, `commitments`, `constants`, `disclosed_data`, `face_match` and `version`, and adds `query.nr` — `Query`, what a proof must show — and `verify.nr` — `ServiceConfig`, `scope_hash`, `verify_zkpassport_proof` (which also loads and checks the disclose, sanctions and face match payloads) with a `_with_registry` variant, `VerifiedProof` with a reader per disclosed field, and `emit_uniqueness_nullifier` and `emit_custom_uniqueness_nullifier`. This is the only crate consumer contracts should import. | `aztec`, `poseidon`, `zkpassport` (path), `zkpassport_registry_contract` (path) |
+| `zkpassport` | `lib` | Pure, no-`aztec`-dependency core: outer-proof recursion (`verify_outer_proof_core`), public-input parsing, the circuits-version encoding and policy (`version.nr`), ZKPassport's app ids and the attestation root keys a face match is checked against (`app_attest.nr`, the L1 verifier's `AppAttest` constants), a face match's parameters, the parser for their capsule payload and the L1 verifier's policies for them as a face match and as a device attestation (`face_match.nr`), and commitment wrappers (`age_commitment`, `disclose_commitment`, `sanctions_commitment`, `bind_commitment`, `birthdate_commitment`, `expiry_date_commitment`, `nationality_inclusion_commitment`, `nationality_exclusion_commitment`, `issuing_country_inclusion_commitment`, `issuing_country_exclusion_commitment`) over the ZKPassport circuits' own Noir libs, and `face_match_commitment` and `attested_id_commitment`, which compute the circuits 0.23.0 face match and attested ID commitments themselves. | `bb_proof_verification` (git, tag `v6.0.0`), `poseidon` (git, tag `v0.3.0`), plus the ZKPassport `circuits` commitment libs (git, tag `noir-v1.0.0`) — see Pins below |
+| `zkpassport_aztec_verifier` | `lib` | The glue Aztec apps actually depend on: re-exports `zkpassport`'s `app_attest`, `commitments`, `constants`, `disclosed_data`, `face_match` and `version`, and adds `query.nr` — `Query`, what a proof must show — and `verify.nr` — `ServiceConfig`, `scope_hash`, `verify_zkpassport_proof` for tier 1 proofs (which also loads and checks the disclose, sanctions and face match payloads) and `verify_device_attested_proof` for tier 2, each with `_for_user` and `_with_registry` variants, `VerifiedProof` with a reader per disclosed field, and `emit_uniqueness_nullifier` and `emit_custom_uniqueness_nullifier`. This is the only crate consumer contracts should import. | `aztec`, `poseidon`, `zkpassport` (path), `zkpassport_registry_contract` (path) |
 | `zkpassport_verifier_test_contract` | `contract` | A contract that calls `verify_zkpassport_proof` with one query per kind of check, for the workspace's TXE tests of the capsules a sender's PXE hands the verifier. Not deployed. | `aztec`, `zkpassport` (path), `zkpassport_aztec_verifier` (path), `zkpassport_registry_contract` (path) |
 
 TXE integration tests are colocated in the contract crate (upstream noir-contracts style):
@@ -98,7 +99,8 @@ takes a library update.
 `verify_zkpassport_proof_for_user` asks for a proof bound to `user` and to the contract's network,
 by adding `bind_user_address(user)` to the query. Use it whenever the proof grants something to an
 account: a proof bound to no one can be submitted by anyone who sees it. `verify_zkpassport_proof`
-takes the query as it is.
+takes the query as it is, so a query that also binds custom data calls `bind_user_address` itself
+and goes to `verify_zkpassport_proof`.
 
 `verify_zkpassport_proof` uses ZKPassport's registry on the network, found by its L1 chain id and
 rollup version. In TXE and on a local network that is the local network registry, below. On a
@@ -107,11 +109,22 @@ network without one, use `verify_zkpassport_proof_with_registry`.
 `Query` asks for each check once, in the terms of the ZKPassport SDK's query: `age_min`,
 `age_max` and `age_between`; the same for `birthdate` and `expiry_date`, in Unix seconds;
 `nationality_in`, `nationality_out`, `issuing_country_in` and `issuing_country_out`;
-`bind_user_address`; `sanctions`, strict like the SDK's, and `non_strict_sanctions`; `face_match`
-and `strict_face_match`; a `disclose_*` method per MRZ field; and `disclose_full_name`, which
-requires the whole name where `disclose_name` accepts part of it.
+`bind_user_address` and `bind_custom_data`; `sanctions`, strict like the SDK's, and
+`non_strict_sanctions`; `face_match` and `strict_face_match`; a `disclose_*` method per MRZ field;
+and `disclose_full_name`, which requires the whole name where `disclose_name` accepts part of it.
 The proof must carry exactly the subproofs the query asks for, so the ZKPassport request that
 made it asks for the same checks.
+
+`bind_user_address(user)` and `bind_custom_data(data)` share one bind subproof, alone or together
+in either order, and either one also binds the network the contract runs on. `data` is a string of
+1 to 464 bytes, compared as its UTF-8 bytes, so it must match the request's byte for byte. To bind
+a value the user picks, take it as an argument of the contract function. The ZKPassport request
+binds the same entries: `user_address` for an address, `custom_data` with the same string, and the
+chain `aztec` or `aztec_testnet`.
+
+```noir
+let query = Query::new().age_min(18).bind_user_address(user).bind_custom_data("order-42");
+```
 
 ### Testing against the local network registry
 
@@ -157,9 +170,9 @@ const blob = [
   FIXTURE.circuitVersionPacked,
 ].map((h) => Fr.fromHexString(h))
 
-// The capsule is scoped to `user` — the sandbox account sending the transaction. The claim
-// itself goes to the fixture's bound address: the proof carries a bind commitment over it,
-// so the sender is effectively a relayer and the badge recipient needs no account here.
+// The capsule is scoped to `user`, the local network test account sending the transaction. The
+// claim goes to the fixture's bound address, which the proof carries a bind commitment over: the
+// same test account.
 const boundUser = AztecAddress.fromFieldUnsafe(Fr.fromHexString(FIXTURE.bindAddress))
 const capsule = (fields: Fr[]) =>
   new Capsule(ageGate.address, PROOF_CAPSULE_SLOT, fields, user as AztecAddress)
@@ -217,6 +230,45 @@ The ZKPassport SDK only makes a salted unique identifier with a strict face matc
 requires one, with `.unique_identifier_type(NULLIFIER_TYPE_SALTED)`, asks for
 `strict_face_match()`. The library doesn't pair the two itself, as L1 doesn't.
 
+### IDs read by camera (tier 2)
+
+An ID without a chip can be read by the camera of ZKPassport's app, which attests the read on the
+device: App Attest on iOS (method 200), key attestation and Play Integrity on Android (201). Its
+proof is an `outer_attested_id_count_N` proof, in which one attested ID proof stands in for the
+chip's three. `verify_device_attested_proof` verifies it for the same `Query` as
+`verify_zkpassport_proof`, with `_for_user` and `_with_registry` variants:
+
+```noir
+global SERVICE: ServiceConfig = ServiceConfig::new("example.com").allow_tier(VERIFICATION_TIER_DEVICE_ATTESTED);
+
+let query = Query::new().age_min(18);
+let verified = verify_device_attested_proof_for_user(self.context, self.msg_sender(), user, SERVICE, query);
+```
+
+- **Opting in.** `ServiceConfig` lists the verification tiers and methods it accepts, as the L1
+  `PolicyEvaluator`'s `allowedVerificationMethods` does: `allow_tier(1)`, `allow_tier(2)`, or
+  `allow_method` with 100, 101, 200 or 201. With none listed it accepts tier 1, so a config made
+  only with `ServiceConfig::new` doesn't accept a camera read. A listed tier or method replaces
+  that default: `allow_tier(2)` alone accepts no chip read. Each entry point checks the proof's
+  method against it.
+- **The attestation.** The proof commits the device attestation first among its param commitments,
+  under its own proof type, with the six parameters of a face match. The client stashes them in
+  `zkpassport::constants::ATTESTED_ID_CAPSULE_SLOT` (`= 5`). The library checks them as the L1
+  verifier's `AttestedId.isValid` does: made in production with a strict face match, by
+  ZKPassport's iOS app (not the App Clip) under Apple's root key with no integrity key or
+  revocation root, or by its Android app under one of Google's root keys with its Play Integrity
+  key and a revocation root the registry accepts. `VerifiedProof.attestation` returns them, and
+  `VerifiedProof.verification_method` says which method the proof was made under.
+- **Face match.** The attestation covers a strict face match, so a tier 2 proof has no face match
+  proof of its own. As L1's `isFaceMatchVerified` does, the attestation meets `strict_face_match()`
+  and is returned in `VerifiedProof.face_match`; a query with `face_match()` (regular) fails to
+  compile.
+- **One function per tier.** The two tiers' proofs have different outer circuits and public input
+  counts, fixed when a contract compiles, so a contract that accepts both has a function for each.
+- **Unique identifier.** A passport read by camera has another unique identifier than the same
+  passport read by chip: the chip's comes from its signed data, the camera read's from the MRZ.
+  A contract that accepts both tiers sees a passport once per tier.
+
 ## Trust considerations
 
 1. **ZKPassportRegistry is the source of truth.** Certificate, circuit, sanctions and Android
@@ -262,8 +314,8 @@ requires one, with `.unique_identifier_type(NULLIFIER_TYPE_SALTED)`, asks for
    so a network deployed with the same configuration and genesis state, on any L1, shares it.
    It verifies against any deployment of an app on that network whose registry accepts its roots
    and VK, while the proof is within its validity period. Nullifiers are siloed per contract, so
-   the same passport can claim once per deployment. A proof whose bound data carries anything else,
-   such as custom data, does not verify, because the bind commitment covers every entry.
+   the same passport can claim once per deployment. The bind commitment covers every entry, so a
+   proof whose bound data carries custom data the query doesn't bind does not verify.
 7. **The admin can update the registry's code in place.** `update_to(new_class_id)` switches the
    registry to another published contract class at the same address, keeping its storage and roles,
    once the contract instance registry's update delay has passed (`set_update_delay`; one day by
@@ -279,10 +331,15 @@ requires one, with `.unique_identifier_type(NULLIFIER_TYPE_SALTED)`, asks for
    An Android face match's revocation root is the exception: as on L1, it must be accepted when
    the transaction lands, not at the proof's date.
 9. **Face matches are checked against attestation keys and app ids pinned in the library.**
-   `zkpassport::app_attest` holds the L1 verifier's `AppAttest` constants, which
-   `test-harness/fixture-conformance.test.ts` holds it to. The registry only checks an Android
-   face match's revocation root. A new ZKPassport app or attestation root key takes a library
-   update, as it takes a verifier update on L1.
+   `zkpassport::app_attest` holds the L1 verifier's `AppAttest` constants: it is generated from
+   that library by `test-harness/generate-app-attest.ts`, and
+   `test-harness/fixture-conformance.test.ts` fails while it is stale. The registry only checks
+   an Android face match's revocation root. A new ZKPassport app or attestation root key takes a
+   library update, as it takes a verifier update on L1.
+10. **A camera read is attested by ZKPassport's app, not signed by the document's issuer.** Tier 2
+    trusts the app and the platform's attestation that it read the document's printed data and
+    matched its holder's face; nothing chains to the issuing state. An app that needs issuer-signed
+    data keeps the default, tier 1.
 
 ## Running the tests
 

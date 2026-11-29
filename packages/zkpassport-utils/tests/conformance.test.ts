@@ -10,7 +10,10 @@ import { getIdFromChain } from "../src/utils"
 import { getCountryParameterCommitment } from "../src/circuits/country"
 import { getDateParameterCommitment } from "../src/circuits/date"
 import { getDiscloseParameterCommitment } from "../src/circuits/disclose"
-import { getFacematchParameterCommitment } from "../src/circuits/facematch"
+import {
+  getAttestedIdParameterCommitment,
+  getFacematchParameterCommitment,
+} from "../src/circuits/facematch"
 
 type Vector = { name: string; proofType: string; params: Record<string, any>; commitment: string }
 const byType = Object.fromEntries((vectors.vectors as Vector[]).map((v) => [v.proofType, v]))
@@ -21,11 +24,9 @@ describe("Conformance vectors", () => {
   test("every vector is checked here", () => {
     expect(vectors.vectors.map((v) => v.proofType).sort()).toEqual([
       "age",
-      "bind",
-      "bind",
-      "bind",
-      "bind",
-      "bind",
+      "attested_id",
+      "attested_id",
+      ...Array<string>(11).fill("bind"),
       "birthdate",
       "disclose",
       "expiry_date",
@@ -79,6 +80,37 @@ describe("Conformance vectors", () => {
     expect(hex(result)).toEqual(commitment)
   })
 
+  // Custom data after chain ids of each length, without an address, in UTF-8, and as long as fits
+  test.each([
+    "bind_user_address_custom_data_aztec_testnet",
+    "bind_custom_data_aztec_testnet",
+    "bind_user_address_custom_data_ethereum",
+    "bind_user_address_custom_data_base",
+    "bind_user_address_custom_data_ethereum_sepolia",
+    "bind_user_address_longest_custom_data_aztec_testnet",
+  ])("%s", async (name) => {
+    const { params, commitment } = byName[name]
+    expect(getIdFromChain(params.chain)).toEqual(params.chainId)
+
+    const data = formatBoundData({
+      user_address: params.userAddress,
+      chain: params.chain,
+      custom_data: params.customData,
+    })
+    const result = await getBindParameterCommitment(data, params.maxLength)
+    expect(hex(result)).toEqual(commitment)
+  })
+
+  test("the longest custom data fills the bound data", () => {
+    const { params } = byName.bind_user_address_longest_custom_data_aztec_testnet
+    const data = formatBoundData({
+      user_address: params.userAddress,
+      chain: params.chain,
+      custom_data: params.customData,
+    })
+    expect(data.length).toEqual(params.maxLength)
+  })
+
   // Inclusion lists are committed in the given order, exclusion lists in ascending order.
   test.each([
     ["nationality_inclusion", ProofType.NATIONALITY_INCLUSION, false],
@@ -108,6 +140,21 @@ describe("Conformance vectors", () => {
       expect(hex(result)).toEqual(commitment)
     },
   )
+
+  // A camera-read ID's device attestation from ZKPassport's iOS and Android apps: the strict face
+  // match parameters, committed under the attested ID proof type
+  test.each(["attested_id_ios", "attested_id_android"])("%s", async (name) => {
+    const { params, commitment } = byName[name]
+    const result = await getAttestedIdParameterCommitment(
+      BigInt(params.rootKeyLeaf),
+      BigInt(params.environment),
+      BigInt(params.appIdHash),
+      BigInt(params.facematchMode),
+      BigInt(params.integrityPublicKeyHash),
+      BigInt(params.revocationRoot),
+    )
+    expect(hex(result)).toEqual(commitment)
+  })
 
   test.each([
     ["birthdate", ProofType.BIRTHDATE],
