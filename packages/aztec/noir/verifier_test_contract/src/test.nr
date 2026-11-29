@@ -293,7 +293,7 @@ unconstrained fn setup_claim() -> (TestEnvironment, AztecAddress, AztecAddress, 
 
 #[test(should_fail_with = "duplicate nullifiers")]
 unconstrained fn rejects_a_second_claim_with_the_same_components() {
-    let (mut env, verifier, user, sender) = setup_claim();
+    let (env, verifier, user, sender) = setup_claim();
 
     env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
     env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
@@ -301,7 +301,7 @@ unconstrained fn rejects_a_second_claim_with_the_same_components() {
 
 #[test]
 unconstrained fn accepts_a_claim_with_other_components() {
-    let (mut env, verifier, user, sender) = setup_claim();
+    let (env, verifier, user, sender) = setup_claim();
 
     env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
     env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 8));
@@ -309,7 +309,7 @@ unconstrained fn accepts_a_claim_with_other_components() {
 
 #[test]
 unconstrained fn a_custom_uniqueness_nullifier_is_not_the_plain_one() {
-    let (mut env, verifier, user, sender) = setup_claim();
+    let (env, verifier, user, sender) = setup_claim();
 
     env.call_private(sender, VerifierTest::at(verifier).claim_age(user));
     env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
@@ -317,7 +317,7 @@ unconstrained fn a_custom_uniqueness_nullifier_is_not_the_plain_one() {
 
 #[test(should_fail_with = "duplicate nullifiers")]
 unconstrained fn a_claim_through_a_verifier_call_shares_the_direct_claims_nullifier() {
-    let (mut env, verifier, user, sender) = setup_claim();
+    let (env, verifier, user, sender) = setup_claim();
 
     env.call_private(
         sender,
