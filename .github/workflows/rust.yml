@@ -7,6 +7,10 @@ on:
       - "rust/**"
       # The Rust tests read root-certs-v1.json and manifest.json from here
       - "packages/zkpassport-utils/tests/fixtures/**"
+      # The sources of the generated tables in rust/crates/zkpassport-core/src/*_gen.rs
+      - "packages/registry-sdk/src/**"
+      - "packages/zkpassport-utils/src/cms/**"
+      - "packages/zkpassport-utils/src/country/**"
       - ".github/workflows/rust.yml"
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
@@ -14,6 +18,10 @@ on:
       - "rust/**"
       # The Rust tests read root-certs-v1.json and manifest.json from here
       - "packages/zkpassport-utils/tests/fixtures/**"
+      # The sources of the generated tables in rust/crates/zkpassport-core/src/*_gen.rs
+      - "packages/registry-sdk/src/**"
+      - "packages/zkpassport-utils/src/cms/**"
+      - "packages/zkpassport-utils/src/country/**"
       - ".github/workflows/rust.yml"
 
 jobs:
@@ -42,3 +50,44 @@ jobs:
       - name: Test
         run: cargo test --locked
         working-directory: rust
+
+  generated-tables:
+    name: Generated tables
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.8
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # gen-networks.ts imports @zkpassport/utils as a package
+      - name: Build utils
+        run: bunx turbo run build --filter=@zkpassport/utils
+
+      - name: Regenerate the curves and OIDs
+        run: |
+          bun ../../rust/scripts/gen-curves.ts
+          bun ../../rust/scripts/gen-oids.ts
+        working-directory: packages/zkpassport-utils
+
+      - name: Regenerate the networks
+        run: bun ../../rust/scripts/gen-networks.ts
+        working-directory: packages/registry-sdk
+
+      - name: Check the generated tables are up to date
+        run: git diff --exit-code -- rust/crates/zkpassport-core/src

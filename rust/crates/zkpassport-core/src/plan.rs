@@ -13,27 +13,27 @@ pub const SRS_SIZE_FLOOR: u64 = 500_000;
 
 /// `PACKAGED_CERTIFICATES_URL_TEMPLATE`. Fails for a chain the core does not support.
 pub fn certificates_url(chain_id: u64, root: &str) -> Result<String, String> {
-    let base = Network::of_chain(chain_id)?.network_type.certificates_url();
+    let base = Network::of_chain(chain_id)?.certificates_url;
     Ok(format!("{base}/{root}.json"))
 }
 
 /// `SANCTIONS_TREE_URL_TEMPLATE`: the serialised sanctions tree of a sanctions root. Fails for a
 /// chain the core does not support.
 pub fn sanctions_tree_url(chain_id: u64, root: &str) -> Result<String, String> {
-    let base = Network::of_chain(chain_id)?.network_type.sanctions_url();
+    let base = Network::of_chain(chain_id)?.sanctions_url;
     let root = root.strip_prefix("0x").unwrap_or(root).to_lowercase();
     Ok(format!("{base}/0x{root:0>64}.tree.json.gz"))
 }
 
 /// `CIRCUIT_MANIFEST_URL_TEMPLATE` (by version). Fails for a chain the core does not support.
 pub fn manifest_url_by_version(chain_id: u64, version: &str) -> Result<String, String> {
-    let base = Network::of_chain(chain_id)?.network_type.circuits_url();
+    let base = Network::of_chain(chain_id)?.circuits_url;
     Ok(format!("{base}/by-version/{version}/manifest.json"))
 }
 
 /// `PACKAGED_CIRCUIT_URL_TEMPLATE`. Fails for a chain the core does not support.
 pub fn packaged_circuit_url(chain_id: u64, hash: &str) -> Result<String, String> {
-    let base = Network::of_chain(chain_id)?.network_type.circuits_url();
+    let base = Network::of_chain(chain_id)?.circuits_url;
     Ok(format!("{base}/by-hash/{hash}.json"))
 }
 
