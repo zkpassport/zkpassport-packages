@@ -569,32 +569,47 @@ pub struct BoundData {
     pub custom_data: Option<String>,
 }
 
-/// `getIdFromChain` in @zkpassport/utils. A cross-repo contract: keep both lists the same.
+/// `CHAIN_IDS` in @zkpassport/utils. A cross-repo contract: keep both lists the same.
+const CHAINS: [(&str, u64); 21] = [
+    ("ethereum", 1),
+    ("base", 8453),
+    ("arbitrum", 42161),
+    ("optimism", 10),
+    ("polygon", 137),
+    ("celo", 42220),
+    ("gnosis", 100),
+    ("scroll", 534352),
+    ("linea", 59144),
+    ("world_chain", 480),
+    ("robinhood", 4663),
+    ("ethereum_sepolia", 11155111),
+    ("base_sepolia", 84532),
+    ("arbitrum_sepolia", 421614),
+    ("polygon_amoy", 80002),
+    ("celo_sepolia", 11142220),
+    ("gnosis_chiado", 10200),
+    ("scroll_sepolia", 534351),
+    ("linea_sepolia", 59141),
+    ("world_chain_sepolia", 4801),
+    ("local", 31337),
+];
+
+/// `getIdFromChain` in @zkpassport/utils.
 fn chain_id(chain: &str) -> Result<u64, String> {
-    Ok(match chain {
-        "ethereum" => 1,
-        "base" => 8453,
-        "arbitrum" => 42161,
-        "optimism" => 10,
-        "polygon" => 137,
-        "celo" => 42220,
-        "gnosis" => 100,
-        "scroll" => 534352,
-        "linea" => 59144,
-        "world_chain" => 480,
-        "robinhood" => 4663,
-        "ethereum_sepolia" => 11155111,
-        "base_sepolia" => 84532,
-        "arbitrum_sepolia" => 421614,
-        "polygon_amoy" => 80002,
-        "celo_sepolia" => 11142220,
-        "gnosis_chiado" => 10200,
-        "scroll_sepolia" => 534351,
-        "linea_sepolia" => 59141,
-        "world_chain_sepolia" => 4801,
-        "local" => 31337,
-        _ => return Err(format!("Unsupported chain: {chain}")),
-    })
+    CHAINS
+        .iter()
+        .find(|(name, _)| *name == chain)
+        .map(|(_, id)| *id)
+        .ok_or_else(|| format!("Unsupported chain: {chain}"))
+}
+
+/// `getChainFromId` in @zkpassport/utils.
+pub(crate) fn chain_name(chain_id: u64) -> Result<&'static str, String> {
+    CHAINS
+        .iter()
+        .find(|(_, id)| *id == chain_id)
+        .map(|(name, _)| *name)
+        .ok_or_else(|| format!("Unsupported chain ID: {chain_id}"))
 }
 
 fn hex_bytes(hex: &str) -> Vec<u8> {

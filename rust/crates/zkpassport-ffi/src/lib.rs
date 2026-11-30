@@ -849,6 +849,23 @@ pub unsafe extern "C" fn zkpassport_sanctions_circuit_inputs(request_json: *cons
     ffi_json(request_json, sanctions_circuit_inputs_json)
 }
 
+/// Turn the query of `createRequest` into the query `zkpassport_generate_inputs` reads.
+/// Request: `{query, bind?}` as the JavaScript SDK's `createRequest` takes them. Response: `{query}`.
+/// Free with `zkpassport_free_string`.
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn zkpassport_to_wire_query(request_json: *const c_char) -> *mut c_char {
+    ffi_json(request_json, |request_json| {
+        let request: serde_json::Value =
+            serde_json::from_str(request_json).map_err(|e| format!("invalid request: {e}"))?;
+        let query = request.get("query").ok_or("a request needs a query")?;
+        let wire = zkpassport_core::wire_query::to_wire_query(query, request.get("bind"))?;
+        Ok(serde_json::json!({ "query": wire }))
+    })
+}
+
 /// Free a string returned by `zkpassport_generate_inputs`.
 ///
 /// # Safety

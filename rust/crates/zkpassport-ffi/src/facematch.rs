@@ -4,7 +4,7 @@ use base64::Engine;
 use serde::Deserialize;
 use zkpassport_core::bytes::left_pad_with_zeros;
 use zkpassport_core::facematch::{
-    build_facematch_client_data, facematch_attestation_inputs, hash_faceprint_poseidon2,
+    app_id_hash, build_facematch_client_data, facematch_attestation_inputs, hash_faceprint_poseidon2,
     pack_and_hash_poseidon2,
 };
 use zkpassport_core::input_gen::hash_data_group;
@@ -103,6 +103,7 @@ pub fn facematch_attestation_inputs_json(req: &str) -> Result<serde_json::Value,
         "client_data_hash": hex::encode(&o.client_data_hash),
         "environment": o.environment,
         "app_id": o.app_id,
+        "app_id_hash": format!("0x{}", hex::encode(app_id_hash(&o.app_id))),
         "facematch_mode": o.facematch_mode,
     }))
 }

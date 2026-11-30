@@ -37,3 +37,4 @@ pub mod registry;
 pub mod select;
 pub mod signature;
 pub mod sod;
+pub mod wire_query;
