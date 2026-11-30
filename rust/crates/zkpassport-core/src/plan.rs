@@ -2,6 +2,7 @@
 //! platform runner needs. Port of the URL templates in
 //! `@zkpassport/registry` `src/constants.ts` and the app's SRS sizing.
 
+use crate::network::Network;
 use crate::select::CircuitNames;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -10,32 +11,22 @@ use std::collections::HashMap;
 /// Minimum SRS size the app always sets up (NoirModule setupCircuit floor).
 pub const SRS_SIZE_FLOOR: u64 = 500_000;
 
-fn circuit_base(chain_id: u64) -> &'static str {
-    match chain_id {
-        1 | 8453 => "https://circuits2.zkpassport.id/mainnet",
-        11155111 => "https://circuits2.zkpassport.id/testnet",
-        _ => "http://localhost:8000",
-    }
+/// `PACKAGED_CERTIFICATES_URL_TEMPLATE`. Fails for a chain the core does not support.
+pub fn certificates_url(chain_id: u64, root: &str) -> Result<String, String> {
+    let base = Network::of_chain(chain_id)?.network_type.certificates_url();
+    Ok(format!("{base}/{root}.json"))
 }
 
-/// `PACKAGED_CERTIFICATES_URL_TEMPLATE`
-pub fn certificates_url(chain_id: u64, root: &str) -> String {
-    let base = match chain_id {
-        1 | 8453 => "https://certificates.zkpassport.id/mainnet",
-        11155111 => "https://certificates.zkpassport.id/testnet",
-        _ => "http://localhost:8000/root",
-    };
-    format!("{base}/{root}.json")
+/// `CIRCUIT_MANIFEST_URL_TEMPLATE` (by version). Fails for a chain the core does not support.
+pub fn manifest_url_by_version(chain_id: u64, version: &str) -> Result<String, String> {
+    let base = Network::of_chain(chain_id)?.network_type.circuits_url();
+    Ok(format!("{base}/by-version/{version}/manifest.json"))
 }
 
-/// `CIRCUIT_MANIFEST_URL_TEMPLATE` (by version)
-pub fn manifest_url_by_version(chain_id: u64, version: &str) -> String {
-    format!("{}/by-version/{version}/manifest.json", circuit_base(chain_id))
-}
-
-/// `PACKAGED_CIRCUIT_URL_TEMPLATE`
-pub fn packaged_circuit_url(chain_id: u64, hash: &str) -> String {
-    format!("{}/by-hash/{hash}.json", circuit_base(chain_id))
+/// `PACKAGED_CIRCUIT_URL_TEMPLATE`. Fails for a chain the core does not support.
+pub fn packaged_circuit_url(chain_id: u64, hash: &str) -> Result<String, String> {
+    let base = Network::of_chain(chain_id)?.network_type.circuits_url();
+    Ok(format!("{base}/by-hash/{hash}.json"))
 }
 
 #[derive(Deserialize)]
@@ -94,7 +85,7 @@ pub fn plan_for_names(
             "name": name,
             "hash": m.hash,
             "size": m.size,
-            "url": packaged_circuit_url(chain_id, &m.hash),
+            "url": packaged_circuit_url(chain_id, &m.hash)?,
         }));
     }
     Ok(json!({ "srs_size": srs_size, "list": list }))

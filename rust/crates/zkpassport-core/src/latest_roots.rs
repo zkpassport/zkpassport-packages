@@ -2,26 +2,14 @@
 //! Registry contract and the check of its reply. The platform runner only
 //! sends the request. Port of `getLatestRoot` in `@zkpassport/registry`.
 
+use crate::network::Network;
 use serde_json::{json, Value};
 
-/// Same address on every supported chain.
-const ROOT_REGISTRY: &str = "0x1D0000020038d6E40E1d98e09fA1bb3A7DAA8B70";
 /// `latestRoot(bytes32)`
 const LATEST_ROOT_SELECTOR: &str = "0xc3bc16e8";
 const CERTIFICATE_REGISTRY_ID: u64 = 1;
 const CIRCUIT_REGISTRY_ID: u64 = 2;
 const SANCTIONS_REGISTRY_ID: u64 = 3;
-
-/// The endpoints `@zkpassport/registry` uses (`networks.ts`) for the chains
-/// the core supports, so the prover and the verifier see the same roots.
-fn rpc_url(chain_id: u64) -> Option<&'static str> {
-    match chain_id {
-        1 => Some("https://eth-mainnet.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"),
-        8453 => Some("https://base-mainnet.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"),
-        11155111 => Some("https://eth-sepolia.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"),
-        _ => None,
-    }
-}
 
 pub struct LatestRootsRequest {
     pub url: &'static str,
@@ -37,14 +25,14 @@ pub struct LatestRoots {
 
 /// One request that asks a chain's Root Registry for the three roots.
 pub fn latest_roots_request(chain_id: u64) -> Result<LatestRootsRequest, String> {
-    let url = rpc_url(chain_id).ok_or_else(|| format!("no registry on chain {chain_id}"))?;
+    let network = Network::of_chain(chain_id)?;
     let latest_root_call = |registry_id: u64| {
         json!({
             "jsonrpc": "2.0",
             "id": registry_id,
             "method": "eth_call",
             "params": [
-                { "to": ROOT_REGISTRY, "data": format!("{LATEST_ROOT_SELECTOR}{registry_id:064x}") },
+                { "to": network.root_registry, "data": format!("{LATEST_ROOT_SELECTOR}{registry_id:064x}") },
                 "latest",
             ],
         })
@@ -55,7 +43,7 @@ pub fn latest_roots_request(chain_id: u64) -> Result<LatestRootsRequest, String>
         latest_root_call(SANCTIONS_REGISTRY_ID),
     ]);
     Ok(LatestRootsRequest {
-        url,
+        url: network.rpc_url,
         body: body.to_string(),
     })
 }
@@ -118,7 +106,7 @@ mod tests {
         for (call, registry_id) in calls.iter().zip([1u64, 2, 3]) {
             assert_eq!(call["id"], registry_id);
             assert_eq!(call["method"], "eth_call");
-            assert_eq!(call["params"][0]["to"], ROOT_REGISTRY);
+            assert_eq!(call["params"][0]["to"], "0x1D0000020038d6E40E1d98e09fA1bb3A7DAA8B70");
             assert_eq!(
                 call["params"][0]["data"],
                 format!("0xc3bc16e8{}{registry_id}", "0".repeat(63))
