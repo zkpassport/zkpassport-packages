@@ -1,0 +1,44 @@
+name: Rust
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rust/**"
+      # The Rust tests read root-certs-v1.json and manifest.json from here
+      - "packages/zkpassport-utils/tests/fixtures/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+    paths:
+      - "rust/**"
+      # The Rust tests read root-certs-v1.json and manifest.json from here
+      - "packages/zkpassport-utils/tests/fixtures/**"
+      - ".github/workflows/rust.yml"
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Rust version
+        run: cargo --version
+
+      - name: Cache Cargo dependencies and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test
+        run: cargo test --locked
+        working-directory: rust
