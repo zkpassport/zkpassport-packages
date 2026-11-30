@@ -9,6 +9,7 @@
 //! two blocks.
 
 use crate::latest_roots::{is_registry_root, LatestRoots};
+use crate::network::Network;
 use crate::poseidon2::poseidon2_hash;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
@@ -19,44 +20,22 @@ pub const AZTEC_CHAIN_ID: u64 = 2070860440;
 /// The id of the Aztec testnet as a bound chain: its rollup version.
 pub const AZTEC_TESTNET_CHAIN_ID: u64 = 679261766;
 
-/// An Aztec network's node and registry, as in `networks.ts` of `@zkpassport/registry`.
-pub(crate) struct AztecNetwork {
-    pub node_url: &'static str,
-    registry: &'static str,
-}
+/// The request for the roots at one block of an Aztec network's registry, given the node's reply
+/// to [`block_number_request`]. Read its reply with [`parse_latest_roots`].
+pub(crate) fn latest_roots_request(network: &Network, block_number_reply: &str) -> Result<String, String> {
+    let block_number = batch_results(block_number_reply, 1)?[0]
+        .as_u64()
+        .ok_or("the Aztec node returned no block number")?;
 
-impl AztecNetwork {
-    pub(crate) fn of_chain(chain_id: u64) -> Option<Self> {
-        match chain_id {
-            AZTEC_CHAIN_ID => Some(Self {
-                node_url: "https://aztec-mainnet.drpc.org",
-                registry: "0x1478d06759c62f151751aa08e2ce8950dd49e9891c40b9a93774a4686000e8fc",
-            }),
-            AZTEC_TESTNET_CHAIN_ID => Some(Self {
-                node_url: "https://aztec-testnet.drpc.org",
-                registry: "0x019de2b2c83e178733dce20707949a17ec3465caba6ccd24b3d861f151bf0f30",
-            }),
-            _ => None,
-        }
+    let mut calls = vec![call(0, "node_getBlockData", json!([block_number]))];
+    for slot in latest_root_slots() {
+        calls.push(call(
+            calls.len(),
+            "node_getPublicStorageAt",
+            json!([block_number, network.root_registry, format!("0x{slot:064x}")]),
+        ));
     }
-
-    /// The request for the roots at one block, given the node's reply to
-    /// [`block_number_request`]. Read its reply with [`parse_latest_roots`].
-    pub(crate) fn latest_roots_request(&self, block_number_reply: &str) -> Result<String, String> {
-        let block_number = batch_results(block_number_reply, 1)?[0]
-            .as_u64()
-            .ok_or("the Aztec node returned no block number")?;
-
-        let mut calls = vec![call(0, "node_getBlockData", json!([block_number]))];
-        for slot in latest_root_slots() {
-            calls.push(call(
-                calls.len(),
-                "node_getPublicStorageAt",
-                json!([block_number, self.registry, format!("0x{slot:064x}")]),
-            ));
-        }
-        Ok(Value::Array(calls).to_string())
-    }
+    Ok(Value::Array(calls).to_string())
 }
 
 /// The request for the number of the node's latest block.
@@ -64,7 +43,7 @@ pub(crate) fn block_number_request() -> String {
     json!([call(0, "node_getBlockNumber", json!([]))]).to_string()
 }
 
-/// Reads the roots from the node's reply to [`AztecNetwork::latest_roots_request`]. The reply
+/// Reads the roots from the node's reply to [`latest_roots_request`]. The reply
 /// comes from the network, so anything but three well-formed roots is an error.
 pub(crate) fn parse_latest_roots(reply: &str) -> Result<LatestRoots, String> {
     let results = batch_results(reply, 1 + REGISTRY_IDS.len() * LATEST_ROOT_PAIR_SLOTS)?;
@@ -186,8 +165,8 @@ mod tests {
         "0x0d839b2da9dec05643a463376da92a2a2d10f0f8610cdd2e0b74d84fa5208b68";
     const ZERO: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
 
-    fn testnet() -> AztecNetwork {
-        AztecNetwork::of_chain(AZTEC_TESTNET_CHAIN_ID).unwrap()
+    fn testnet() -> &'static Network {
+        Network::of_chain(AZTEC_TESTNET_CHAIN_ID).unwrap()
     }
 
     fn block_number_reply() -> String {
@@ -252,7 +231,7 @@ mod tests {
 
     #[test]
     fn roots_request_reads_the_block_and_every_slot_at_the_returned_block() {
-        let body = testnet().latest_roots_request(&block_number_reply()).unwrap();
+        let body = latest_roots_request(testnet(), &block_number_reply()).unwrap();
         let calls: Vec<Value> = serde_json::from_str(&body).unwrap();
 
         assert_eq!(calls.len(), 16);
@@ -293,7 +272,7 @@ mod tests {
         ];
 
         for reply in unusable_replies {
-            assert!(testnet().latest_roots_request(&reply).is_err(), "{reply}");
+            assert!(latest_roots_request(testnet(), &reply).is_err(), "{reply}");
         }
     }
 
