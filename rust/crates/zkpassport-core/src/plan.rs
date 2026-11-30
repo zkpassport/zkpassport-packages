@@ -102,13 +102,13 @@ pub fn plan_for_names(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aztec_registry::{AZTEC_CHAIN_ID, AZTEC_TESTNET_CHAIN_ID};
+    use crate::network::chain_id;
 
     const ROOT: &str = "0x0d839b2da9dec05643a463376da92a2a2d10f0f8610cdd2e0b74d84fa5208b68";
 
     #[test]
     fn an_aztec_network_shares_the_files_of_its_ethereum_network() {
-        for (aztec, ethereum) in [(AZTEC_CHAIN_ID, 1), (AZTEC_TESTNET_CHAIN_ID, 11155111)] {
+        for (aztec, ethereum) in [(chain_id("aztec").unwrap(), 1), (chain_id("aztec_testnet").unwrap(), 11155111)] {
             assert_eq!(certificates_url(aztec, ROOT), certificates_url(ethereum, ROOT));
             assert_eq!(
                 manifest_url_by_version(aztec, "0.23.0"),
@@ -117,8 +117,8 @@ mod tests {
             assert_eq!(packaged_circuit_url(aztec, ROOT), packaged_circuit_url(ethereum, ROOT));
             assert_eq!(sanctions_tree_url(aztec, ROOT), sanctions_tree_url(ethereum, ROOT));
         }
-        assert!(certificates_url(AZTEC_CHAIN_ID, ROOT).unwrap().contains("/mainnet/"));
-        assert!(certificates_url(AZTEC_TESTNET_CHAIN_ID, ROOT).unwrap().contains("/testnet/"));
+        assert!(certificates_url(chain_id("aztec").unwrap(), ROOT).unwrap().contains("/mainnet/"));
+        assert!(certificates_url(chain_id("aztec_testnet").unwrap(), ROOT).unwrap().contains("/testnet/"));
     }
 
     #[test]

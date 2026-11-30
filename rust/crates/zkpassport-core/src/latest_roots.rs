@@ -120,6 +120,7 @@ pub(crate) fn is_registry_root(root: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::chain_id;
 
     const CERTIFICATES_ROOT: &str =
         "0x103662fb872f5dba268c67fdc7600243b4741215d7442657539b4c39e461876c";
@@ -190,8 +191,8 @@ mod tests {
         let storage = Value::Array(answers).to_string();
 
         for (chain_id, node) in [
-            (aztec_registry::AZTEC_CHAIN_ID, "https://aztec-mainnet.drpc.org"),
-            (aztec_registry::AZTEC_TESTNET_CHAIN_ID, "https://aztec-testnet.drpc.org"),
+            (chain_id("aztec").unwrap(), "https://aztec-mainnet.drpc.org"),
+            (chain_id("aztec_testnet").unwrap(), "https://aztec-testnet.drpc.org"),
         ] {
             let LatestRootsStep::Request(first) = latest_roots_step(chain_id, &[]).unwrap() else {
                 panic!("expected a request first");

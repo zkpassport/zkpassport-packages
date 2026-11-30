@@ -2,7 +2,17 @@
 //! served. The table of chains is generated from `networks.ts` in `@zkpassport/registry`, so
 //! the prover and the verifier see the same roots and files.
 
-use crate::networks_gen::NETWORKS;
+use crate::networks_gen::{CHAIN_IDS, NETWORKS};
+
+/// The ID a proof bound to `chain` holds, `chain` being the chain's name as the SDK sends it
+/// (e.g. "ethereum_sepolia"). `getIdFromChain` in `@zkpassport/utils`.
+pub fn chain_id(chain: &str) -> Result<u64, String> {
+    CHAIN_IDS
+        .iter()
+        .find(|(name, _)| *name == chain)
+        .map(|(_, id)| *id)
+        .ok_or_else(|| format!("Unsupported chain: {chain}"))
+}
 
 /// A chain with a registry of certificate, circuit and sanctions roots.
 pub struct Network {
@@ -41,12 +51,11 @@ pub enum RegistryKind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aztec_registry::{AZTEC_CHAIN_ID, AZTEC_TESTNET_CHAIN_ID};
 
     #[test]
     fn every_mainnet_is_served_the_mainnet_files() {
-        for chain_id in [1, 8453, 4663, AZTEC_CHAIN_ID] {
-            let network = Network::of_chain(chain_id).unwrap();
+        for id in [1, 8453, 4663, chain_id("aztec").unwrap()] {
+            let network = Network::of_chain(id).unwrap();
 
             assert!(network.certificates_url.ends_with("/mainnet"));
             assert!(network.circuits_url.ends_with("/mainnet"));
@@ -66,10 +75,17 @@ mod tests {
 
     #[test]
     fn an_aztec_network_has_an_aztec_registry() {
-        for chain_id in [AZTEC_CHAIN_ID, AZTEC_TESTNET_CHAIN_ID] {
-            let network = Network::of_chain(chain_id).unwrap();
+        for id in [chain_id("aztec").unwrap(), chain_id("aztec_testnet").unwrap()] {
+            let network = Network::of_chain(id).unwrap();
 
             assert!(matches!(network.registry_kind, RegistryKind::Aztec));
+        }
+    }
+
+    #[test]
+    fn every_network_is_a_chain_a_proof_can_be_bound_to() {
+        for network in &NETWORKS {
+            assert!(CHAIN_IDS.iter().any(|(_, id)| *id == network.chain_id));
         }
     }
 

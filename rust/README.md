@@ -68,7 +68,7 @@ against the TS oracle (both the john RSA-2048 and mary ECDSA-P256 fixtures):
 
 Generated tables (never hand-edit): `curves_gen.rs`, `oids_gen.rs` — regenerate with
 `bun ../../rust/scripts/gen-curves.ts` / `gen-oids.ts` from the utils package dir.
-`networks_gen.rs`, the chains the core supports — regenerate with
+`networks_gen.rs`, the chains a proof can be bound to and the chains with a registry — regenerate with
 `bun ../../rust/scripts/gen-networks.ts` from the registry package dir (`packages/registry-sdk`),
 with `@zkpassport/utils` built. CI regenerates the three and fails when a committed one differs.
 

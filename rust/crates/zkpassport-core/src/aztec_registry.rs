@@ -14,12 +14,6 @@ use crate::poseidon2::poseidon2_hash;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 
-/// The id of Aztec mainnet as a bound chain: its rollup version, as an Aztec network has no
-/// EIP-155 chain id.
-pub const AZTEC_CHAIN_ID: u64 = 2070860440;
-/// The id of the Aztec testnet as a bound chain: its rollup version.
-pub const AZTEC_TESTNET_CHAIN_ID: u64 = 679261766;
-
 /// The request for the roots at one block of an Aztec network's registry, given the node's reply
 /// to [`block_number_request`]. Read its reply with [`parse_latest_roots`].
 pub(crate) fn latest_roots_request(network: &Network, block_number_reply: &str) -> Result<String, String> {
@@ -151,6 +145,7 @@ fn low_32_bits(word: &BigUint) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::chain_id;
 
     const TESTNET_REGISTRY: &str =
         "0x019de2b2c83e178733dce20707949a17ec3465caba6ccd24b3d861f151bf0f30";
@@ -166,7 +161,7 @@ mod tests {
     const ZERO: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
 
     fn testnet() -> &'static Network {
-        Network::of_chain(AZTEC_TESTNET_CHAIN_ID).unwrap()
+        Network::of_chain(chain_id("aztec_testnet").unwrap()).unwrap()
     }
 
     fn block_number_reply() -> String {

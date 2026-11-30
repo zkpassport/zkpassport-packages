@@ -9,6 +9,7 @@ on:
       - "packages/zkpassport-utils/tests/fixtures/**"
       # The sources of the generated tables in rust/crates/zkpassport-core/src/*_gen.rs
       - "packages/registry-sdk/src/**"
+      - "packages/zkpassport-utils/src/utils.ts"
       - "packages/zkpassport-utils/src/cms/**"
       - "packages/zkpassport-utils/src/country/**"
       - ".github/workflows/rust.yml"
@@ -20,6 +21,7 @@ on:
       - "packages/zkpassport-utils/tests/fixtures/**"
       # The sources of the generated tables in rust/crates/zkpassport-core/src/*_gen.rs
       - "packages/registry-sdk/src/**"
+      - "packages/zkpassport-utils/src/utils.ts"
       - "packages/zkpassport-utils/src/cms/**"
       - "packages/zkpassport-utils/src/country/**"
       - ".github/workflows/rust.yml"
