@@ -414,15 +414,13 @@ mod tests {
             "{root}/../../../packages/zkpassport-utils/tests/fixtures/manifest.json"
         ))
         .unwrap();
-        let sod_json: Value = serde_json::from_str(
-            &std::fs::read_to_string(format!(
-                "{root}/../../../packages/zkpassport-utils/tests/fixtures/john-miller-smith-rsa-2048-sha256.json"
-            ))
-            .unwrap(),
+        let vectors: Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{root}/../../vectors/vectors.json")).unwrap(),
         )
         .unwrap();
+        let john = vectors["sod"].as_array().unwrap().iter().find(|sod| sod["name"] == "john").unwrap();
         // Minimal config: the input-gen fields + driver fields.
-        let sod_b64 = sod_json["encoded"].as_str().unwrap();
+        let sod_b64 = john["sod_base64"].as_str().unwrap();
         // dg1 from the john fixture MRZ (recreate as the app does)
         let dg1_b64 = {
             use base64::Engine;
