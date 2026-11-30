@@ -6,17 +6,28 @@ use aztec::{
     protocol::{address::AztecAddress, traits::FromField},
     test::helpers::test_environment::TestEnvironment,
 };
-use zkpassport::commitments::{age_commitment, disclose_commitment, sanctions_commitment};
-use zkpassport::constants::{
-    DISCLOSE_CAPSULE_SLOT, PI_PARAMS_START, PROOF_CAPSULE_SLOT, PROOF_FIELDS,
-    SANCTIONS_CAPSULE_SLOT, VK_FIELDS,
+use zkpassport::app_attest::{
+    ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
+    EMPTY_REVOCATION_ROOT, GOOGLE_ECDSA_ROOT_KEY_HASH, GOOGLE_RSA_ROOT_KEY_HASH,
+    IOS_APP_CLIP_APP_ID_HASH, IOS_APP_ID_HASH,
 };
+use zkpassport::commitments::{
+    age_commitment, bind_commitment, disclose_commitment, sanctions_commitment,
+};
+use zkpassport::constants::{
+    APP_ATTEST_ENV_PRODUCTION, ATTESTED_ID_CAPSULE_SLOT, DISCLOSE_CAPSULE_SLOT,
+    FACE_MATCH_CAPSULE_SLOT, FACE_MATCH_MODE_REGULAR, FACE_MATCH_MODE_STRICT, NULLIFIER_TYPE_SALTED,
+    PI_PARAMS_START, PROOF_CAPSULE_SLOT, PROOF_FIELDS, SANCTIONS_CAPSULE_SLOT,
+    VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+    VERIFICATION_METHOD_ICAO_CHIP, VK_FIELDS,
+};
+use zkpassport::face_match::FaceMatch;
 use zkpassport::fixtures::{
     proof::{
         AGE_FIXTURE_BIND_ADDRESS, AGE_FIXTURE_BLOB, AGE_FIXTURE_CERT_ROOT, AGE_FIXTURE_CIRCUIT_ROOT,
         AGE_FIXTURE_CIRCUIT_VERSION, AGE_FIXTURE_CURRENT_DATE, AGE_FIXTURE_VK_HASH,
     },
-    txe::age_fixture_blob_for_txe,
+    txe::{age_fixture_blob_for_txe, TXE_CHAIN_ID},
 };
 use zkpassport::version::{
     circuit_version, SUPPORTED_CIRCUITS_MAJOR, SUPPORTED_CIRCUITS_MINOR, unpack_circuit_version,
@@ -26,17 +37,22 @@ use zkpassport_registry_contract::{
         deploy_local_network_registry, LOCAL_NETWORK_REGISTRY_ADDRESS, LOCAL_NETWORK_REGISTRY_ADMIN,
         LOCAL_NETWORK_REGISTRY_OPERATOR, seed_local_network_registry,
     },
-    types::REGISTRY_SANCTIONS,
+    types::{REGISTRY_ATTESTATION_REVOCATION, REGISTRY_SANCTIONS},
     ZKPassportRegistry,
 };
 
 global DAY: u64 = 86400;
 global SANCTIONS_ROOT: Field = 0x5a5a;
 global OLD_SANCTIONS_ROOT: Field = 0x5b5b;
+global OPRF_PK_HASH: Field = 0x6f707266;
+global REVOCATION_ROOT: Field = 0x7e01;
 
-// The registry with the fixture's roots and vk, and with `sanctions_roots` as (root, valid from)
-// in publishing order, then the test contract. Time ends a day and a second after the proof's
-// date, past the registry's delay and inside the proof's validity period.
+// The age fixture's public inputs end at the end of its blob, before the circuits version
+global FIXTURE_PUBLIC_INPUTS_END: u32 = VK_FIELDS + PROOF_FIELDS + 11;
+
+// The registry with the fixture's roots and vk, an OPRF key hash, and `sanctions_roots` as
+// (root, valid from) in publishing order, then the test contract. Time ends a day and a second
+// after the proof's date, past the registry's delay and inside the proof's validity period.
 unconstrained fn setup<let N: u32>(
     sanctions_roots: [(Field, u64); N],
 ) -> (TestEnvironment, AztecAddress) {
@@ -46,6 +62,22 @@ unconstrained fn setup<let N: u32>(
 // `setup`, with each of `versions` enabled in the registry too, without accepting any vk under it
 unconstrained fn setup_enabling<let N: u32, let M: u32>(
     sanctions_roots: [(Field, u64); N],
+    versions: [Field; M],
+) -> (TestEnvironment, AztecAddress) {
+    setup_with(sanctions_roots, [], versions)
+}
+
+// `setup`, with `revocation_roots` as (root, valid from) published to the attestation revocation
+// registry in order
+unconstrained fn setup_with_revocation_roots<let N: u32>(
+    revocation_roots: [(Field, u64); N],
+) -> (TestEnvironment, AztecAddress) {
+    setup_with([], revocation_roots, [])
+}
+
+unconstrained fn setup_with<let N: u32, let R: u32, let M: u32>(
+    sanctions_roots: [(Field, u64); N],
+    revocation_roots: [(Field, u64); R],
     versions: [Field; M],
 ) -> (TestEnvironment, AztecAddress) {
     let mut env = TestEnvironment::new();
@@ -60,16 +92,10 @@ unconstrained fn setup_enabling<let N: u32, let M: u32>(
         AGE_FIXTURE_CURRENT_DATE - 100,
     );
 
+    publish_roots(&mut env, REGISTRY_SANCTIONS, sanctions_roots);
+    publish_roots(&mut env, REGISTRY_ATTESTATION_REVOCATION, revocation_roots);
     let registry = ZKPassportRegistry::at(LOCAL_NETWORK_REGISTRY_ADDRESS);
-    let mut current_root = 0;
-    for i in 0..N {
-        let (root, valid_from) = sanctions_roots[i];
-        let _ = env.call_public(
-            LOCAL_NETWORK_REGISTRY_OPERATOR,
-            registry.update_root(REGISTRY_SANCTIONS, root, current_root, valid_from),
-        );
-        current_root = root;
-    }
+    let _ = env.call_public(LOCAL_NETWORK_REGISTRY_ADMIN, registry.set_oprf_pk_hash(OPRF_PK_HASH));
     for version in versions {
         let _ = env.call_public(
             LOCAL_NETWORK_REGISTRY_ADMIN,
@@ -83,6 +109,24 @@ unconstrained fn setup_enabling<let N: u32, let M: u32>(
     (env, verifier)
 }
 
+// Publishes `roots` as (root, valid from) to the local network registry's `registry_id`, in order
+unconstrained fn publish_roots<let N: u32>(
+    env: &mut TestEnvironment,
+    registry_id: Field,
+    roots: [(Field, u64); N],
+) {
+    let registry = ZKPassportRegistry::at(LOCAL_NETWORK_REGISTRY_ADDRESS);
+    let mut current_root = 0;
+    for i in 0..N {
+        let (root, valid_from) = roots[i];
+        let _ = env.call_public(
+            LOCAL_NETWORK_REGISTRY_OPERATOR,
+            registry.update_root(registry_id, root, current_root, valid_from),
+        );
+        current_root = root;
+    }
+}
+
 // The age fixture is a real outer_count_5 proof of {age(18, 0), bind}. Swapping its age commitment
 // for another gives a proof of {that, bind} with the fixture's roots, date, vk and bound address.
 fn fixture_with(commitment: Field) -> [Field; 585] {
@@ -91,6 +135,30 @@ fn fixture_with(commitment: Field) -> [Field; 585] {
     for i in params_start..params_start + 2 {
         if blob[i] == age_commitment(18, 0) {
             blob[i] = commitment;
+        }
+    }
+    blob
+}
+
+// The age fixture with its bind commitment swapped for one that also covers `custom_data`, with or
+// without the fixture's address. TXE doesn't verify the recursion, so the swap is enough.
+fn fixture_bound_to<let N: u32>(account: Option<Field>, custom_data: str<N>) -> [Field; 585] {
+    let fixture_bind = bind_commitment(
+        Option::some(AGE_FIXTURE_BIND_ADDRESS),
+        TXE_CHAIN_ID,
+        Option::none(),
+    );
+    let bind = bind_commitment(
+        account,
+        TXE_CHAIN_ID,
+        Option::some(BoundedVec::from_array(custom_data.as_bytes())),
+    );
+
+    let mut blob = age_fixture_blob_for_txe();
+    let params_start = VK_FIELDS + PROOF_FIELDS + PI_PARAMS_START;
+    for i in params_start..params_start + 2 {
+        if blob[i] == fixture_bind {
+            blob[i] = bind;
         }
     }
     blob
@@ -330,6 +398,103 @@ unconstrained fn rejects_a_proof_bound_to_another_network() {
     );
 
     let _ = env.call_private(sender, VerifierTest::at(verifier).verify_age(user));
+}
+
+#[test]
+unconstrained fn verifies_a_proof_bound_to_custom_data() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let blob = fixture_bound_to(Option::some(AGE_FIXTURE_BIND_ADDRESS), "order-42");
+
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(blob),
+        Option::none(),
+        Option::none(),
+    );
+
+    let verifier = VerifierTest::at(verifier);
+    assert(env.call_private(sender, verifier.verify_age_with_custom_data(user, "order-42")) != 0);
+}
+
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_a_proof_bound_to_other_custom_data() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let blob = fixture_bound_to(Option::some(AGE_FIXTURE_BIND_ADDRESS), "order-42");
+
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(blob),
+        Option::none(),
+        Option::none(),
+    );
+
+    let verifier = VerifierTest::at(verifier);
+    let _ = env.call_private(sender, verifier.verify_age_with_custom_data(user, "order-43"));
+}
+
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_a_proof_bound_without_the_custom_data_asked_for() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(age_fixture_blob_for_txe()),
+        Option::none(),
+        Option::none(),
+    );
+
+    let verifier = VerifierTest::at(verifier);
+    let _ = env.call_private(sender, verifier.verify_age_with_custom_data(user, "order-42"));
+}
+
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_a_proof_bound_to_custom_data_the_query_does_not_ask_for() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let blob = fixture_bound_to(Option::some(AGE_FIXTURE_BIND_ADDRESS), "order-42");
+
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(blob),
+        Option::none(),
+        Option::none(),
+    );
+
+    let _ = env.call_private(sender, VerifierTest::at(verifier).verify_age(user));
+}
+
+#[test]
+unconstrained fn verifies_a_proof_bound_to_custom_data_without_an_address() {
+    let (mut env, verifier) = setup([]);
+    let sender = env.create_light_account();
+    let blob = fixture_bound_to(Option::none(), "order-42");
+
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(blob),
+        Option::none(),
+        Option::none(),
+    );
+
+    let verifier = VerifierTest::at(verifier);
+    assert(env.call_private(sender, verifier.verify_age_with_custom_data_alone("order-42")) != 0);
 }
 
 #[test]
@@ -618,4 +783,469 @@ unconstrained fn accepts_a_non_strict_sanctions_proof_for_a_non_strict_query() {
         env.call_private(sender, VerifierTest::at(verifier).verify_non_strict_sanctions(user)),
         SANCTIONS_ROOT,
     );
+}
+
+// A face match from ZKPassport's iOS app, as its proof commits it
+fn ios_face_match(mode: u8) -> FaceMatch {
+    FaceMatch {
+        root_key_leaf: APPLE_ROOT_KEY_HASH,
+        environment: APP_ATTEST_ENV_PRODUCTION,
+        app_id_hash: IOS_APP_ID_HASH,
+        integrity_public_key_hash: 0,
+        mode,
+        revocation_root: 0,
+    }
+}
+
+// A strict face match from ZKPassport's Android app, under Google's RSA root key
+fn android_face_match() -> FaceMatch {
+    FaceMatch {
+        root_key_leaf: GOOGLE_RSA_ROOT_KEY_HASH,
+        environment: APP_ATTEST_ENV_PRODUCTION,
+        app_id_hash: ANDROID_APP_ID_HASH,
+        integrity_public_key_hash: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+        mode: FACE_MATCH_MODE_STRICT,
+        revocation_root: EMPTY_REVOCATION_ROOT,
+    }
+}
+
+// The face match capsule's layout: the parameters in the order the proof commits them
+fn face_match_payload(face_match: FaceMatch) -> [Field; 6] {
+    [
+        face_match.root_key_leaf,
+        face_match.environment as Field,
+        face_match.app_id_hash,
+        face_match.integrity_public_key_hash,
+        face_match.mode as Field,
+        face_match.revocation_root,
+    ]
+}
+
+// The age fixture made a salted proof of {face match, bind}: its age commitment swapped for the
+// face match's, its nullifier type for a salted one and its OPRF key hash for the registry's. TXE
+// doesn't verify the recursion, so swapping these public inputs stands for a real salted proof.
+fn salted_fixture_with(face_match: FaceMatch) -> [Field; 585] {
+    let mut blob = fixture_with(face_match.commitment());
+    blob[FIXTURE_PUBLIC_INPUTS_END - 4] = NULLIFIER_TYPE_SALTED as Field;
+    blob[FIXTURE_PUBLIC_INPUTS_END - 2] = OPRF_PK_HASH;
+    blob
+}
+
+// A salted proof that commits `proven`, verified with a strict face match query, its face match
+// capsule holding `delivered`
+unconstrained fn verify_salted_strict_face_match(
+    proven: FaceMatch,
+    delivered: Option<FaceMatch>,
+) -> [Field; 2] {
+    verify_salted_strict_face_match_under([], proven, delivered)
+}
+
+// `verify_salted_strict_face_match`, with `revocation_roots` as (root, valid from) published to
+// the attestation revocation registry
+unconstrained fn verify_salted_strict_face_match_under<let N: u32>(
+    revocation_roots: [(Field, u64); N],
+    proven: FaceMatch,
+    delivered: Option<FaceMatch>,
+) -> [Field; 2] {
+    let (mut env, verifier) = setup_with_revocation_roots(revocation_roots);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(salted_fixture_with(proven)),
+        Option::none(),
+        Option::none(),
+    );
+    if delivered.is_some() {
+        let payload = face_match_payload(delivered.unwrap());
+        env.utility_context_at(verifier, |_| {
+            capsules::store(verifier, FACE_MATCH_CAPSULE_SLOT, payload, sender);
+        });
+    }
+
+    env.call_private(sender, VerifierTest::at(verifier).verify_salted_strict_face_match(user))
+}
+
+#[test]
+unconstrained fn verifies_a_salted_proof_with_a_strict_face_match_from_the_ios_app() {
+    let face_match = ios_face_match(FACE_MATCH_MODE_STRICT);
+
+    let result = verify_salted_strict_face_match(face_match, Option::some(face_match));
+
+    assert_eq(result[0], AGE_FIXTURE_BLOB[FIXTURE_PUBLIC_INPUTS_END - 3]);
+    assert_eq(result[1], face_match.commitment());
+}
+
+#[test]
+unconstrained fn verifies_a_face_match_from_the_app_clip() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+
+    let mut face_match = ios_face_match(FACE_MATCH_MODE_REGULAR);
+    face_match.app_id_hash = IOS_APP_CLIP_APP_ID_HASH;
+    let payload = face_match_payload(face_match);
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(fixture_with(face_match.commitment())),
+        Option::none(),
+        Option::none(),
+    );
+    env.utility_context_at(verifier, |_| {
+        capsules::store(verifier, FACE_MATCH_CAPSULE_SLOT, payload, sender);
+    });
+
+    assert_eq(
+        env.call_private(sender, VerifierTest::at(verifier).verify_face_match(user)),
+        face_match.commitment(),
+    );
+}
+
+#[test(should_fail_with = "missing face match capsule")]
+unconstrained fn rejects_a_missing_face_match_capsule() {
+    let _ = verify_salted_strict_face_match(ios_face_match(FACE_MATCH_MODE_STRICT), Option::none());
+}
+
+// Each face match below is the one the proof commits, so only the face match policy rejects it
+#[test(should_fail_with = "face match app id not ZKPassport's iOS app or App Clip")]
+unconstrained fn rejects_a_face_match_from_another_app() {
+    let mut face_match = ios_face_match(FACE_MATCH_MODE_STRICT);
+    face_match.app_id_hash = 0x067041deed02d9d2df216a420b50404bdf5bcb0026db2602a4142e380a9d6e2a;
+
+    let _ = verify_salted_strict_face_match(face_match, Option::some(face_match));
+}
+
+#[test]
+unconstrained fn verifies_a_salted_proof_with_a_strict_face_match_from_the_android_app() {
+    let face_match = android_face_match();
+
+    let result = verify_salted_strict_face_match(face_match, Option::some(face_match));
+
+    assert_eq(result[0], AGE_FIXTURE_BLOB[FIXTURE_PUBLIC_INPUTS_END - 3]);
+    assert_eq(result[1], face_match.commitment());
+}
+
+#[test]
+unconstrained fn verifies_an_android_face_match_under_the_registrys_revocation_root() {
+    let mut face_match = android_face_match();
+    face_match.root_key_leaf = GOOGLE_ECDSA_ROOT_KEY_HASH;
+    face_match.revocation_root = REVOCATION_ROOT;
+
+    let result = verify_salted_strict_face_match_under(
+        [(REVOCATION_ROOT, AGE_FIXTURE_CURRENT_DATE - 100)],
+        face_match,
+        Option::some(face_match),
+    );
+
+    assert_eq(result[1], face_match.commitment());
+}
+
+#[test(should_fail_with = "empty revocation root no longer accepted")]
+unconstrained fn rejects_an_android_face_match_under_the_empty_root_once_a_root_is_published() {
+    let face_match = android_face_match();
+
+    let _ = verify_salted_strict_face_match_under(
+        [(REVOCATION_ROOT, AGE_FIXTURE_CURRENT_DATE - 100)],
+        face_match,
+        Option::some(face_match),
+    );
+}
+
+#[test(should_fail_with = "invalid attestation revocation root")]
+unconstrained fn rejects_an_android_face_match_under_a_revocation_root_the_registry_lacks() {
+    let mut face_match = android_face_match();
+    face_match.revocation_root = REVOCATION_ROOT;
+
+    let _ = verify_salted_strict_face_match(face_match, Option::some(face_match));
+}
+
+#[test(should_fail_with = "Android face match not under ZKPassport's Play Integrity key")]
+unconstrained fn rejects_an_android_face_match_without_the_integrity_key() {
+    let mut face_match = android_face_match();
+    face_match.integrity_public_key_hash = 0;
+
+    let _ = verify_salted_strict_face_match(face_match, Option::some(face_match));
+}
+
+#[test(should_fail_with = "face match mode not the requested one")]
+unconstrained fn rejects_a_regular_face_match_for_a_strict_query() {
+    let face_match = ios_face_match(FACE_MATCH_MODE_REGULAR);
+
+    let _ = verify_salted_strict_face_match(face_match, Option::some(face_match));
+}
+
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_a_face_match_other_than_the_proofs() {
+    let mut delivered = ios_face_match(FACE_MATCH_MODE_STRICT);
+    delivered.app_id_hash = IOS_APP_CLIP_APP_ID_HASH;
+
+    let _ = verify_salted_strict_face_match(
+        ios_face_match(FACE_MATCH_MODE_STRICT),
+        Option::some(delivered),
+    );
+}
+
+// The age fixture as a camera-read ID's proof of {age, bind}: the attested ID commitment `proven`
+// first among the param commitments, one more public input, and `method` as its verification
+// method. TXE doesn't verify the recursion, so the public inputs are all a test needs to change.
+fn attested_fixture(proven: Field, method: Field) -> [Field; 586] {
+    let blob = age_fixture_blob_for_txe();
+    let params_start = VK_FIELDS + PROOF_FIELDS + PI_PARAMS_START;
+    let mut attested = [0; 586];
+    for i in 0..params_start {
+        attested[i] = blob[i];
+    }
+    attested[params_start] = proven;
+    for i in params_start..585 {
+        attested[i + 1] = blob[i];
+    }
+    attested[FIXTURE_PUBLIC_INPUTS_END] = method;
+    attested
+}
+
+// Delivers a camera-read ID's proof capsule and, when some, its attested ID capsule
+unconstrained fn deliver_attested<let N: u32>(
+    env: &mut TestEnvironment,
+    verifier: AztecAddress,
+    sender: AztecAddress,
+    blob: [Field; N],
+    delivered: Option<FaceMatch>,
+) {
+    env.utility_context_at(verifier, |_| {
+        capsules::store(verifier, PROOF_CAPSULE_SLOT, blob, sender);
+        if delivered.is_some() {
+            let payload = face_match_payload(delivered.unwrap());
+            capsules::store(verifier, ATTESTED_ID_CAPSULE_SLOT, payload, sender);
+        }
+    });
+}
+
+// A camera-read ID's proof of age under `method`, committing `proven` and delivered with
+// `delivered`, verified for an app that accepts tier 2, with `revocation_roots` as (root, valid
+// from) in the attestation revocation registry
+unconstrained fn verify_attested_age_under<let N: u32>(
+    revocation_roots: [(Field, u64); N],
+    proven: FaceMatch,
+    method: Field,
+    delivered: Option<FaceMatch>,
+) -> [Field; 2] {
+    let (mut env, verifier) = setup_with_revocation_roots(revocation_roots);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+
+    let blob = attested_fixture(proven.attested_id_commitment(), method);
+    deliver_attested(&mut env, verifier, sender, blob, delivered);
+
+    env.call_private(sender, VerifierTest::at(verifier).verify_attested_age(user))
+}
+
+unconstrained fn verify_attested_age(
+    proven: FaceMatch,
+    method: Field,
+    delivered: Option<FaceMatch>,
+) -> [Field; 2] {
+    verify_attested_age_under([], proven, method, delivered)
+}
+
+#[test]
+unconstrained fn verifies_an_id_read_by_the_ios_apps_camera() {
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+
+    let result = verify_attested_age(
+        attestation,
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+        Option::some(attestation),
+    );
+
+    assert_eq(result[0], AGE_FIXTURE_BLOB[FIXTURE_PUBLIC_INPUTS_END - 3]);
+    assert_eq(result[1], VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS);
+}
+
+#[test]
+unconstrained fn verifies_an_id_read_by_the_android_apps_camera() {
+    let attestation = android_face_match();
+
+    let result = verify_attested_age(
+        attestation,
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+        Option::some(attestation),
+    );
+
+    assert_eq(result[1], VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID);
+}
+
+#[test]
+unconstrained fn verifies_an_android_attestation_under_the_registrys_revocation_root() {
+    let mut attestation = android_face_match();
+    attestation.root_key_leaf = GOOGLE_ECDSA_ROOT_KEY_HASH;
+    attestation.revocation_root = REVOCATION_ROOT;
+
+    let result = verify_attested_age_under(
+        [(REVOCATION_ROOT, AGE_FIXTURE_CURRENT_DATE - 100)],
+        attestation,
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+        Option::some(attestation),
+    );
+
+    assert_eq(result[1], VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID);
+}
+
+#[test(should_fail_with = "invalid attestation revocation root")]
+unconstrained fn rejects_an_android_attestation_under_a_revocation_root_the_registry_lacks() {
+    let mut attestation = android_face_match();
+    attestation.revocation_root = REVOCATION_ROOT;
+
+    let _ = verify_attested_age(
+        attestation,
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+        Option::some(attestation),
+    );
+}
+
+#[test(should_fail_with = "verification method not allowed")]
+unconstrained fn rejects_an_android_camera_read_for_an_app_that_allows_iphones_only() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let attestation = android_face_match();
+    let blob = attested_fixture(
+        attestation.attested_id_commitment(),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+    );
+    deliver_attested(&mut env, verifier, sender, blob, Option::some(attestation));
+
+    let _ =
+        env.call_private(sender, VerifierTest::at(verifier).verify_attested_age_on_iphones(user));
+}
+
+#[test]
+unconstrained fn verifies_an_iphone_camera_read_for_an_app_that_allows_iphones_only() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+    let blob = attested_fixture(
+        attestation.attested_id_commitment(),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+    );
+    deliver_attested(&mut env, verifier, sender, blob, Option::some(attestation));
+
+    let identifier =
+        env.call_private(sender, VerifierTest::at(verifier).verify_attested_age_on_iphones(user));
+
+    assert_eq(identifier, AGE_FIXTURE_BLOB[FIXTURE_PUBLIC_INPUTS_END - 3]);
+}
+
+#[test(should_fail_with = "Expected 586 but got 585")]
+unconstrained fn rejects_a_chip_read_where_a_camera_read_is_expected() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+    deliver_attested(
+        &mut env,
+        verifier,
+        sender,
+        age_fixture_blob_for_txe(),
+        Option::some(attestation),
+    );
+
+    let _ = env.call_private(sender, VerifierTest::at(verifier).verify_attested_age(user));
+}
+
+#[test(should_fail_with = "Expected 585 but got 586")]
+unconstrained fn rejects_a_camera_read_where_a_chip_read_is_expected() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+    let blob = attested_fixture(
+        attestation.attested_id_commitment(),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+    );
+    deliver_attested(&mut env, verifier, sender, blob, Option::some(attestation));
+
+    let _ = env.call_private(sender, VerifierTest::at(verifier).verify_age_for_user(user));
+}
+
+#[test(should_fail_with = "not a device-attested proof")]
+unconstrained fn rejects_a_camera_read_stating_the_chip_method() {
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+
+    let _ = verify_attested_age(
+        attestation,
+        VERIFICATION_METHOD_ICAO_CHIP,
+        Option::some(attestation),
+    );
+}
+
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_an_attestation_other_than_the_proofs() {
+    let _ = verify_attested_age(
+        ios_face_match(FACE_MATCH_MODE_STRICT),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+        Option::some(android_face_match()),
+    );
+}
+
+// A face match commitment of the same parameters is not an attested ID entry
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_a_face_match_commitment_in_place_of_the_attested_id() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+    let blob = attested_fixture(
+        attestation.commitment(),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+    );
+    deliver_attested(&mut env, verifier, sender, blob, Option::some(attestation));
+
+    let _ = env.call_private(sender, VerifierTest::at(verifier).verify_attested_age(user));
+}
+
+#[test(should_fail_with = "attested ID app id not ZKPassport's iOS app")]
+unconstrained fn rejects_an_attestation_from_the_app_clip() {
+    let mut attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+    attestation.app_id_hash = IOS_APP_CLIP_APP_ID_HASH;
+
+    let _ = verify_attested_age(
+        attestation,
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+        Option::some(attestation),
+    );
+}
+
+#[test(should_fail_with = "missing attested ID capsule")]
+unconstrained fn rejects_a_missing_attested_id_capsule() {
+    let _ = verify_attested_age(
+        ios_face_match(FACE_MATCH_MODE_STRICT),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+        Option::none(),
+    );
+}
+
+#[test]
+unconstrained fn meets_a_strict_face_match_with_the_attestation() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let attestation = ios_face_match(FACE_MATCH_MODE_STRICT);
+    let blob = attested_fixture(
+        attestation.attested_id_commitment(),
+        VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+    );
+    deliver_attested(&mut env, verifier, sender, blob, Option::some(attestation));
+
+    let face_match = env.call_private(
+        sender,
+        VerifierTest::at(verifier).verify_attested_age_with_strict_face_match(user),
+    );
+
+    assert_eq(face_match, attestation.attested_id_commitment());
 }

@@ -1,13 +1,18 @@
 import {
+  AZTEC_ATTESTED_ID_CAPSULE_SLOT,
   AZTEC_DISCLOSE_CAPSULE_SLOT,
+  AZTEC_FACE_MATCH_CAPSULE_SLOT,
   AZTEC_PROOF_CAPSULE_SLOT,
   AZTEC_SANCTIONS_CAPSULE_SLOT,
   AztecCapsule,
   AztecVerifierParameters,
+  AttestedIdCommittedInputs,
   Binary,
   BindCommittedInputs,
   DiscloseCommittedInputs,
+  FacematchCommittedInputs,
   getAztecDiscloseCapsule,
+  getAztecFacematchCapsule,
   getAztecProofCapsule,
   getAztecSanctionsCapsule,
   getNumberOfPublicInputs,
@@ -25,10 +30,13 @@ export type AztecNetwork = "aztec" | "aztec_testnet"
 
 export class AztecVerifier {
   /**
-   * The capsules an Aztec contract's `verify_zkpassport_proof` reads for an `outer_count_N` proof
-   * of circuits 0.23.x: the proof capsule, then the disclose and sanctions capsules of the
-   * committed inputs the proof carries. The outer circuit's vk comes from `registryClient`,
-   * checked against the circuit manifest of the proof's version and against the proof's vk hash.
+   * The capsules an Aztec contract reads for a circuits 0.23.x proof: for an `outer_count_N` proof
+   * with `verify_zkpassport_proof`, the proof capsule, then the disclose, sanctions and face match
+   * capsules of the committed inputs the proof carries; for an `outer_attested_id_count_N` proof of
+   * an ID read by camera, with `verify_device_attested_proof`, the proof capsule, the disclose and
+   * sanctions capsules, and the attested ID capsule of its device attestation. The outer circuit's
+   * vk comes from `registryClient`, checked against the circuit manifest of the proof's version and
+   * against the proof's vk hash.
    */
   public static async getParameters({
     proof,
@@ -37,7 +45,9 @@ export class AztecVerifier {
     proof: ProofResult
     registryClient: RegistryClient
   }): Promise<AztecVerifierParameters> {
-    const subproofs = Number(proof.name?.match(/^outer_count_(\d+)$/)?.[1])
+    const outer = proof.name?.match(/^outer_(attested_id_)?count_(\d+)$/)
+    const attested = Boolean(outer?.[1])
+    const subproofs = Number(outer?.[2])
     if (!subproofs) {
       throw new Error(
         "This proof cannot be verified on Aztec. Please make sure to use the `compressed` mode.",
@@ -53,8 +63,11 @@ export class AztecVerifier {
       )
     }
     const committedInputs = proof.committedInputs ?? {}
-    if (committedInputs.facematch) {
-      throw new Error("Proofs with a face match cannot be verified on Aztec yet")
+    const facematch = committedInputs.facematch as FacematchCommittedInputs | undefined
+    const attestation = (committedInputs.attested_id_ios ?? committedInputs.attested_id_android) as
+      AttestedIdCommittedInputs | undefined
+    if (attested && !attestation) {
+      throw new Error(`The ${proof.name} proof is missing its attested ID inputs`)
     }
 
     const manifest = await registryClient.getCircuitManifest(undefined, { version: proof.version })
@@ -79,6 +92,7 @@ export class AztecVerifier {
             version: proof.version,
           },
           subproofs,
+          attested,
         ),
       },
     ]
@@ -98,16 +112,29 @@ export class AztecVerifier {
         fields: getAztecSanctionsCapsule(sanctions.rootHash),
       })
     }
+    if (facematch) {
+      capsules.push({
+        slot: AZTEC_FACE_MATCH_CAPSULE_SLOT,
+        fields: getAztecFacematchCapsule(facematch),
+      })
+    }
+    // The attestation's parameters are a face match's, in the same order
+    if (attestation) {
+      capsules.push({
+        slot: AZTEC_ATTESTED_ID_CAPSULE_SLOT,
+        fields: getAztecFacematchCapsule(attestation),
+      })
+    }
 
     return { capsules }
   }
 
   /**
    * The Aztec network whose circuits host serves a proof's vk: the network the proof is bound to,
-   * or `network` for a proof bound to none. The Aztec library's bind covers a user address and the
-   * contract's network, nothing else, so a proof whose bind holds anything else never verifies, nor
-   * does a proof bound to one network on another: each of these is an error, as is a proof bound
-   * to no network without a `network`.
+   * or `network` for a proof bound to none. The Aztec library's bind covers the contract's network
+   * and a 32-byte user address, custom data of at most 464 bytes or both, so a proof whose bind holds
+   * anything else never verifies, nor does a proof bound to one network on another: each of these is
+   * an error, as is a proof bound to no network without a `network`.
    */
   public static getChain(proof: ProofResult, network?: AztecNetwork): AztecNetwork {
     const bind = proof.committedInputs?.bind as BindCommittedInputs | undefined
@@ -120,11 +147,23 @@ export class AztecVerifier {
       return network
     }
 
-    const { user_address, chain, custom_data } = bind.data
-    if (!user_address || !chain || custom_data || !/^0x[0-9a-fA-F]{64}$/.test(user_address)) {
+    const { user_address, chain } = bind.data
+    // formatBoundData writes no custom data entry for an empty string
+    const custom_data = bind.data.custom_data || undefined
+    const bindsAddress = user_address !== undefined && /^0x[0-9a-fA-F]{64}$/.test(user_address)
+    const bindsCustomData =
+      custom_data !== undefined &&
+      new TextEncoder().encode(custom_data).length <= AZTEC_CUSTOM_DATA_MAX_LENGTH
+    if (
+      !chain ||
+      (user_address !== undefined && !bindsAddress) ||
+      (custom_data !== undefined && !bindsCustomData) ||
+      (!bindsAddress && !bindsCustomData)
+    ) {
       throw new Error(
-        "This proof's bind cannot be verified on Aztec, which binds a 32-byte user address and an " +
-          "Aztec network only: request a new proof that binds the user's address and the network",
+        "This proof's bind cannot be verified on Aztec, which binds an Aztec network with a 32-byte " +
+          "user address, custom data of at most 464 bytes or both: request a new proof that binds " +
+          "them",
       )
     }
     if (chain !== "aztec" && chain !== "aztec_testnet") {
@@ -136,6 +175,9 @@ export class AztecVerifier {
     return chain
   }
 }
+
+// The most custom data, in UTF-8 bytes, ZKPassport's Aztec library binds
+const AZTEC_CUSTOM_DATA_MAX_LENGTH = 464
 
 function hexPrefixed(hex: string): string {
   return hex.startsWith("0x") ? hex : `0x${hex}`

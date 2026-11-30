@@ -24,6 +24,7 @@ import {
   serializeAllowedVerificationMethods,
   isCircuitVersion,
   isVerificationMethodAllowed,
+  normalizeHostname,
   type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 import { noLogger as logger } from "./logger"
@@ -68,6 +69,21 @@ if (typeof globalThis.Buffer === "undefined") {
 }
 
 const DEFAULT_PURPOSE = "Verify identity privately"
+const BRIDGE_CONNECT_TIMEOUT_MS = 10_000
+
+/** Resolves once the bridge connection is open, or after the timeout if it never opens */
+function waitForBridgeConnection(bridge: BridgeInterface, timeoutMs: number): Promise<void> {
+  if (bridge.isBridgeConnected()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const settle = () => {
+      clearTimeout(timer)
+      unsubscribe.forEach((stop) => stop())
+      resolve()
+    }
+    const timer = setTimeout(settle, timeoutMs)
+    const unsubscribe = [bridge.onConnect(settle), bridge.onFailedToConnect(settle)]
+  })
+}
 
 type RegistryClientOptions = NonNullable<Parameters<typeof createRegistryClient>[1]>
 
@@ -254,30 +270,12 @@ export class ZKPassport {
   private onErrorCallbacks: Record<string, Array<(topic: string) => void>> = {}
   //private wasmVerifierInit: boolean = false
 
-  private normalizeDomain(domain: string) {
-    return (
-      domain
-        .trim()
-        // Remove protocol
-        .replace(/^https?:\/\//, "")
-        // Remove trailing slash and anything after it
-        .replace(/\/[^/]*$/, "")
-        // Remove port
-        .replace(/:[0-9]+/, "")
-        // Remove query parameters
-        .replace(/\?.*$/, "")
-        // Remove hash
-        .replace(/#.*$/, "")
-        .toLowerCase()
-    )
-  }
-
   constructor(_domain?: string) {
     if (!_domain && typeof window === "undefined") {
       throw new Error("Domain argument is required in Node.js environment")
     }
     this.domainProvided = !!_domain
-    this.domain = this.normalizeDomain(_domain || window.location.hostname)
+    this.domain = normalizeHostname(_domain || window.location.hostname)
   }
 
   private async handleResult(topic: string) {
@@ -852,6 +850,11 @@ export class ZKPassport {
       replayFrom: replayMissedMessages ? 1 : undefined,
     })
 
+    // The bridge takes the first connection to a request as the website's. The request must not
+    // be handed out, to be scanned, before this connection is open: a phone that got there first
+    // would be reported as the website, and its handshake would be missed.
+    await waitForBridgeConnection(bridge, BRIDGE_CONNECT_TIMEOUT_MS)
+
     const topic = bridge.connection.getBridgeId()
 
     this.topicToConfig[topic] = {}
@@ -1089,6 +1092,8 @@ export class ZKPassport {
         uniqueIdentifier: uniqueIdentifierFromPublicInputs,
         uniqueIdentifierType: uniqueIdentifierTypeFromPublicInputs,
         queryResultErrors: queryResultErrorsFromPublicInputs,
+        rootTimestamp,
+        circuitRegistryRoot,
         verificationMethod: verificationMethodFromPublicInputs,
       } = await PublicInputChecker.checkPublicInputs(
         this.domain,
@@ -1122,11 +1127,33 @@ export class ZKPassport {
       }
       // Only proceed with the proof verification if the public inputs are correct
       if (verified) {
-        const circuitManifest = await registryClient.getCircuitManifest(undefined, {
-          // We assume all proofs have the same version
-          version: proofs[0].version,
-        })
+        // The public input checks accepted the root an outer proof commits to
+        const circuitManifest = circuitRegistryRoot
+          ? await registryClient.getCircuitManifest(circuitRegistryRoot)
+          : await registryClient.getCircuitManifest(undefined, {
+              // We assume all proofs have the same version
+              version: proofs[0].version,
+            })
+
+        if (!circuitRegistryRoot) {
+          const circuitRootCheck = await PublicInputChecker.checkCircuitRegistryRoot(
+            circuitManifest.root,
+            {},
+            devMode,
+            rootTimestamp,
+            originalQuery,
+            registryClient,
+          )
+          verified = circuitRootCheck.isCorrect
+          queryResultErrors = verified ? undefined : circuitRootCheck.queryResultErrors
+        }
+
         for (const proof of proofs) {
+          if (!verified) {
+            // Break the loop if the proof is not valid
+            // and don't bother checking the other proofs
+            break
+          }
           const isOuterEVM = proof.name?.startsWith("outer_evm_")
           const proofName = proof.name!
           const hostedPackagedCircuit = await registryClient.getPackagedCircuit(
@@ -1146,11 +1173,6 @@ export class ZKPassport {
             })
           } else {
             verified = await bbVerifier.verify(proof, hostedPackagedCircuit)
-          }
-          if (!verified) {
-            // Break the loop if the proof is not valid
-            // and don't bother checking the other proofs
-            break
           }
         }
       }
@@ -1213,8 +1235,8 @@ export class ZKPassport {
    * @param proof The `outer_count_N` proof of a circuits 0.23.x request made in `compressed` mode.
    * @param network The Aztec network the proof will be verified on, `aztec` or `aztec_testnet`.
    * Required for a proof bound to no Aztec network; for a bound one it must be the bound network.
-   * @returns The proof capsule, then a disclose or sanctions capsule for each of those the proof
-   * carries.
+   * @returns The proof capsule, then a disclose, sanctions or face match capsule for each of those
+   * the proof carries.
    */
   public async getAztecVerifierParameters({
     proof,
@@ -1288,6 +1310,51 @@ export class ZKPassport {
    */
   public getRequestKeyPair(requestId: string): KeyPair | undefined {
     return this.topicToBridge[requestId]?.getKeyPair()
+  }
+
+  /**
+   * @notice Checks whether the phone that picked up a request is still on its bridge, by sending a
+   * ping that the phone answers. A request read back after a reload only knows how far the phone
+   * once got, not that it is still there.
+   * @param requestId The request ID.
+   * @param timeoutMs How long to wait for the phone to answer.
+   * @returns True when the phone answers in time; false when it does not, or the request is gone.
+   */
+  public isPhoneConnected(requestId: string, timeoutMs = 5000): Promise<boolean> {
+    const bridge = this.topicToBridge[requestId]
+    if (!bridge) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      let settled = false
+      const ping = () => {
+        try {
+          bridge.connection
+            .getWebSocket()
+            ?.send(JSON.stringify({ method: "ping", params: {}, nocache: true }))
+        } catch (reason) {
+          logger.debug("Could not ping the phone:", reason)
+        }
+      }
+      const stopListening = bridge.onRawMessage((raw: unknown) => {
+        let method: unknown
+        try {
+          method = JSON.parse(String(raw))?.method
+        } catch {
+          return
+        }
+        if (method === "pong" || method === "ping") finish(true)
+      })
+      const stopWaitingForConnect = bridge.onConnect(ping)
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      function finish(connected: boolean) {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        stopListening()
+        stopWaitingForConnect()
+        resolve(connected)
+      }
+      if (bridge.isBridgeConnected()) ping()
+    })
   }
 
   /**

@@ -6,17 +6,22 @@ use zkpassport::commitments::{
     issuing_country_inclusion_commitment, nationality_exclusion_commitment,
     nationality_inclusion_commitment, sanctions_commitment,
 };
+use zkpassport::constants::{
+    CUSTOM_DATA_MAX_LENGTH, FACE_MATCH_MODE_REGULAR, FACE_MATCH_MODE_STRICT,
+};
 use zkpassport::disclosed_data::{
     disclosed_birthdate, disclosed_document_number, disclosed_document_type, disclosed_expiry_date,
     disclosed_full_name, disclosed_gender, disclosed_issuing_country, disclosed_name,
     disclosed_nationality,
 };
+use zkpassport::face_match::FaceMatch;
 
 /// What a contract asks a ZKPassport proof to show.
 ///
 /// Start with [`Query::new`], call one method per check, and pass the query to
 /// [`verify_zkpassport_proof`](crate::verify::verify_zkpassport_proof). `K` counts the outer
-/// proof's subproofs and `D` is 1 once a field is disclosed.
+/// proof's subproofs, `D` is 1 once a field is disclosed, `B` is 1 once anything is bound and `F`
+/// is 1 once a face match is asked for.
 ///
 /// Disclosing any field but the document type or the issuing country needs the document type
 /// disclosed too: the readers take the MRZ layout from it, a passport's when it starts with 'P' and
@@ -29,15 +34,17 @@ use zkpassport::disclosed_data::{
 /// let query = Query::new().age_min(18).disclose_nationality().bind_user_address(user);
 /// let verified = verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query);
 /// ```
-pub struct Query<let K: u32, let D: u32> {
+pub struct Query<let K: u32, let D: u32, let B: u32, let F: u32> {
     commitments: BoundedVec<Field, K>,
     checks: u16,
     disclosed_fields: u16,
     sanctions: Option<bool>, // strict
+    face_match: Option<u8>, // mode
     bound_address: Option<AztecAddress>,
+    bound_custom_data: Option<BoundedVec<u8, CUSTOM_DATA_MAX_LENGTH>>,
 }
 
-// The checks a query asks for at most once
+// The checks a query asks for at most once. `B` tracks the bind.
 global CHECK_AGE: u16 = 1;
 global CHECK_BIRTHDATE: u16 = 2;
 global CHECK_EXPIRY_DATE: u16 = 4;
@@ -45,8 +52,8 @@ global CHECK_NATIONALITY_INCLUSION: u16 = 8;
 global CHECK_NATIONALITY_EXCLUSION: u16 = 16;
 global CHECK_ISSUING_COUNTRY_INCLUSION: u16 = 32;
 global CHECK_ISSUING_COUNTRY_EXCLUSION: u16 = 64;
-global CHECK_BIND: u16 = 128;
-global CHECK_SANCTIONS: u16 = 256;
+global CHECK_SANCTIONS: u16 = 128;
+global CHECK_FACE_MATCH: u16 = 256;
 
 // The MRZ fields a query can ask to be disclosed
 global FIELD_DOCUMENT_TYPE: u16 = 1;
@@ -59,7 +66,7 @@ global FIELD_GENDER: u16 = 64;
 global FIELD_NAME: u16 = 128;
 global FIELD_FULL_NAME: u16 = 256;
 
-impl Query<3, 0> {
+impl Query<3, 0, 0, 0> {
     /// Start a query that asks for nothing beyond what every proof shows.
     pub fn new() -> Self {
         Query {
@@ -67,68 +74,70 @@ impl Query<3, 0> {
             checks: 0,
             disclosed_fields: 0,
             sanctions: Option::none(),
+            face_match: Option::none(),
             bound_address: Option::none(),
+            bound_custom_data: Option::none(),
         }
     }
 }
 
-impl<let K: u32, let D: u32> Query<K, D> {
+impl<let K: u32, let D: u32, let B: u32, let F: u32> Query<K, D, B, F> {
     /// Ask for an age of at least `min`, below 100.
-    pub fn age_min(self, min: u8) -> Query<K + 1, D> {
+    pub fn age_min(self, min: u8) -> Query<K + 1, D, B, F> {
         assert(min != 0, "age bound is zero");
         self.with_age_bounds(min, 0)
     }
 
     /// Ask for an age of at most `max`, below 100.
-    pub fn age_max(self, max: u8) -> Query<K + 1, D> {
+    pub fn age_max(self, max: u8) -> Query<K + 1, D, B, F> {
         assert(max != 0, "age bound is zero");
         self.with_age_bounds(0, max)
     }
 
     /// Ask for an age between `min` and `max`, both included and below 100.
-    pub fn age_between(self, min: u8, max: u8) -> Query<K + 1, D> {
+    pub fn age_between(self, min: u8, max: u8) -> Query<K + 1, D, B, F> {
         assert((min != 0) & (max != 0) & (min <= max), "invalid age range");
         self.with_age_bounds(min, max)
     }
 
     /// Ask for a date of birth on or after `min`, in Unix seconds.
-    pub fn birthdate_min(self, min: i64) -> Query<K + 1, D> {
+    pub fn birthdate_min(self, min: i64) -> Query<K + 1, D, B, F> {
         assert(min != 0, "birthdate bound is zero");
         self.with_birthdate_bounds(min, 0)
     }
 
     /// Ask for a date of birth on or before `max`, in Unix seconds.
-    pub fn birthdate_max(self, max: i64) -> Query<K + 1, D> {
+    pub fn birthdate_max(self, max: i64) -> Query<K + 1, D, B, F> {
         assert(max != 0, "birthdate bound is zero");
         self.with_birthdate_bounds(0, max)
     }
 
     /// Ask for a date of birth between `min` and `max`, both included, in Unix seconds.
-    pub fn birthdate_between(self, min: i64, max: i64) -> Query<K + 1, D> {
+    pub fn birthdate_between(self, min: i64, max: i64) -> Query<K + 1, D, B, F> {
         assert((min != 0) & (max != 0) & (min <= max), "invalid birthdate range");
         self.with_birthdate_bounds(min, max)
     }
 
     /// Ask for an expiry date on or after `min`, in Unix seconds.
-    pub fn expiry_date_min(self, min: u64) -> Query<K + 1, D> {
+    pub fn expiry_date_min(self, min: u64) -> Query<K + 1, D, B, F> {
         assert(min != 0, "expiry date bound is zero");
         self.with_expiry_date_bounds(min, 0)
     }
 
     /// Ask for an expiry date on or before `max`, in Unix seconds.
-    pub fn expiry_date_max(self, max: u64) -> Query<K + 1, D> {
+    pub fn expiry_date_max(self, max: u64) -> Query<K + 1, D, B, F> {
         assert(max != 0, "expiry date bound is zero");
         self.with_expiry_date_bounds(0, max)
     }
 
     /// Ask for an expiry date between `min` and `max`, both included, in Unix seconds.
-    pub fn expiry_date_between(self, min: u64, max: u64) -> Query<K + 1, D> {
+    pub fn expiry_date_between(self, min: u64, max: u64) -> Query<K + 1, D, B, F> {
         assert((min != 0) & (max != 0) & (min <= max), "invalid expiry date range");
         self.with_expiry_date_bounds(min, max)
     }
 
     /// Ask for a nationality in `countries`, listed in the order the SDK request lists them.
-    pub fn nationality_in<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D> {
+    pub fn nationality_in<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_NATIONALITY_INCLUSION,
             "nationality inclusion requested twice",
@@ -137,7 +146,7 @@ impl<let K: u32, let D: u32> Query<K, D> {
     }
 
     /// Ask for a nationality not in `countries`.
-    pub fn nationality_out<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D> {
+    pub fn nationality_out<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_NATIONALITY_EXCLUSION,
             "nationality exclusion requested twice",
@@ -146,7 +155,7 @@ impl<let K: u32, let D: u32> Query<K, D> {
     }
 
     /// Ask for an issuing country in `countries`, listed in the order the SDK request lists them.
-    pub fn issuing_country_in<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D> {
+    pub fn issuing_country_in<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_ISSUING_COUNTRY_INCLUSION,
             "issuing country inclusion requested twice",
@@ -155,7 +164,7 @@ impl<let K: u32, let D: u32> Query<K, D> {
     }
 
     /// Ask for an issuing country not in `countries`.
-    pub fn issuing_country_out<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D> {
+    pub fn issuing_country_out<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_ISSUING_COUNTRY_EXCLUSION,
             "issuing country exclusion requested twice",
@@ -163,25 +172,16 @@ impl<let K: u32, let D: u32> Query<K, D> {
         )
     }
 
-    /// Ask for the proof to be bound to `address` and to the network the contract runs on, whose
-    /// chain id is its rollup version. The SDK request binds the user's address and the chain
-    /// `aztec` or `aztec_testnet`.
-    pub fn bind_user_address(self, address: AztecAddress) -> Query<K + 1, D> {
-        let mut query = self.with_check(CHECK_BIND, "bind requested twice");
-        query.bound_address = Option::some(address);
-        query
-    }
-
     /// Ask for the holder not to be on the sanctions lists, screened in strict mode, as the SDK's
     /// `sanctions()` does by default: a match on first and last name alone also fails. The client
     /// stashes the sanctions root the proof was made against in the sanctions capsule.
-    pub fn sanctions(self) -> Query<K + 1, D> {
+    pub fn sanctions(self) -> Query<K + 1, D, B, F> {
         self.with_sanctions(true)
     }
 
     /// Ask for the holder not to be on the sanctions lists, screened in non-strict mode: only a
     /// match on name and date or year of birth, or on document number and nationality, fails.
-    pub fn non_strict_sanctions(self) -> Query<K + 1, D> {
+    pub fn non_strict_sanctions(self) -> Query<K + 1, D, B, F> {
         self.with_sanctions(false)
     }
 
@@ -189,12 +189,30 @@ impl<let K: u32, let D: u32> Query<K, D> {
         self.sanctions.is_some()
     }
 
+    pub(crate) fn face_match_mode(self) -> Option<u8> {
+        self.face_match
+    }
+
     pub(crate) fn expected_commitments(
         self,
         disclosure: Option<Disclosure>,
         sanctions_root: Option<Field>,
+        face_match: Option<FaceMatch>,
         chain_id: Field,
     ) -> [Field; K - 3] {
+        let expected = self.commitments_of(disclosure, sanctions_root, face_match, chain_id);
+        assert(expected.len() == K - 3, "wrong number of expected commitments");
+        expected.storage()
+    }
+
+    // The param commitments the query asks for, the face match's only when `face_match` is some
+    pub(crate) fn commitments_of(
+        self,
+        disclosure: Option<Disclosure>,
+        sanctions_root: Option<Field>,
+        face_match: Option<FaceMatch>,
+        chain_id: Field,
+    ) -> BoundedVec<Field, K - 3> {
         let mut expected: BoundedVec<Field, K - 3> = BoundedVec::new();
         for i in 0..K - 3 {
             if i < self.commitments.len() {
@@ -202,8 +220,12 @@ impl<let K: u32, let D: u32> Query<K, D> {
             }
         }
 
-        if self.bound_address.is_some() {
-            expected.push(bind_commitment(self.bound_address.unwrap().to_field(), chain_id));
+        if B == 1 {
+            expected.push(bind_commitment(
+                self.bound_address.map(|address: AztecAddress| address.to_field()),
+                chain_id,
+                self.bound_custom_data,
+            ));
         }
 
         if disclosure.is_some() {
@@ -215,8 +237,11 @@ impl<let K: u32, let D: u32> Query<K, D> {
             expected.push(sanctions_commitment(sanctions_root.unwrap(), self.sanctions.unwrap()));
         }
 
-        assert(expected.len() == K - 3, "wrong number of expected commitments");
-        expected.storage()
+        if face_match.is_some() {
+            expected.push(face_match.unwrap().commitment());
+        }
+
+        expected
     }
 
     pub(crate) fn assert_disclosed(self, disclosure: Disclosure) {
@@ -251,12 +276,12 @@ impl<let K: u32, let D: u32> Query<K, D> {
     }
 
     // The age, birthdate and expiry date subproofs commit to both bounds, 0 for an unchecked one
-    fn with_age_bounds(self, min: u8, max: u8) -> Query<K + 1, D> {
+    fn with_age_bounds(self, min: u8, max: u8) -> Query<K + 1, D, B, F> {
         assert((min < 100) & (max < 100), "age bound must be below 100");
         self.with_commitment(CHECK_AGE, "age requested twice", age_commitment(min, max))
     }
 
-    fn with_birthdate_bounds(self, min: i64, max: i64) -> Query<K + 1, D> {
+    fn with_birthdate_bounds(self, min: i64, max: i64) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_BIRTHDATE,
             "birthdate requested twice",
@@ -264,7 +289,7 @@ impl<let K: u32, let D: u32> Query<K, D> {
         )
     }
 
-    fn with_expiry_date_bounds(self, min: u64, max: u64) -> Query<K + 1, D> {
+    fn with_expiry_date_bounds(self, min: u64, max: u64) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_EXPIRY_DATE,
             "expiry date requested twice",
@@ -277,19 +302,25 @@ impl<let K: u32, let D: u32> Query<K, D> {
         check: u16,
         message: str<M>,
         commitment: Field,
-    ) -> Query<K + 1, D> {
+    ) -> Query<K + 1, D, B, F> {
         let mut query = self.with_check(check, message);
         query.commitments.push(commitment);
         query
     }
 
-    fn with_sanctions(self, strict: bool) -> Query<K + 1, D> {
+    fn with_sanctions(self, strict: bool) -> Query<K + 1, D, B, F> {
         let mut query = self.with_check(CHECK_SANCTIONS, "sanctions requested twice");
         query.sanctions = Option::some(strict);
         query
     }
 
-    fn with_check<let M: u32>(self, check: u16, message: str<M>) -> Query<K + 1, D> {
+    fn with_face_match(self, mode: u8) -> Query<K + 1, D, B, F> {
+        let mut query = self.with_check(CHECK_FACE_MATCH, "face match requested twice");
+        query.face_match = Option::some(mode);
+        query
+    }
+
+    fn with_check<let M: u32>(self, check: u16, message: str<M>) -> Query<K + 1, D, B, F> {
         assert(self.checks & check == 0, message);
 
         let mut query = self.resized();
@@ -297,7 +328,7 @@ impl<let K: u32, let D: u32> Query<K, D> {
         query
     }
 
-    fn resized<let L: u32, let E: u32>(self) -> Query<L, E> {
+    fn resized<let L: u32, let E: u32, let C: u32, let G: u32>(self) -> Query<L, E, C, G> {
         let mut commitments = BoundedVec::new();
         for i in 0..K {
             if i < self.commitments.len() {
@@ -309,59 +340,134 @@ impl<let K: u32, let D: u32> Query<K, D> {
             checks: self.checks,
             disclosed_fields: self.disclosed_fields,
             sanctions: self.sanctions,
+            face_match: self.face_match,
             bound_address: self.bound_address,
+            bound_custom_data: self.bound_custom_data,
         }
     }
 }
 
-impl<let K: u32> Query<K, 0> {
+impl<let K: u32, let D: u32, let B: u32> Query<K, D, B, 0> {
+    /// Ask for a face match: ZKPassport's app matched the holder's face against the document's
+    /// photo, as a request's `facematch("regular")` asks. The client stashes the face match's
+    /// parameters in the face match capsule.
+    ///
+    /// Only a face match the L1 verifier accepts verifies: one made in production by ZKPassport's
+    /// iOS app, App Clip or Android app. An Android face match's attestation must also have been
+    /// checked against a revocation root the registry accepts.
+    pub fn face_match(self) -> Query<K + 1, D, B, 1> {
+        self.with_face_match(FACE_MATCH_MODE_REGULAR).resized()
+    }
+
+    /// Ask for a strict face match, as a request's `facematch("strict")` asks. The ZKPassport SDK
+    /// only makes a salted unique identifier with one. The same face matches verify as for
+    /// `face_match`.
+    pub fn strict_face_match(self) -> Query<K + 1, D, B, 1> {
+        self.with_face_match(FACE_MATCH_MODE_STRICT).resized()
+    }
+}
+
+impl<let K: u32, let D: u32, let F: u32> Query<K, D, 0, F> {
+    /// Ask for the proof to be bound to `address` and to the network the contract runs on, whose
+    /// chain id is its rollup version. The SDK request binds `user_address`, the chain `aztec` or
+    /// `aztec_testnet`, and `custom_data` if the query binds it too.
+    pub fn bind_user_address(self, address: AztecAddress) -> Query<K + 1, D, 1, F> {
+        self.first_bind().bind_user_address(address)
+    }
+
+    /// Ask for the proof to be bound to `data` and to the network the contract runs on. `data`
+    /// holds 1 to 464 bytes and is committed as its UTF-8 bytes, as the SDK writes its custom data
+    /// string, so the two must match exactly. The SDK request binds `custom_data`, the chain
+    /// `aztec` or `aztec_testnet`, and `user_address` if the query binds it too.
+    pub fn bind_custom_data<let N: u32>(self, data: str<N>) -> Query<K + 1, D, 1, F> {
+        self.first_bind().bind_custom_data(data)
+    }
+
+    fn first_bind(self) -> Query<K + 1, D, 1, F> {
+        self.resized()
+    }
+}
+
+// Once one thing is bound, the others share its bind subproof.
+impl<let K: u32, let D: u32, let F: u32> Query<K, D, 1, F> {
+    /// Ask for the proof to be bound to `address` and to the network the contract runs on, whose
+    /// chain id is its rollup version. The SDK request binds `user_address`, the chain `aztec` or
+    /// `aztec_testnet`, and `custom_data` if the query binds it too.
+    pub fn bind_user_address(self, address: AztecAddress) -> Self {
+        assert(self.bound_address.is_none(), "user address bound twice");
+
+        let mut query = self;
+        query.bound_address = Option::some(address);
+        query
+    }
+
+    /// Ask for the proof to be bound to `data` and to the network the contract runs on. `data`
+    /// holds 1 to 464 bytes and is committed as its UTF-8 bytes, as the SDK writes its custom data
+    /// string, so the two must match exactly. The SDK request binds `custom_data`, the chain
+    /// `aztec` or `aztec_testnet`, and `user_address` if the query binds it too.
+    pub fn bind_custom_data<let N: u32>(self, data: str<N>) -> Self {
+        // The SDK writes no custom data entry for an empty string
+        std::static_assert(N != 0, "custom data is empty");
+        std::static_assert(
+            N <= CUSTOM_DATA_MAX_LENGTH,
+            "custom data longer than 464 bytes",
+        );
+        assert(self.bound_custom_data.is_none(), "custom data bound twice");
+
+        let mut query = self;
+        query.bound_custom_data = Option::some(BoundedVec::from_array(data.as_bytes()));
+        query
+    }
+}
+
+impl<let K: u32, let B: u32, let F: u32> Query<K, 0, B, F> {
     /// Ask for the document code to be disclosed, such as "P<" for a passport.
-    pub fn disclose_document_type(self) -> Query<K + 1, 1> {
+    pub fn disclose_document_type(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_DOCUMENT_TYPE)
     }
 
     /// Ask for the issuing country to be disclosed.
-    pub fn disclose_issuing_country(self) -> Query<K + 1, 1> {
+    pub fn disclose_issuing_country(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_ISSUING_COUNTRY)
     }
 
     /// Ask for the document number to be disclosed.
-    pub fn disclose_document_number(self) -> Query<K + 1, 1> {
+    pub fn disclose_document_number(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_DOCUMENT_NUMBER)
     }
 
     /// Ask for the nationality to be disclosed.
-    pub fn disclose_nationality(self) -> Query<K + 1, 1> {
+    pub fn disclose_nationality(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_NATIONALITY)
     }
 
     /// Ask for the date of birth to be disclosed.
-    pub fn disclose_birthdate(self) -> Query<K + 1, 1> {
+    pub fn disclose_birthdate(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_BIRTHDATE)
     }
 
     /// Ask for the expiry date to be disclosed.
-    pub fn disclose_expiry_date(self) -> Query<K + 1, 1> {
+    pub fn disclose_expiry_date(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_EXPIRY_DATE)
     }
 
     /// Ask for the gender to be disclosed.
-    pub fn disclose_gender(self) -> Query<K + 1, 1> {
+    pub fn disclose_gender(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_GENDER)
     }
 
     /// Ask for the name to be disclosed. A request for the first or last name alone discloses
     /// only that part of the name field; use `disclose_full_name` to require all of it.
-    pub fn disclose_name(self) -> Query<K + 1, 1> {
+    pub fn disclose_name(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_NAME)
     }
 
     /// Ask for the whole name field to be disclosed, as the SDK's full name request does.
-    pub fn disclose_full_name(self) -> Query<K + 1, 1> {
+    pub fn disclose_full_name(self) -> Query<K + 1, 1, B, F> {
         self.first_disclosure(FIELD_FULL_NAME)
     }
 
-    fn first_disclosure(self, field: u16) -> Query<K + 1, 1> {
+    fn first_disclosure(self, field: u16) -> Query<K + 1, 1, B, F> {
         let mut query = self.resized();
         query.disclosed_fields = field;
         query
@@ -369,7 +475,7 @@ impl<let K: u32> Query<K, 0> {
 }
 
 // Once one field is disclosed, the others share its disclose subproof.
-impl<let K: u32> Query<K, 1> {
+impl<let K: u32, let B: u32, let F: u32> Query<K, 1, B, F> {
     /// Ask for the document code to be disclosed, such as "P<" for a passport.
     pub fn disclose_document_type(self) -> Self {
         self.another_disclosure(FIELD_DOCUMENT_TYPE)
@@ -427,23 +533,41 @@ mod test {
     use crate::query::Query;
     use crate::verify::Disclosure;
     use aztec::protocol::{address::AztecAddress, traits::{FromField, ToField}};
+    use zkpassport::app_attest::{APPLE_ROOT_KEY_HASH, IOS_APP_ID_HASH};
     use zkpassport::commitments::{
         age_commitment, bind_commitment, birthdate_commitment, disclose_commitment,
         expiry_date_commitment, issuing_country_exclusion_commitment,
         issuing_country_inclusion_commitment, nationality_exclusion_commitment,
         nationality_inclusion_commitment, sanctions_commitment,
     };
+    use zkpassport::constants::{
+        APP_ATTEST_ENV_PRODUCTION, FACE_MATCH_MODE_REGULAR, FACE_MATCH_MODE_STRICT,
+    };
+    use zkpassport::face_match::FaceMatch;
     use zkpassport::fixtures::{SANCTIONS_COMMITMENT, SANCTIONS_ROOT};
 
-    fn subproofs<let K: u32, let D: u32>(_query: Query<K, D>) -> u32 {
+    fn subproofs<let K: u32, let D: u32, let B: u32, let F: u32>(_query: Query<K, D, B, F>) -> u32 {
         K
     }
 
     // The chain id of the network a test's contract runs on, Aztec testnet's rollup version
     global CHAIN_ID: Field = 679261766;
 
-    fn commitments_without_payloads<let K: u32, let D: u32>(query: Query<K, D>) -> [Field; K - 3] {
-        query.expected_commitments(Option::none(), Option::none(), CHAIN_ID)
+    fn commitments_without_payloads<let K: u32, let D: u32, let B: u32, let F: u32>(
+        query: Query<K, D, B, F>,
+    ) -> [Field; K - 3] {
+        query.expected_commitments(Option::none(), Option::none(), Option::none(), CHAIN_ID)
+    }
+
+    fn ios_face_match(mode: u8) -> FaceMatch {
+        FaceMatch {
+            root_key_leaf: APPLE_ROOT_KEY_HASH,
+            environment: APP_ATTEST_ENV_PRODUCTION,
+            app_id_hash: IOS_APP_ID_HASH,
+            integrity_public_key_hash: 0,
+            mode,
+            revocation_root: 0,
+        }
     }
 
     // A passport's disclosure of its document type and `field` at `index`, nothing else
@@ -490,7 +614,7 @@ mod test {
                 nationality_exclusion_commitment(["ITA"]),
                 issuing_country_inclusion_commitment(["ESP"]),
                 issuing_country_exclusion_commitment(["USA"]),
-                bind_commitment(user.to_field(), CHAIN_ID),
+                bind_commitment(Option::some(user.to_field()), CHAIN_ID, Option::none()),
             ],
         );
     }
@@ -534,12 +658,76 @@ mod test {
     }
 
     #[test]
+    fn binding_an_address_and_custom_data_adds_one_subproof() {
+        let user = AztecAddress::from_field(0x1234);
+        let query = Query::new().bind_user_address(user).bind_custom_data("order-42");
+
+        assert_eq(subproofs(query), 4);
+        assert_eq(
+            commitments_without_payloads(query),
+            [bind_commitment(
+                Option::some(user.to_field()),
+                CHAIN_ID,
+                Option::some(BoundedVec::from_array("order-42".as_bytes())),
+            )],
+        );
+    }
+
+    #[test]
+    fn the_bind_order_does_not_change_the_commitment() {
+        let user = AztecAddress::from_field(0x1234);
+
+        assert_eq(
+            commitments_without_payloads(Query::new()
+                .bind_custom_data("order-42")
+                .bind_user_address(user)),
+            commitments_without_payloads(Query::new().bind_user_address(user).bind_custom_data(
+                "order-42",
+            )),
+        );
+    }
+
+    #[test]
+    fn binds_custom_data_without_an_address() {
+        let query = Query::new().age_min(18).bind_custom_data("order-42");
+
+        assert_eq(subproofs(query), 5);
+        assert_eq(
+            commitments_without_payloads(query),
+            [
+                age_commitment(18, 0),
+                bind_commitment(
+                    Option::none(),
+                    CHAIN_ID,
+                    Option::some(BoundedVec::from_array("order-42".as_bytes())),
+                ),
+            ],
+        );
+    }
+
+    #[test(should_fail_with = "user address bound twice")]
+    fn rejects_a_user_address_bound_twice() {
+        let user = AztecAddress::from_field(0x1234);
+        let _ = Query::new().bind_user_address(user).bind_user_address(user);
+    }
+
+    #[test(should_fail_with = "custom data bound twice")]
+    fn rejects_custom_data_bound_twice() {
+        let _ = Query::new().bind_custom_data("order-42").bind_custom_data("order-43");
+    }
+
+    #[test]
     fn a_disclosure_and_sanctions_complete_the_expected_commitments() {
         let disclosure = passport_disclosure(54, "FRA".as_bytes());
         let query = Query::new().age_min(18).disclose_nationality().sanctions();
 
         assert_eq(
-            query.expected_commitments(Option::some(disclosure), Option::some(0xabc), CHAIN_ID),
+            query.expected_commitments(
+                Option::some(disclosure),
+                Option::some(0xabc),
+                Option::none(),
+                CHAIN_ID,
+            ),
             [
                 age_commitment(18, 0),
                 disclose_commitment(disclosure.mask, disclosure.bytes),
@@ -553,7 +741,12 @@ mod test {
         let query = Query::new().sanctions();
 
         assert_eq(
-            query.expected_commitments(Option::none(), Option::some(SANCTIONS_ROOT), CHAIN_ID),
+            query.expected_commitments(
+                Option::none(),
+                Option::some(SANCTIONS_ROOT),
+                Option::none(),
+                CHAIN_ID,
+            ),
             [SANCTIONS_COMMITMENT],
         );
     }
@@ -563,9 +756,46 @@ mod test {
         let query = Query::new().non_strict_sanctions();
 
         assert_eq(
-            query.expected_commitments(Option::none(), Option::some(0xabc), CHAIN_ID),
+            query.expected_commitments(Option::none(), Option::some(0xabc), Option::none(), CHAIN_ID),
             [sanctions_commitment(0xabc, false)],
         );
+    }
+
+    #[test]
+    fn a_face_match_adds_a_subproof_and_its_commitment() {
+        let user = AztecAddress::from_field(0x1234);
+        let face_match = ios_face_match(FACE_MATCH_MODE_STRICT);
+        let query = Query::new().strict_face_match().bind_user_address(user);
+
+        assert_eq(subproofs(query), 5);
+        let commitments = query.expected_commitments(
+            Option::none(),
+            Option::none(),
+            Option::some(face_match),
+            CHAIN_ID,
+        );
+        let bind = bind_commitment(Option::some(user.to_field()), CHAIN_ID, Option::none());
+        assert_eq(commitments.len(), 2);
+        assert(commitments.any(|commitment| commitment == bind));
+        assert(commitments.any(|commitment| commitment == face_match.commitment()));
+    }
+
+    #[test]
+    fn face_match_asks_for_a_regular_face_match_and_strict_face_match_for_a_strict_one() {
+        assert(Query::new().face_match_mode().is_none());
+        assert_eq(
+            Query::new().face_match().face_match_mode(),
+            Option::some(FACE_MATCH_MODE_REGULAR),
+        );
+        assert_eq(
+            Query::new().strict_face_match().face_match_mode(),
+            Option::some(FACE_MATCH_MODE_STRICT),
+        );
+    }
+
+    #[test(should_fail_with = "wrong number of expected commitments")]
+    fn a_face_match_query_expects_the_face_match() {
+        let _ = commitments_without_payloads(Query::new().face_match());
     }
 
     #[test(should_fail_with = "age requested twice")]

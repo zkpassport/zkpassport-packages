@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { createRegistryClient } from "@zkpassport/registry"
-import type { ProofResult, SupportedChain } from "@zkpassport/utils"
+import type { FacematchCommittedInputs, ProofResult, SupportedChain } from "@zkpassport/utils"
 import { calculateCircuitRoot } from "@zkpassport/utils/registry"
+import {
+  APPLE_APP_ATTEST_ROOT_KEY_HASH,
+  GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH,
+  ZKPASSPORT_ANDROID_APP_ID_HASH,
+  ZKPASSPORT_IOS_APP_ID_HASH,
+} from "../src/constants"
 import { ZKPassport } from "../src/index"
 
 // A real circuits 0.23.0 outer_count_5 proof of {age, bind}, the one the Aztec library's TXE tests
@@ -24,6 +30,8 @@ const fixture = JSON.parse(
 ) as AgeFixture
 
 const USER = `0x${"11".repeat(32)}`
+// The tier 2 outer circuit answering the same {age, bind} request as the fixture
+const ATTESTED_CIRCUIT = "outer_attested_id_count_3"
 const bare = (field: string) => field.replace(/^0x/, "").padStart(64, "0")
 const hexField = (field: string | number) =>
   `0x${(typeof field === "number" ? field.toString(16) : bare(field)).padStart(64, "0")}`
@@ -40,9 +48,12 @@ describe("getAztecVerifierParameters", () => {
 
   let originalFetch: typeof globalThis.fetch
   let fetchedUrls: string[]
+  // The outer circuit the stubbed circuits host serves the fixture's vk as
+  let servedCircuit: string
 
   beforeEach(async () => {
     const circuitRoot = await calculateCircuitRoot({ hashes: [fixture.vkeyHashPoseidon2] })
+    servedCircuit = fixture.circuit
     originalFetch = globalThis.fetch
     fetchedUrls = []
     globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -52,11 +63,11 @@ describe("getAztecVerifierParameters", () => {
         return Response.json({
           version: fixture.circuitVersion,
           root: circuitRoot,
-          circuits: { [fixture.circuit]: { hash: fixture.vkeyHashPoseidon2 } },
+          circuits: { [servedCircuit]: { hash: fixture.vkeyHashPoseidon2 } },
         })
       }
       return Response.json({
-        name: fixture.circuit,
+        name: servedCircuit,
         hash: fixture.vkeyHashPoseidon2,
         vkey_hash: fixture.vkeyHashPoseidon2,
         noir_version: "1.0.0",
@@ -120,25 +131,147 @@ describe("getAztecVerifierParameters", () => {
     ])
   })
 
-  test("rejects a proof with a face match, which the Aztec library doesn't verify yet", async () => {
+  // A strict face match from ZKPassport's iOS app
+  const iosFacematch: FacematchCommittedInputs = {
+    rootKeyLeaf: APPLE_APP_ATTEST_ROOT_KEY_HASH,
+    environment: "production",
+    appIdHash: ZKPASSPORT_IOS_APP_ID_HASH,
+    integrityPubkeyHash: "0x00",
+    mode: "strict",
+  }
+
+  // The fixture as a camera-read ID's proof: the attested ID commitment first among its param
+  // commitments, and verification method 200. The SDK reads the public inputs, it doesn't verify them.
+  const attestedProof: ProofResult = {
+    name: ATTESTED_CIRCUIT,
+    version: fixture.circuitVersion,
+    vkeyHash: fixture.vkeyHashPoseidon2,
+    proof: [
+      ...fixture.publicInputs.slice(0, 5),
+      "0x2a77",
+      ...fixture.publicInputs.slice(5, -1),
+      hexField(200),
+      ...fixture.proof,
+    ]
+      .map(bare)
+      .join(""),
+    committedInputs: { attested_id_ios: iosFacematch },
+  }
+
+  test("adds the attested ID capsule of a camera-read ID's proof, and sizes its proof capsule", async () => {
+    servedCircuit = ATTESTED_CIRCUIT
+
+    const { capsules } = await new ZKPassport("example.com").getAztecVerifierParameters({
+      proof: attestedProof,
+      network: "aztec",
+    })
+
+    expect(capsules[0].slot).toEqual(1)
+    expect(capsules[0].fields).toHaveLength(586)
+    expect(capsules[0].fields.slice(115 + 458, 115 + 458 + 12)).toEqual(
+      [
+        ...fixture.publicInputs.slice(0, 5),
+        "0x2a77",
+        ...fixture.publicInputs.slice(5, -1),
+        hexField(200),
+      ].map(hexField),
+    )
+    expect(capsules.slice(1)).toEqual([
+      {
+        slot: 5,
+        fields: [
+          hexField(APPLE_APP_ATTEST_ROOT_KEY_HASH),
+          hexField(1),
+          hexField(ZKPASSPORT_IOS_APP_ID_HASH),
+          hexField(0),
+          hexField(2),
+          hexField(0),
+        ],
+      },
+    ])
+  })
+
+  test("reads an Android camera read's attestation", async () => {
+    servedCircuit = ATTESTED_CIRCUIT
+
+    const androidAttestation: FacematchCommittedInputs = {
+      ...iosFacematch,
+      rootKeyLeaf: GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH,
+      appIdHash: ZKPASSPORT_ANDROID_APP_ID_HASH,
+      integrityPubkeyHash: "0x1234",
+      revocationRoot: "0x5678",
+    }
+
+    const { capsules } = await new ZKPassport("example.com").getAztecVerifierParameters({
+      proof: { ...attestedProof, committedInputs: { attested_id_android: androidAttestation } },
+      network: "aztec",
+    })
+
+    expect(capsules[1].slot).toEqual(5)
+    expect(capsules[1].fields[0]).toEqual(hexField(GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH))
+    expect(capsules[1].fields[5]).toEqual(hexField("0x5678"))
+  })
+
+  test("rejects a camera-read ID's proof without its attestation", async () => {
+    servedCircuit = ATTESTED_CIRCUIT
+
     await expect(
       new ZKPassport("example.com").getAztecVerifierParameters({
-        proof: {
-          ...proof,
-          committedInputs: {
-            facematch: {
-              rootKeyLeaf: "0x01",
-              environment: "production",
-              appIdHash: "0x02",
-              integrityPubkeyHash: "0x00",
-              mode: "strict",
-            },
-          },
-        },
+        proof: { ...attestedProof, committedInputs: {} },
         network: "aztec",
       }),
-    ).rejects.toThrow(/face match/)
-    expect(fetchedUrls).toEqual([])
+    ).rejects.toThrow(/attested ID/)
+  })
+
+  test("adds a capsule for a face match, its parameters in the order the proof commits them", async () => {
+    const { capsules } = await new ZKPassport("example.com").getAztecVerifierParameters({
+      proof: { ...proof, committedInputs: { facematch: iosFacematch } },
+      network: "aztec",
+    })
+
+    expect(capsules.slice(1)).toEqual([
+      {
+        slot: 4,
+        fields: [
+          hexField(APPLE_APP_ATTEST_ROOT_KEY_HASH),
+          hexField(1),
+          hexField(ZKPASSPORT_IOS_APP_ID_HASH),
+          hexField(0),
+          hexField(2),
+          hexField(0),
+        ],
+      },
+    ])
+  })
+
+  test("adds the capsule of a face match from the Android app, with its revocation root", async () => {
+    const androidFacematch: FacematchCommittedInputs = {
+      rootKeyLeaf: GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH,
+      environment: "production",
+      appIdHash: ZKPASSPORT_ANDROID_APP_ID_HASH,
+      integrityPubkeyHash: "0x1234",
+      mode: "regular",
+      revocationRoot: "0x5678",
+    }
+
+    const { capsules } = await new ZKPassport("example.com").getAztecVerifierParameters({
+      proof: { ...proof, committedInputs: { facematch: androidFacematch } },
+      network: "aztec",
+    })
+
+    expect(capsules.slice(1)).toEqual([
+      {
+        slot: 4,
+        fields: [
+          hexField(GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH),
+          hexField(1),
+          hexField(ZKPASSPORT_ANDROID_APP_ID_HASH),
+          hexField("0x1234"),
+          hexField(1),
+          hexField("0x5678"),
+        ],
+      },
+    ])
   })
 
   test("rejects a proof of a circuits release the Aztec library doesn't verify", async () => {
@@ -188,12 +321,26 @@ describe("getAztecVerifierParameters", () => {
     ).rejects.toThrow(/bound to aztec_testnet/)
   })
 
-  // The Aztec library's bind commits to a user address and the contract's network, nothing else,
-  // so no network passed here can make another bind verify
+  test.each([
+    ["an address and custom data", { user_address: USER, custom_data: "order-42" }],
+    ["custom data without an address", { custom_data: "order-42" }],
+    ["the longest custom data", { user_address: USER, custom_data: "a".repeat(464) }],
+  ])("reads the vk for a proof that binds %s on an Aztec network", async (_, data) => {
+    await new ZKPassport("example.com").getAztecVerifierParameters({
+      proof: { ...proof, committedInputs: { bind: { data: { ...data, chain: "aztec_testnet" } } } },
+    })
+    expect(new Set(fetchedUrls)).toEqual(new Set(getCircuitUrls("aztec_testnet")))
+  })
+
+  // The Aztec library's bind commits to the contract's network and a user address, custom data of
+  // at most 464 bytes or both, so no network passed here can make another bind verify
   test.each([
     ["an address and no network", { user_address: USER }],
-    ["a network and no address", { chain: "aztec_testnet" }],
-    ["custom data", { user_address: USER, chain: "aztec_testnet", custom_data: "hi" }],
+    ["a network alone", { chain: "aztec_testnet" }],
+    [
+      "custom data longer than 464 bytes",
+      { user_address: USER, chain: "aztec_testnet", custom_data: "é".repeat(233) },
+    ],
     [
       "an address shorter than an Aztec address",
       { user_address: "0x1122", chain: "aztec_testnet" },
