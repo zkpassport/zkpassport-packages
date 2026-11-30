@@ -32,8 +32,8 @@ use zkpassport_registry_contract::{
 pub struct ServiceConfig {
     // The oldest circuits release the app accepts, as `circuit_version(major, minor, patch)`
     // packs it. The proof capsule carries the release the proof was made with, which the registry
-    // authenticates; the library parses 0.23.x, so MIN_SUPPORTED_CIRCUIT_VERSION accepts every
-    // release it can verify.
+    // authenticates; MIN_SUPPORTED_CIRCUIT_VERSION accepts every release the library
+    // can verify.
     pub min_version: Field,
     pub domain: Field, // scope_hash of the domain the app's requests come from, never 0
     pub scope: Field, // scope_hash of a scope within the domain, 0 for the whole domain
@@ -319,11 +319,10 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
 /// match reads the face match capsule.
 ///
 /// The proof capsule is `vk ‖ proof ‖ public inputs (K + 6) ‖ circuit version`: an outer_count_K
-/// proof of circuits 0.23.x, or the outer_aadhaar_count_(K - 2) proof answering the same request,
-/// and the release it was made with, packed as `circuit_version` does. The proof's verification
-/// method must be the chip (100) or Aadhaar (101), and `config` must accept it, which a config
-/// does unless it lists only other methods; `allow_method(VERIFICATION_METHOD_ICAO_CHIP)` accepts
-/// chips only.
+/// proof, or the outer_aadhaar_count_(K - 2) proof answering the same request, and the release it
+/// was made with, packed as `circuit_version` does. The proof's verification method must be the
+/// chip (100) or Aadhaar (101), and `config` must accept it, which a config does unless it lists
+/// only other methods; `allow_method(VERIFICATION_METHOD_ICAO_CHIP)` accepts chips only.
 ///
 /// An Aadhaar passes only a query that asks for a `strict_face_match()`, as anyone with a copy of
 /// its QR code could otherwise prove with it, and that asks nothing about nationality, which an

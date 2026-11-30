@@ -2,7 +2,7 @@
 pub global VK_FIELDS: u32 = 115;
 pub global PROOF_FIELDS: u32 = 458;
 
-// Public-input layout of a circuits 0.23.x outer proof — mirrors zkpassport-packages
+// Public-input layout of a supported circuits release's outer proof — mirrors zkpassport-packages
 // Constants.sol / lib/Types.sol. For P param commitments: total length = P + 9. An outer_count_K
 // proof (a chip read) carries K - 3, an outer_attested_id_count_N proof (a camera read) N.
 pub(crate) global PI_CERT_ROOT: u32 = 0;
