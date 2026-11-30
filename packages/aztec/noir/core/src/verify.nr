@@ -12,7 +12,7 @@ pub struct VerifiedOuterProof<let P: u32> {
     pub vk_hash: Field,
 }
 
-/// Verifies a circuits 0.23.x outer proof with `P` param commitments (P + 9 public inputs).
+/// Verifies an outer proof with `P` param commitments (P + 9 public inputs).
 ///
 /// Does NOT check: the verification method, the circuits version, registry roots, vk acceptance,
 /// OPRF binding, or freshness (needs a PrivateContext).
