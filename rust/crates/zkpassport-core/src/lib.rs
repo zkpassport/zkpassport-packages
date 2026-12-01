@@ -20,6 +20,7 @@ pub mod curves;
 mod curves_gen;
 pub mod der;
 pub mod disclosure;
+pub mod document;
 pub mod facematch;
 pub mod dsc;
 pub mod id_data;

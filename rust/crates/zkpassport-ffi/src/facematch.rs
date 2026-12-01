@@ -2,11 +2,8 @@
 //! derive the attestation witness fields. JSON-in / JSON-out (like the other FFI fns).
 use base64::Engine;
 use serde::Deserialize;
-use zkpassport_core::bytes::left_pad_with_zeros;
-use zkpassport_core::facematch::{
-    app_id_hash, build_facematch_client_data, facematch_attestation_inputs, hash_faceprint_poseidon2,
-    pack_and_hash_poseidon2,
-};
+use zkpassport_core::document::sod_dg2_hash;
+use zkpassport_core::facematch::{app_id_hash, facematch_attestation_inputs, facematch_client_data};
 use zkpassport_core::input_gen::hash_data_group;
 use zkpassport_core::sod::parse_sod;
 
@@ -39,12 +36,7 @@ fn resolve_dg2_hash(dg2_hash: &Option<String>, sod: &Option<String>, dg2: &Optio
     if let Some(raw) = dg2 {
         return hash_data_group(&b64(raw)?, &parsed.dg_hash_alg);
     }
-    parsed
-        .dg_hashes
-        .iter()
-        .find(|(n, _)| *n == 2)
-        .map(|(_, h)| h.clone())
-        .ok_or_else(|| "SOD has no DG2 hash".into())
+    sod_dg2_hash(&parsed)
 }
 
 #[derive(Deserialize)]
@@ -66,15 +58,12 @@ struct ClientDataReq {
 pub fn facematch_client_data_json(req: &str) -> Result<serde_json::Value, String> {
     let r: ClientDataReq = serde_json::from_str(req).map_err(|e| e.to_string())?;
     let dg2_hash = resolve_dg2_hash(&r.dg2_hash, &r.sod, &r.dg2)?;
-    let fp_hash = hash_faceprint_poseidon2(&r.dg2_faceprint)?;
-    let client_data =
-        build_facematch_client_data(&r.app_version, r.mode, &dg2_hash, &fp_hash, r.cosine, r.threshold)?;
-    // App Attest signs this hash and the circuit rebuilds it with 32 bytes, so a leading zero byte must stay
-    let cd_hash = left_pad_with_zeros(&pack_and_hash_poseidon2(&client_data), 32);
+    let data =
+        facematch_client_data(&r.app_version, r.mode, &dg2_hash, &r.dg2_faceprint, r.cosine, r.threshold)?;
     Ok(serde_json::json!({
-        "clientData": hex::encode(&client_data),
-        "clientDataHashB64": base64::engine::general_purpose::STANDARD.encode(&cd_hash),
-        "dg2FaceprintHash": hex::encode(&fp_hash),
+        "clientData": hex::encode(&data.client_data),
+        "clientDataHashB64": base64::engine::general_purpose::STANDARD.encode(&data.client_data_hash),
+        "dg2FaceprintHash": hex::encode(&data.dg2_faceprint_hash),
     }))
 }
 

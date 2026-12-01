@@ -584,6 +584,32 @@ pub fn build_facematch_client_data(
     Ok(tlv_bytes(0x30, &top))
 }
 
+pub struct FacematchClientData {
+    /// The ZKPassportAppAttest DER.
+    pub client_data: Vec<u8>,
+    /// What App Attest signs: 32 bytes.
+    pub client_data_hash: Vec<u8>,
+    pub dg2_faceprint_hash: Vec<u8>,
+}
+
+/// The `client_data` of a face match and the hash of it that App Attest signs.
+/// `cosine`/`threshold` are the scores × 10^8.
+pub fn facematch_client_data(
+    app_version: &str,
+    mode: u8,
+    dg2_hash: &[u8],
+    dg2_faceprint: &[f32],
+    cosine: i64,
+    threshold: Option<i64>,
+) -> Result<FacematchClientData, String> {
+    let dg2_faceprint_hash = hash_faceprint_poseidon2(dg2_faceprint)?;
+    let client_data =
+        build_facematch_client_data(app_version, mode, dg2_hash, &dg2_faceprint_hash, cosine, threshold)?;
+    // App Attest signs this hash and the circuit rebuilds it with 32 bytes, so a leading zero byte must stay
+    let client_data_hash = left_pad_with_zeros(&pack_and_hash_poseidon2(&client_data), 32);
+    Ok(FacematchClientData { client_data, client_data_hash, dg2_faceprint_hash })
+}
+
 /// `hashFaceprintPoseidon2` (utils.ts): serialize 512 floats as big-endian f32
 /// (normalizing -0 → +0), then the same pack+poseidon2 as `pack_and_hash_poseidon2`.
 pub fn hash_faceprint_poseidon2(faceprint: &[f32]) -> Result<Vec<u8>, String> {

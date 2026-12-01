@@ -296,6 +296,84 @@ pub fn aadhaar_outer_circuit_name(disclosure_count: usize, evm: bool) -> Result<
     Ok(format!("outer_{}aadhaar_count_{}", if evm { "evm_" } else { "" }, disclosure_count + 1))
 }
 
+/// A proof to combine, as the prover made it.
+pub struct Subproof<'a> {
+    pub name: &'a str,
+    /// The public inputs, then the proof: hex.
+    pub proof: &'a str,
+    pub vkey: &'a [u8],
+}
+
+pub struct OuterRequest {
+    pub circuit_name: String,
+    pub circuit_registry_root: String,
+    pub outer_circuit_hash: String,
+    pub outer_circuit_url: String,
+    pub inputs: Value,
+}
+
+/// The outer circuit that combines these subproofs, and its inputs. The base subproofs come
+/// first (three for a chip ID, one for an Aadhaar), then one per disclosure.
+pub fn build_outer_request(
+    subproofs: &[Subproof],
+    manifest: &CircuitManifest,
+    evm: bool,
+    chain_id: u64,
+) -> Result<OuterRequest, String> {
+    let is_aadhaar = subproofs.first().is_some_and(|s| s.name == crate::aadhaar::AADHAAR_CIRCUIT_NAME);
+    let base_count = if is_aadhaar { 1 } else { 3 };
+    if subproofs.len() <= base_count {
+        return Err("need the base subproofs + 1 disclosure subproof".into());
+    }
+    let build = |s: &Subproof| -> Result<OuterSubproof, String> {
+        let key_hash = manifest
+            .circuits
+            .get(s.name)
+            .ok_or_else(|| format!("circuit {} not in manifest", s.name))?
+            .hash
+            .clone();
+        let pd = get_proof_data(s.proof, num_public_inputs(s.name, Some(&manifest.version)))?;
+        let (tree_index, tree_hash_path) = circuit_merkle_proof(manifest, &key_hash)?;
+        Ok(OuterSubproof {
+            // 0x-prefix each proof field so it matches public_inputs and vkey. The
+            // cloud prover's compressed-evm path (bb `prove`, disable_zk) parses
+            // these as witness Fields and rejects bare hex ("Expected hexadecimal
+            // number for parameter: proof"); the recursive path tolerated it.
+            // get_proof_data stays bare-hex (faithful TS port) - normalize only here.
+            proof: pd.proof.iter().map(|f| format!("0x{f}")).collect(),
+            public_inputs: pd.public_inputs,
+            vkey: ultra_vk_to_fields(s.vkey),
+            key_hash,
+            tree_hash_path,
+            tree_index,
+        })
+    };
+    let subs: Vec<OuterSubproof> = subproofs.iter().map(build).collect::<Result<_, _>>()?;
+    let disclosures = &subs[base_count..];
+    let (inputs, circuit_name) = if is_aadhaar {
+        (
+            get_aadhaar_outer_circuit_inputs(&subs[0], disclosures, &manifest.root)?,
+            aadhaar_outer_circuit_name(disclosures.len(), evm)?,
+        )
+    } else {
+        (
+            get_outer_circuit_inputs(&subs[0], &subs[1], &subs[2], disclosures, &manifest.root)?,
+            outer_circuit_name(disclosures.len(), evm)?,
+        )
+    };
+    let entry = manifest
+        .circuits
+        .get(&circuit_name)
+        .ok_or_else(|| format!("outer circuit {circuit_name} not in manifest"))?;
+    Ok(OuterRequest {
+        circuit_registry_root: manifest.root.clone(),
+        outer_circuit_hash: entry.hash.clone(),
+        outer_circuit_url: crate::plan::packaged_circuit_url(chain_id, &entry.hash),
+        circuit_name,
+        inputs,
+    })
+}
+
 #[cfg(test)]
 mod verification_method_tests {
     use super::*;

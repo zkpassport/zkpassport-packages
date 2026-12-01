@@ -8,10 +8,13 @@ use crate::bytes::right_pad_with_zeros;
 use crate::commitments::IntegrityToDisclosureSalts;
 use crate::curves;
 use crate::disclosure::DisclosureInput;
+use crate::document::{sod_dg2_hash, IdSource};
 use crate::dsc::{get_dsc_circuit_inputs, DscInput, PackagedCertsMeta};
 use crate::id_data::{get_id_data_circuit_inputs, DscPublicKey, IdDataInput};
 use crate::integrity::{get_integrity_check_circuit_inputs, IntegrityInputData, DG1_INPUT_SIZE};
-use crate::registry::{hex_to_biguint, PackagedCertificate};
+use crate::plan::{plan_for_names, CircuitManifest};
+use crate::registry::{get_certificate_leaf_hashes, hex_to_biguint, match_csca, PackagedCertificate};
+use crate::select::get_circuit_names;
 use crate::signature::process_ecdsa_signature;
 use crate::sod::{parse_sod, ParsedSod, SodPublicKey};
 use num_bigint::BigUint;
@@ -406,5 +409,142 @@ pub fn generate_aadhaar_inputs(
         p.evm,
     )?;
     result[aadhaar::AADHAAR_CIRCUIT_NAME] = base_inputs;
+    Ok(result)
+}
+
+/// Everything the proofs of one ID need for a query.
+pub struct InputsRequest<'a> {
+    pub id: IdSource<'a>,
+    /// The registry's certificates, to match the CSCA and compute the leaves.
+    pub certificates: Option<&'a [PackagedCertificate]>,
+    pub certs_meta: &'a PackagedCertsMeta<'a>,
+    /// A CSCA matched by the caller, in place of the match in `certificates`.
+    pub csca: Option<&'a PackagedCertificate>,
+    /// Leaf hashes computed by the caller, in place of those of `certificates`.
+    pub cert_leaves: Option<Vec<BigUint>>,
+    pub query: &'a Value,
+    pub evm: bool,
+    pub nullifier_secret: BigUint,
+    pub hide_nullifier: bool,
+    pub service_scope: &'a str,
+    pub service_subscope: &'a str,
+    pub current_date_timestamp: u64,
+    /// With a manifest, the result names each circuit's download (`circuits`).
+    pub manifest: Option<&'a CircuitManifest>,
+    pub chain_id: u64,
+}
+
+/// All circuit inputs of one ID, plus the circuits in proving order: `base_circuits` names the
+/// base ones, `circuits` lists all of them (base first, then one per disclosure).
+pub fn generate_inputs(request: &InputsRequest, salts: &InputGenSalts) -> Result<Value, String> {
+    match &request.id {
+        IdSource::Chip { sod, dg1, dg2_hash } => chip_inputs(request, salts, sod, dg1, dg2_hash.as_deref()),
+        IdSource::Aadhaar { signed_data, signature } => aadhaar_inputs(request, salts, signed_data, signature),
+    }
+}
+
+fn chip_inputs(
+    request: &InputsRequest,
+    salts: &InputGenSalts,
+    sod_der: &[u8],
+    dg1: &[u8],
+    dg2_hash: Option<&[u8]>,
+) -> Result<Value, String> {
+    let parsed = parse_sod(sod_der)?;
+    let dg2_hash = match dg2_hash {
+        Some(hash) => hash.to_vec(),
+        None => sod_dg2_hash(&parsed)?,
+    };
+    let computed_leaves;
+    let cert_leaves = match &request.cert_leaves {
+        Some(leaves) => leaves,
+        None => {
+            let certs = request.certificates.ok_or("either cert_leaves or certificates is required")?;
+            computed_leaves = get_certificate_leaf_hashes(certs, request.certs_meta.version)?;
+            &computed_leaves
+        }
+    };
+    let csca = match request.csca {
+        Some(csca) => csca,
+        None => {
+            let certs = request.certificates.ok_or("either csca or certificates is required")?;
+            match_csca(certs, &parsed.dsc_country, parsed.authority_key_identifier.as_deref())
+                .ok_or("could not match a CSCA for this passport's DSC")?
+        }
+    };
+    let params = GenerateParams {
+        sod_der,
+        dg1,
+        dg2_hash: &dg2_hash,
+        csca,
+        certs_meta: request.certs_meta,
+        cert_leaves,
+        query: request.query,
+        evm: request.evm,
+        nullifier_secret: request.nullifier_secret.clone(),
+        hide_nullifier: request.hide_nullifier,
+        service_scope: scope_hash(request.service_scope),
+        service_subscope: scope_hash(request.service_subscope),
+        current_date_timestamp: request.current_date_timestamp,
+    };
+    let mut result = generate_all_inputs(&params, salts)?;
+    // Circuit names: base three (from the passport) + one per disclosure
+    // (query-driven, already named in the result), in proving order.
+    let names = get_circuit_names(&parsed, csca, request.evm)?;
+    let mut circuit_names: Vec<String> =
+        vec![names.dsc.clone(), names.id_data.clone(), names.integrity.clone()];
+    if let Some(discs) = result["disclosures"].as_array() {
+        for d in discs {
+            if let Some(n) = d["name"].as_str() {
+                circuit_names.push(n.to_string());
+            }
+        }
+    }
+    let name_refs: Vec<&str> = circuit_names.iter().map(|s| s.as_str()).collect();
+    result["base_circuits"] = json!({
+        "dsc": names.dsc, "id_data": names.id_data, "integrity": names.integrity,
+    });
+    result["circuits"] = match request.manifest {
+        Some(manifest) => plan_for_names(manifest, &name_refs, request.chain_id)?,
+        None => json!({ "list": circuit_names }),
+    };
+    Ok(result)
+}
+
+/// The inputs of an Aadhaar: one `aadhaar_id` base proof in place of the three chip base
+/// proofs. The result has it under `aadhaar_id` and names it in `base_circuits`.
+fn aadhaar_inputs(
+    request: &InputsRequest,
+    salts: &InputGenSalts,
+    signed_data: &[u8],
+    signature: &[u8],
+) -> Result<Value, String> {
+    use aadhaar::AADHAAR_CIRCUIT_NAME;
+    let certificates = request.certificates.ok_or("certificates is required")?;
+    let params = AadhaarParams {
+        signed_data,
+        signature,
+        certificates,
+        certs_meta: request.certs_meta,
+        cert_leaves: &get_certificate_leaf_hashes(certificates, request.certs_meta.version)?,
+        query: request.query,
+        evm: request.evm,
+        nullifier_secret: request.nullifier_secret.clone(),
+        hide_nullifier: request.hide_nullifier,
+        service_scope: scope_hash(request.service_scope),
+        service_subscope: scope_hash(request.service_subscope),
+        current_date_timestamp: request.current_date_timestamp,
+    };
+    let mut result = generate_aadhaar_inputs(&params, &salts.disclosure)?;
+    let mut circuit_names = vec![AADHAAR_CIRCUIT_NAME];
+    if let Some(disclosures) = result["disclosures"].as_array() {
+        circuit_names.extend(disclosures.iter().filter_map(|d| d["name"].as_str()));
+    }
+    let circuits = match request.manifest {
+        Some(manifest) => plan_for_names(manifest, &circuit_names, request.chain_id)?,
+        None => json!({ "list": circuit_names }),
+    };
+    result["circuits"] = circuits;
+    result["base_circuits"] = json!({ AADHAAR_CIRCUIT_NAME: AADHAAR_CIRCUIT_NAME });
     Ok(result)
 }

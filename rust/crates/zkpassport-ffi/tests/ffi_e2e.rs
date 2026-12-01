@@ -335,3 +335,78 @@ fn ffi_aadhaar_request_matches_ts() {
     let out: Value = serde_json::from_str(&generate_inputs_json(&refused.to_string())).unwrap();
     assert!(out["error"].as_str().unwrap().contains("nationality"), "{out}");
 }
+
+/// The sanctions request as the App Clip sends it: the tree is read from a file and must have
+/// the registry's root.
+#[test]
+fn ffi_sanctions_circuit_inputs_assembles() {
+    let v = load_vectors();
+    let sod_case = &v["sod"].as_array().unwrap()[0];
+    let id_case = v["idData"].as_array().unwrap().iter().find(|c| c["name"] == sod_case["name"]).unwrap();
+    let oracle_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../zkpassport-core/tests/fixtures/sanctions-oracle.json"
+    );
+    let oracle: Value = serde_json::from_str(&std::fs::read_to_string(oracle_path).unwrap()).unwrap();
+    let tree_path = std::env::temp_dir().join("zkpassport-ffi-sanctions-tree.json");
+    std::fs::write(&tree_path, oracle["serialized_tree"].to_string()).unwrap();
+    let request = |expected_root: &Value| {
+        json!({
+            "sod": sod_case["sod_base64"],
+            "dg1": b64(&bytes_of(&id_case["dg1"])),
+            "service_scope": "verifier.example.com", "service_subscope": "sub",
+            "current_date_timestamp": 1789000000,
+            "salt": "0x01",
+            "tree_path": tree_path,
+            "is_strict": true,
+            "expected_root": expected_root,
+        })
+        .to_string()
+    };
+
+    let inputs = zkpassport_ffi::sanctions_circuit_inputs_json(&request(&oracle["root"])).unwrap();
+
+    assert_eq!(inputs["root"], oracle["root"]);
+    assert_eq!(inputs["is_strict"], 1);
+    assert!(inputs["proofs"].is_object(), "{}", inputs["proofs"]);
+    assert!(zkpassport_ffi::sanctions_circuit_inputs_json(&request(&json!("0x01"))).is_err());
+}
+
+/// The outer proof request as the App Clip sends it: the subproofs by name, placed with the
+/// manifest's hashes.
+#[test]
+fn ffi_outer_request_names_the_circuit_and_carries_each_subproof() {
+    let manifest_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../packages/zkpassport-utils/tests/fixtures/manifest.json"
+    );
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(manifest_path).unwrap()).unwrap();
+    let names = [
+        "sig_check_dsc_tbs_700_rsa_pkcs_2048_sha256",
+        "sig_check_id_data_tbs_700_rsa_pkcs_2048_sha256",
+        "data_check_integrity_sha256",
+        "compare_age",
+    ];
+    let subproofs: Vec<Value> = (1u8..)
+        .zip(names)
+        .map(|(fill, name)| json!({ "name": name, "proof": hex::encode([fill; 320]), "vkey": b64(&[fill; 64]) }))
+        .collect();
+    let request = json!({ "subproofs": subproofs, "manifest": manifest, "evm": false, "chain_id": 1 });
+
+    let outer: Value =
+        serde_json::from_str(&zkpassport_ffi::build_outer_request_json(&request.to_string())).unwrap();
+
+    assert_eq!(outer["error"], Value::Null, "{outer}");
+    assert_eq!(outer["circuit_name"], "outer_count_4");
+    assert_eq!(outer["circuit_registry_root"], manifest["root"]);
+    let outer_circuit_hash = manifest["circuits"]["outer_count_4"]["hash"].as_str().unwrap();
+    assert_eq!(
+        outer["outer_circuit_url"],
+        format!("https://circuits2.zkpassport.id/mainnet/by-hash/{outer_circuit_hash}.json")
+    );
+    let age_proof = &outer["inputs"]["disclosure_proofs"][0];
+    assert_eq!(age_proof["key_hash"], manifest["circuits"]["compare_age"]["hash"]);
+    assert_eq!(age_proof["proof"].as_array().unwrap().len(), 2, "10 fields less 8 public inputs");
+    assert_eq!(age_proof["proof"][0], format!("0x{}", "04".repeat(32)));
+    assert_eq!(age_proof["vkey"].as_array().unwrap().len(), 2);
+}
