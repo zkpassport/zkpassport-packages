@@ -118,11 +118,7 @@ made it asks for the same checks.
 `nationality_out` takes a list whose length is fixed when the contract compiles.
 `nationality_out_commitment` takes the list's commitment instead, so a contract can keep lists of
 any length as data, such as a policy in storage.
-`commitments::nationality_exclusion_commitment_sorted` gives the commitment for alpha-3 codes
-packed as 24-bit numbers (`(b0 << 16) | (b1 << 8) | b2`), strictly ascending and zero-padded at
-the end, the form L1's `PolicyEvaluatorV2` takes. It fails for a list in any other form: no
-country, a zero before a country, a code that isn't three letters A to Z, or a country that isn't
-above the one before it.
+`commitments::nationality_exclusion_commitment_sorted` gives the commitment in the form L1's `PolicyEvaluatorV2` takes. It fails for a list in any other form.
 
 `bind_user_address(user)` and `bind_custom_data(data)` share one bind subproof, alone or together
 in either order, and either one also binds the network the contract runs on. `data` is a string of
