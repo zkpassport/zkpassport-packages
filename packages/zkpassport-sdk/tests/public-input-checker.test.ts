@@ -2171,6 +2171,30 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       expect(queryResultErrors.sig_check_id_data?.commitment).toBeUndefined()
       expect(queryResultErrors.data_check_integrity?.commitment).toBeUndefined()
     })
+
+    test("reads each proof's committed inputs from its own entry", async () => {
+      const ageProof = await makeAgeDisclosureProof(commitment3)
+      ageProof.committedInputs = {
+        ...ageProof.committedInputs,
+        exclusion_check_sanctions: { rootHash: VALID_SANCTIONS_ROOT, isStrict: true },
+      } as ProofResult["committedInputs"]
+      const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        [
+          makeDSCProof(1n, commitment1),
+          makeIDDataProof(commitment1, commitment2),
+          makeIntegrityProof(commitment2, commitment3),
+          ageProof,
+        ],
+        { age: { gte: 18 }, sanctions: { countries: "all", lists: "all", strict: true } },
+        {
+          age: { gte: { expected: 18, result: true } },
+          sanctions: { passed: true, isStrict: true },
+        },
+        86400 * 365,
+      )
+      expect(isCorrect).toBe(false)
+    })
   })
 
   describe("non-outer proof path - scope validation", () => {
