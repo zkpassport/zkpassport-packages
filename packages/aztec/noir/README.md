@@ -440,17 +440,18 @@ new disclose fixture needs its public inputs copied into `FIXTURE_PUBLIC_INPUTS`
 which the conformance test checks. Fixture generation proves the released circuits of the
 `test-harness/circuits` submodule's version (its `package.json`), downloaded from the circuits CDN,
 so each fixture's circuit registry root is that release's root and its outer vk hash is the one the
-release publishes; the passport and its certificates are synthetic. It proves them with `bb` 6.0.0
-from the 6.0.0 toolchain, because the Aztec protocol only accepts proofs made with that `bb`'s Honk
-transcript. Everywhere else in this workspace the 6.0.0 toolchain is used.
+release publishes; the passport and its certificates are synthetic. It proves them with the `bb` of
+the toolchain `.aztecrc` pins, because the Aztec protocol only accepts proofs made with its `bb`'s Honk
+transcript. Everywhere else in this workspace that toolchain is used.
 
 ## Toolchain & dependency pins
 
 | Component | Pin | Notes |
 |---|---|---|
-| Aztec toolchain | `v6.0.0` (`aztec-nargo` 1.0.0-rc.3, `aztec test`, `bb` 6.0.0) | Everything under `noir/` and `scripts/` compiles/tests/runs against this. Pinned in `packages/aztec/.aztecrc`, which CI reads, failing if an `aztec-nr` or `bb_proof_verification` tag below names another release. Installed via `aztec-up install "$(cat .aztecrc)"` (lands in `~/.aztec/versions/<version>`). |
-| `aztec-nr` (the `aztec` crate) | git `https://github.com/aztec-labs-eng/aztec-nr`, tag `v6.0.0`, dir `aztec` | Depended on by `zkpassport_registry_contract` and `zkpassport_aztec_verifier`, which share one `aztec` source. |
-| `bb_proof_verification` | git `https://github.com/AztecProtocol/aztec-packages/`, tag `v6.0.0`, dir `barretenberg/noir/bb_proof_verification` | `zkpassport`'s recursive-verification dependency, at the barretenberg release the 6.0.0 toolchain ships. |
+| Aztec toolchain | `v6.1.0` (`aztec-nargo` 1.0.0-rc.3, `aztec test`, `bb` 6.1.0) | Everything under `noir/` and `scripts/` compiles/tests/runs against this. Pinned in `packages/aztec/.aztecrc`, which CI reads, failing if an `aztec-nr` or `bb_proof_verification` tag below names another release. Installed via `aztec-up install "$(cat .aztecrc)"` (lands in `~/.aztec/versions/<version>`). |
+| `@aztec-labs/*` in `scripts/` | `6.0.0` | The deployment scripts' accounts are Schnorr initializerless accounts derived with 6.0.0, whose account contract class 6.1.0 changed: on 6.1.0 the same secrets derive other addresses. |
+| `aztec-nr` (the `aztec` crate) | git `https://github.com/aztec-labs-eng/aztec-nr`, tag `v6.1.0`, dir `aztec` | Depended on by `zkpassport_registry_contract` and `zkpassport_aztec_verifier`, which share one `aztec` source. |
+| `bb_proof_verification` | git `https://github.com/AztecProtocol/aztec-packages/`, tag `v6.1.0`, dir `barretenberg/noir/bb_proof_verification` | `zkpassport`'s recursive-verification dependency, at the barretenberg release the 6.1.0 toolchain ships. |
 | `poseidon` | git `https://github.com/noir-lang/poseidon`, tag `v0.3.0` | Pinned for commitment parity with ZKPassport's own circuits; used by `zkpassport` and `zkpassport_aztec_verifier`. |
 | ZKPassport `circuits` repo | git `https://github.com/zkpassport/circuits`, tag `noir-v1.0.0` (= `327d19eb`, release 0.22.0) for the libs; submodule at `4d90f1f8` (release 0.23.0) for the fixtures | `zkpassport`'s commitment libs: `utils`, `disclose_lib`, `bind_lib`, `compare_age_lib`, `compare_date_lib`, `inclusion_check_country_lib`, `exclusion_check_country_lib`, `exclusion_check_sanctions_lib`. Their commitments are the same in 0.23.0, which the conformance anchors check. The face match commitment is not: 0.23.0 added the attestation revocation root to it, so `face_match_commitment` computes it without the `facematch` lib. The proof fixtures are generated from the `test-harness/circuits` **submodule** and prove the circuits released at its version. Only fixture regeneration (`test-harness/generate-proof-fixtures.sh`) needs the submodule initialized — building/testing the workspace does not. |
 | `@zkpassport/utils` (TS) | `0.40.0-beta.3` (the `circuits` submodule's pin) | `test-harness/generate-proof-fixtures.ts` imports it from the `circuits` submodule's own node_modules. `test-harness/fixture-conformance.test.ts` reads the conformance vectors from this repo's `packages/zkpassport-utils/conformance/vectors.json`. Not a dependency of `scripts/` or any Noir package. |

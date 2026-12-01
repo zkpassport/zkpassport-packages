@@ -44,7 +44,7 @@ fail() { # fail <step> <rc>
   exit "$2"
 }
 
-# What bb 6.0.0 prints when it rejects a proof: a failed assertion while proving over a tampered
+# What bb 6.1.0 prints when it rejects a proof: a failed assertion while proving over a tampered
 # proof, an unsatisfied circuit, or a failed verification
 BB_REJECTION='Assertion failed|Builder failure|verification failed|Failed to verify'
 
