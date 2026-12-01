@@ -400,6 +400,12 @@ runs from `test-harness/` (a sibling of `noir/` under `packages/aztec/`):
 ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-public-input
 ```
 
+The fixture's kind picks the circuit that verifies it: `recursive_verification` for a disclose
+fixture, `recursive_verification_sanctions_facematch` for a sanctions_facematch fixture, which
+recomputes its four param commitments from the fixture's parameters and checks its domain and scope.
+The same three runs on `fixtures/outer_count_7_sanctions_facematch.json` cover it. The script reads
+the kind with `jq`.
+
 The script resolves the toolchain at `$AZTEC_HOME/versions/<version in .aztecrc>`, where
 `AZTEC_HOME` is the Aztec root as `aztec-up` uses it (default `~/.aztec`); set `AZTEC` to a version
 directory to use another one.
@@ -439,8 +445,25 @@ A pair of assertions (`proof dated in the future` / `proof too old`) are enforce
 block timestamp. Note `zkpassport::verify::verify_outer_proof_core` does **not** check
 freshness itself, that requires an Aztec `PrivateContext` to provide a notion of `now`.
 
-Regenerate via `test-harness/generate-proof-fixtures.sh [disclose|age]`. The `age` run also rewrites the
-embedded TXE fixture, `core/src/fixtures/proof.nr` (run `aztec-nargo fmt` over `noir/` afterwards), and a
+The `sanctions_facematch` fixture is an `outer_count_7` proof of strict sanctions, a strict face
+match, a nationality exclusion of North Korea and a bind, with a salted unique identifier, for the
+domain `zk.money` and the scope `verified-portal`: what a contract that verifies
+`Query::new().sanctions().strict_face_match().nationality_out(["PRK"])` with
+`verify_zkpassport_proof_for_user` asks for. The OPRF evaluation that salts its unique identifier
+uses the test key of the circuits repo's own fixture script, so a registry that verifies it needs
+that key's hash, `oprfPkHash`, as its OPRF key hash. Its face match is a strict one by ZKPassport's
+iOS app in production, from the circuits repo's test attestations; the face match subproof hides the
+private nullifier, since its circuit can't salt one, and the other three carry the unique
+identifier. Its sanctions root is the one sanctions.zkpassport.id published when it was generated,
+recorded as `sanctionsRoot`. The JSON also records the face match's parameters (`faceMatch`, the
+SDK's `FacematchCommittedInputs`), the bound address and chain id, and the scoped nullifier.
+
+Regenerate via `test-harness/generate-proof-fixtures.sh [disclose|age|sanctions_facematch]`.
+`BIND_ADDRESS`, `BIND_CHAIN_ID`, `SERVICE_DOMAIN`, `SERVICE_SCOPE` and `FIXTURE_NOW` change the
+address and chain a proof is bound to, the domain and scope it is made for, and its date; the
+defaults are the third test account and the rollup version of Aztec 6.0.0's local network,
+`example.com` (`zk.money` and `verified-portal` for sanctions_facematch), and 2050-01-01.
+The `age` run also rewrites the embedded TXE fixture, `core/src/fixtures/proof.nr` (run `aztec-nargo fmt` over `noir/` afterwards), and a
 new disclose fixture needs its public inputs copied into `FIXTURE_PUBLIC_INPUTS` in `core/src/fixtures.nr`,
 which the conformance test checks. Fixture generation proves the released circuits of the
 `test-harness/circuits` submodule's version (its `package.json`), downloaded from the circuits CDN,
