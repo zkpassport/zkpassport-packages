@@ -26,6 +26,24 @@ pub enum ZkPassportError {
     CloudProver { reason: String },
 }
 
+#[uniffi::export]
+impl ZkPassportError {
+    /// The text for the failure screen. The error itself holds the cause, for the app's developer.
+    pub fn message(&self) -> String {
+        match self {
+            Self::InvalidRequest { .. } => "This request cannot be answered. Please contact the app's support.",
+            Self::Network { .. } => "Could not reach the server. Check your internet connection and try again.",
+            Self::Registry { .. } => "Something went wrong. Please try again later.",
+            Self::UnsupportedId { .. } => "This ID is not supported yet.",
+            Self::IdNotAccepted { .. } => "This ID cannot be used for this request.",
+            Self::RequirementsNotMet { .. } => "Your ID does not meet what this request asks for.",
+            Self::FaceDoesNotMatch => "Your face did not match the photo on your ID.",
+            Self::Prover { .. } | Self::CloudProver { .. } => "The proof could not be made. Please try again.",
+        }
+        .into()
+    }
+}
+
 impl ZkPassportError {
     pub(crate) fn invalid_request(reason: impl ToString) -> Self {
         Self::InvalidRequest { reason: reason.to_string() }

@@ -14,7 +14,6 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zkpassport_core::aadhaar::is_nationality_condition_allowed;
 use zkpassport_core::disclosure::{get_facematch_circuit_inputs, get_sanctions_circuit_inputs};
 use zkpassport_core::document::Document;
 use zkpassport_core::dsc::PackagedCertsMeta;
@@ -128,7 +127,7 @@ pub(crate) async fn prove(
         (Some(_), face_scan) => face_scan,
         (None, _) => None,
     };
-    if id.is_aadhaar() && !is_nationality_condition_allowed(&request.wire_query) {
+    if id.is_aadhaar() && !request.aadhaar_can_answer() {
         return Err(ZkPassportError::IdNotAccepted {
             reason: "an Aadhaar does not prove a nationality, so it can only pass an exclusion check".into(),
         });

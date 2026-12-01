@@ -8,6 +8,7 @@ use crate::platform::{HttpClient, ProgressListener, Prover};
 use crate::query::{wire_query, Bind, FacematchMode, ProofMode, Query, Service, UniqueIdentifierType};
 use serde_json::Value;
 use std::sync::Arc;
+use zkpassport_core::aadhaar::is_nationality_condition_allowed;
 
 /// Entry point of the SDK: one for the client's domain.
 #[derive(uniffi::Object)]
@@ -89,6 +90,12 @@ impl Request {
     /// The face scan `prove` needs for this ID, if any.
     pub fn facematch_mode(&self, id: IdData) -> Option<FacematchMode> {
         self.needed_facematch(&id)
+    }
+
+    /// Whether an Aadhaar can answer this request. It records no nationality, so it can pass an
+    /// exclusion list and nothing else.
+    pub fn aadhaar_can_answer(&self) -> bool {
+        is_nationality_condition_allowed(&self.wire_query)
     }
 
     /// Makes the proofs. Run it off the main thread: building the inputs keeps the CPU busy.
