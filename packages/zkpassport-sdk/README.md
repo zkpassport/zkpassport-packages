@@ -10,14 +10,7 @@ npm install @zkpassport/sdk
 
 ## Documentation
 
-See [docs.zkpassport.id](https://docs.zkpassport.id):
-
-- [Quick Start](https://docs.zkpassport.id/getting-started/quick-start): request proofs and verify them on your server
-- [Basic Usage](https://docs.zkpassport.id/getting-started/basic-usage): queries, the lifecycle callbacks, and using the SDK directly
-- [Examples](https://docs.zkpassport.id/examples): age, nationality, personhood, KYC and more
-- [API Reference](https://docs.zkpassport.id/api)
-
-For a drop-in QR card or verify button, see [`@zkpassport/ui`](https://www.npmjs.com/package/@zkpassport/ui).
+For integrating ZKPassport, see [docs.zkpassport.id](https://docs.zkpassport.id).
 
 ## Working on the SDK
 
