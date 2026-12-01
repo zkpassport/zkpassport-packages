@@ -5,6 +5,7 @@ members = [
     "crates/zkpassport-ffi",
     "crates/zkpassport-wasm",
     "crates/zkpassport-bridge",
+    "crates/zkpassport-mobile",
 ]
 
 [workspace.package]

@@ -1,0 +1,126 @@
+use crate::consent::{consent, Consent};
+use crate::downloads::Downloads;
+use crate::error::ZkPassportError;
+use crate::facematch::FaceScan;
+use crate::flow::{self, Platform, ETHEREUM, SEPOLIA};
+use crate::id::IdData;
+use crate::platform::{HttpClient, ProgressListener, Prover};
+use crate::query::{wire_query, Bind, FacematchMode, ProofMode, Query, Service, UniqueIdentifierType};
+use serde_json::Value;
+use std::sync::Arc;
+
+/// Entry point of the SDK: one for the client's domain.
+#[derive(uniffi::Object)]
+pub struct ZkPassport {
+    domain: String,
+    platform: Arc<Platform>,
+}
+
+#[uniffi::export]
+impl ZkPassport {
+    /// `domain` is the client's domain, the same as its server uses: proofs are bound to it.
+    /// `cache_folder` is where the SDK keeps the prover's setup file and the sanctions list.
+    #[uniffi::constructor]
+    pub fn new(domain: String, http: Arc<dyn HttpClient>, prover: Arc<dyn Prover>, cache_folder: String) -> Self {
+        let platform = Platform::new(Downloads::new(http, cache_folder.into()), prover);
+        Self { domain, platform: Arc::new(platform) }
+    }
+
+    /// A proof request, built in the app. The client's server checks the proofs against its own
+    /// copy of the query and service. Without a `mode`, the proofs are made in fast mode.
+    #[uniffi::method(default(bind = None, purpose = None, mode = None))]
+    pub fn create_request(
+        &self,
+        query: Query,
+        service: Service,
+        bind: Option<Bind>,
+        purpose: Option<String>,
+        mode: Option<ProofMode>,
+    ) -> Result<Arc<Request>, ZkPassportError> {
+        Ok(Arc::new(Request {
+            wire_query: wire_query(&query, bind.as_ref())?,
+            platform: self.platform.clone(),
+            domain: self.domain.clone(),
+            scope: service.scope,
+            dev_mode: service.dev_mode,
+            hide_unique_identifier: service.unique_identifier_type == UniqueIdentifierType::None,
+            purpose,
+            mode: mode.unwrap_or(ProofMode::Fast),
+            facematch: query.facematch,
+            bound_chain_id: bind.and_then(|bind| bind.chain_id),
+        }))
+    }
+
+    /// The newest circuits root on Ethereum: a check that the SDK can reach the registry.
+    pub async fn latest_circuits_root(&self) -> Result<String, ZkPassportError> {
+        Ok(flow::latest_roots(&self.platform, ETHEREUM).await?.circuits)
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct Request {
+    pub(crate) platform: Arc<Platform>,
+    /// The query and bind in the form the circuits are planned from.
+    pub(crate) wire_query: Value,
+    pub(crate) domain: String,
+    pub(crate) scope: String,
+    dev_mode: bool,
+    pub(crate) hide_unique_identifier: bool,
+    purpose: Option<String>,
+    pub(crate) mode: ProofMode,
+    facematch: Option<FacematchMode>,
+    bound_chain_id: Option<u64>,
+}
+
+/// The proofs and the query result: `{ "proofs": [...], "queryResult": {...} }`, as the server
+/// SDK's `verify()` takes them.
+#[derive(uniffi::Record)]
+pub struct ProofResult {
+    pub json: String,
+}
+
+#[uniffi::export]
+impl Request {
+    /// What the consent screen shows before anything is scanned.
+    pub fn consent(&self) -> Consent {
+        consent(&self.domain, self.purpose.as_deref(), &self.wire_query)
+    }
+
+    /// The face scan `prove` needs for this ID, if any.
+    pub fn facematch_mode(&self, id: IdData) -> Option<FacematchMode> {
+        self.needed_facematch(&id)
+    }
+
+    /// Makes the proofs. Run it off the main thread: building the inputs keeps the CPU busy.
+    pub async fn prove(
+        &self,
+        id: IdData,
+        face_scan: Option<FaceScan>,
+        progress: Arc<dyn ProgressListener>,
+    ) -> Result<ProofResult, ZkPassportError> {
+        flow::prove(self, &id, face_scan.as_ref(), progress.as_ref()).await
+    }
+}
+
+impl Request {
+    /// An Aadhaar gets a strict face match when the request asks for none: anyone with a copy of
+    /// its QR code could otherwise prove with it.
+    pub(crate) fn needed_facematch(&self, id: &IdData) -> Option<FacematchMode> {
+        self.facematch.or(id.is_aadhaar().then_some(FacematchMode::Strict))
+    }
+
+    /// The chain whose registry the proofs are made against: the bound chain when it is Ethereum,
+    /// Base or one of their test networks, else Ethereum.
+    pub(crate) fn registry_chain_id(&self, id: &IdData) -> u64 {
+        const BASE: u64 = 8453;
+        const BASE_SEPOLIA: u64 = 84532;
+        if matches!(id, IdData::Chip { is_test_document: true, .. }) {
+            return SEPOLIA;
+        }
+        match self.bound_chain_id {
+            Some(chain_id @ (ETHEREUM | BASE | SEPOLIA | BASE_SEPOLIA)) => chain_id,
+            _ if self.dev_mode => SEPOLIA,
+            _ => ETHEREUM,
+        }
+    }
+}

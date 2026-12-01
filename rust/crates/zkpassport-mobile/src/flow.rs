@@ -1,0 +1,463 @@
+//! The proof flow: from the data of an ID to the proofs the client's server checks.
+
+use crate::downloads::{post_json, Downloads};
+use crate::error::ZkPassportError;
+use crate::facematch::{self, FaceScan};
+use crate::id::IdData;
+use crate::platform::{CircuitToProve, ProgressListener, ProofProgress, Prover, ProverError};
+use crate::sdk::{ProofResult, Request};
+use base64::Engine;
+use futures_util::future::{try_join, try_join_all};
+use futures_util::lock::Mutex as AsyncMutex;
+use num_bigint::BigUint;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use zkpassport_core::aadhaar::is_nationality_condition_allowed;
+use zkpassport_core::disclosure::{get_facematch_circuit_inputs, get_sanctions_circuit_inputs};
+use zkpassport_core::document::Document;
+use zkpassport_core::dsc::PackagedCertsMeta;
+use zkpassport_core::facematch::facematch_attestation_inputs;
+use zkpassport_core::input_gen::{generate_inputs, scope_hash, InputGenSalts, InputsRequest};
+use zkpassport_core::latest_roots::{latest_roots_request, parse_latest_roots, LatestRoots};
+use zkpassport_core::outer::{build_outer_request, Subproof};
+use zkpassport_core::plan::{
+    certificates_url, manifest_url_by_root, manifest_url_by_version, packaged_circuit_url, CircuitManifest,
+};
+use zkpassport_core::registry::{PackagedCertificate, Revocation};
+
+/// The circuit release this SDK is built for.
+const CIRCUIT_VERSION: &str = "0.23.0";
+const CLOUD_PROVER_URL: &str = "https://cloud-prover.zkpassport.id/prove";
+const RPC_TIMEOUT_SECONDS: u32 = 10;
+// The circuit is several megabytes to send and the proof takes over a minute
+const CLOUD_PROVER_TIMEOUT_SECONDS: u32 = 300;
+pub(crate) const ETHEREUM: u64 = 1;
+pub(crate) const SEPOLIA: u64 = 11155111;
+
+pub(crate) struct Platform {
+    pub downloads: Downloads,
+    prover: Arc<dyn Prover>,
+    /// The circuit size the prover's setup data is loaded for.
+    srs_circuit_size: AsyncMutex<u32>,
+}
+
+impl Platform {
+    pub fn new(downloads: Downloads, prover: Arc<dyn Prover>) -> Self {
+        Self { downloads, prover, srs_circuit_size: AsyncMutex::new(0) }
+    }
+
+    async fn set_up_prover(&self, circuit_size: u32) -> Result<(), ZkPassportError> {
+        let mut size_set_up = self.srs_circuit_size.lock().await;
+        if *size_set_up >= circuit_size {
+            return Ok(());
+        }
+        let srs_path = self.downloads.srs_file(circuit_size).await?;
+        self.prover
+            .set_up(srs_path.to_string_lossy().into_owned(), circuit_size)
+            .await
+            .map_err(|error| ZkPassportError::Prover { reason: format!("setup: {error}") })?;
+        *size_set_up = circuit_size;
+        Ok(())
+    }
+}
+
+/// The registry's certificates file.
+#[derive(Deserialize)]
+struct CertificatesFile {
+    version: u32,
+    root: String,
+    timestamp: u64,
+    certificates: Vec<PackagedCertificate>,
+    #[serde(default)]
+    revocations: Vec<Revocation>,
+    #[serde(default)]
+    masterlists: Vec<String>,
+}
+
+/// The circuits to prove on the phone, in proving order, and the prover setup size they need.
+#[derive(Deserialize)]
+struct CircuitPlan {
+    srs_size: u32,
+    list: Vec<PlannedCircuit>,
+}
+
+#[derive(Deserialize)]
+struct PlannedCircuit {
+    name: String,
+    url: String,
+    size: u32,
+}
+
+#[derive(Deserialize)]
+struct Disclosure {
+    name: String,
+    inputs: Value,
+    #[serde(rename = "committedInputs")]
+    committed_inputs: Value,
+}
+
+/// A circuit file of the registry, as far as the flow reads it.
+#[derive(Deserialize)]
+struct PackagedCircuit {
+    vkey: String,
+    vkey_hash: Option<String>,
+}
+
+/// One finished proof.
+struct Proof {
+    circuit_name: String,
+    /// The public inputs, then the proof: hex.
+    proof: String,
+    vkey: Vec<u8>,
+    vkey_hash: Option<String>,
+    /// What the proof shows, under the name the verifier reads. The base proofs have none.
+    committed_inputs: Option<Value>,
+}
+
+pub(crate) async fn prove(
+    request: &Request,
+    id: &IdData,
+    face_scan: Option<&FaceScan>,
+    progress: &dyn ProgressListener,
+) -> Result<ProofResult, ZkPassportError> {
+    let platform = &request.platform;
+    let face_scan = match (request.needed_facematch(id), face_scan) {
+        (Some(_), None) => return Err(ZkPassportError::invalid_request("this request needs a face scan for this ID")),
+        (Some(_), face_scan) => face_scan,
+        (None, _) => None,
+    };
+    if id.is_aadhaar() && !is_nationality_condition_allowed(&request.wire_query) {
+        return Err(ZkPassportError::IdNotAccepted {
+            reason: "an Aadhaar does not prove a nationality, so it can only pass an exclusion check".into(),
+        });
+    }
+    let chain_id = request.registry_chain_id(id);
+    let evm = request.mode.is_evm();
+
+    progress.on_progress(ProofProgress::GettingReady);
+    let roots = latest_roots(platform, chain_id).await?;
+    let certificates_url = certificates_url(chain_id, &roots.certificates);
+    let (certificates_file, manifest) = try_join(
+        platform.downloads.registry_file(&certificates_url),
+        circuit_manifest(platform, chain_id, &roots.circuits),
+    )
+    .await?;
+    let certificates: CertificatesFile =
+        serde_json::from_slice(&certificates_file).map_err(ZkPassportError::registry)?;
+
+    progress.on_progress(ProofProgress::CheckingId);
+    // One salt for all proofs, so that each proof's commitment matches the next proof's
+    let salts = InputGenSalts::from_master(random_salt());
+    // An on-chain verifier rejects a proof time ahead of its block time, and a phone's clock can run ahead
+    let block_time = if evm { ethereum_block_time(platform).await } else { None };
+    let proof_time = block_time.unwrap_or_else(phone_time);
+    let no_nullifier_secret = BigUint::from(0u8);
+    let inputs = generate_inputs(
+        &InputsRequest {
+            id: id.source(),
+            certificates: Some(&certificates.certificates),
+            certs_meta: &PackagedCertsMeta {
+                version: certificates.version,
+                root: &certificates.root,
+                timestamp: certificates.timestamp,
+                revocations: &certificates.revocations,
+                masterlists: &certificates.masterlists,
+            },
+            csca: None,
+            cert_leaves: None,
+            query: &request.wire_query,
+            evm,
+            nullifier_secret: no_nullifier_secret.clone(),
+            hide_nullifier: request.hide_unique_identifier,
+            service_scope: &request.domain,
+            service_subscope: &request.scope,
+            current_date_timestamp: proof_time,
+            manifest: Some(&manifest),
+            chain_id,
+        },
+        &salts,
+    )
+    .map_err(ZkPassportError::unsupported_id)?;
+    let plan = CircuitPlan::deserialize(&inputs["circuits"]).map_err(ZkPassportError::registry)?;
+    let disclosures = Vec::<Disclosure>::deserialize(&inputs["disclosures"]).map_err(ZkPassportError::registry)?;
+
+    // The plan lists the base circuits first, then one per disclosure
+    let base_input_names: &[&str] = if id.is_aadhaar() { &["aadhaar_id"] } else { &["dsc", "id_data", "integrity"] };
+    let base_inputs = base_input_names.iter().map(|name| (inputs[*name].clone(), None));
+    let disclosure_inputs = disclosures.into_iter().map(|disclosure| {
+        let name = disclosure.name;
+        (disclosure.inputs, Some(json!({ name: disclosure.committed_inputs })))
+    });
+    let circuit_inputs: Vec<(Value, Option<Value>)> = base_inputs.chain(disclosure_inputs).collect();
+
+    progress.on_progress(ProofProgress::Downloading);
+    try_join(
+        try_join_all(plan.list.iter().map(|circuit| platform.downloads.registry_file(&circuit.url))),
+        platform.set_up_prover(plan.srs_size),
+    )
+    .await?;
+
+    let mut proofs = Vec::new();
+    let total = plan.list.len() as u32;
+    for ((circuit, (inputs, committed_inputs)), number) in plan.list.iter().zip(circuit_inputs).zip(1..) {
+        progress.on_progress(ProofProgress::Proving { number, total });
+        proofs.push(prove_on_phone(platform, circuit, &inputs, committed_inputs).await?);
+    }
+
+    let document = Document::resolve(&id.source()).map_err(ZkPassportError::unsupported_id)?;
+    let service_scope = scope_hash(&request.domain);
+    let service_subscope = scope_hash(&request.scope);
+    let manifest_circuit = |name: String| -> Result<PlannedCircuit, ZkPassportError> {
+        let entry = manifest
+            .circuits
+            .get(&name)
+            .ok_or_else(|| ZkPassportError::registry(format!("the manifest has no {name}")))?;
+        Ok(PlannedCircuit { url: packaged_circuit_url(chain_id, &entry.hash), size: entry.size as u32, name })
+    };
+    let circuit_variant = |name: &str| if evm { format!("{name}_evm") } else { name.to_string() };
+
+    if let Some(sanctions) = request.wire_query.get("sanctions") {
+        progress.on_progress(ProofProgress::CheckingSanctions);
+        let is_strict = sanctions["strict"] == true;
+        let tree_file = platform.downloads.sanctions_tree(chain_id, &roots.sanctions).await?;
+        let tree: Vec<Vec<String>> = serde_json::from_slice(&tree_file).map_err(ZkPassportError::registry)?;
+        let sanctions_inputs = get_sanctions_circuit_inputs(
+            &document.disclosure_input(request.hide_unique_identifier),
+            &tree,
+            is_strict,
+            &salts.disclosure,
+            &no_nullifier_secret,
+            &service_scope,
+            &service_subscope,
+            proof_time,
+            None,
+            Some(&roots.sanctions),
+        )
+        .map_err(ZkPassportError::registry)?;
+        let circuit = manifest_circuit(circuit_variant("exclusion_check_sanctions"))?;
+        let circuit_name = &circuit.name;
+        let committed_inputs = json!({ circuit_name: { "rootHash": sanctions_inputs["root"], "isStrict": is_strict } });
+        proofs.push(prove_on_phone(platform, &circuit, &sanctions_inputs, Some(committed_inputs)).await?);
+    }
+
+    if let Some(face_scan) = face_scan {
+        progress.on_progress(ProofProgress::MatchingFace);
+        let facematch_inputs = get_facematch_circuit_inputs(
+            &document.disclosure_input(false),
+            &salts.disclosure,
+            &no_nullifier_secret,
+            &service_scope,
+            &service_subscope,
+            proof_time,
+            &face_scan.attestation,
+            &face_scan.client_data,
+        )
+        .map_err(ZkPassportError::invalid_request)?;
+        let attestation = facematch_attestation_inputs(&face_scan.attestation, &face_scan.client_data)
+            .map_err(ZkPassportError::invalid_request)?;
+        // The circuit is too big for a phone, so our cloud prover makes this proof
+        let circuit = manifest_circuit(circuit_variant("facematch_ios"))?;
+        let job = CloudJob {
+            circuit_name: &circuit.name,
+            circuit_url: &circuit.url,
+            circuit_registry_root: &manifest.root,
+            inputs: &facematch_inputs,
+            recursive: request.mode.is_compressed(),
+            evm: false,
+        };
+        let mut proof = prove_in_cloud(platform, job).await?;
+        // The verifier reads these under a fixed name, not under the circuit's
+        let committed_name = circuit_variant("facematch");
+        proof.committed_inputs = Some(json!({ committed_name: facematch::committed_inputs(&attestation) }));
+        proofs.push(proof);
+    }
+
+    if request.mode.is_compressed() {
+        progress.on_progress(ProofProgress::FinishingUp);
+        let subproofs: Vec<Subproof> = proofs
+            .iter()
+            .map(|proof| Subproof { name: &proof.circuit_name, proof: &proof.proof, vkey: &proof.vkey })
+            .collect();
+        let outer = build_outer_request(&subproofs, &manifest, evm, chain_id).map_err(ZkPassportError::registry)?;
+        let job = CloudJob {
+            circuit_name: &outer.circuit_name,
+            circuit_url: &outer.outer_circuit_url,
+            circuit_registry_root: &outer.circuit_registry_root,
+            inputs: &outer.inputs,
+            recursive: !evm,
+            evm,
+        };
+        let mut outer_proof = prove_in_cloud(platform, job).await?;
+        let all_committed_inputs: Map<String, Value> = proofs
+            .into_iter()
+            .filter_map(|proof| match proof.committed_inputs {
+                Some(Value::Object(by_name)) => Some(by_name),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        outer_proof.committed_inputs = Some(Value::Object(all_committed_inputs));
+        proofs = vec![outer_proof];
+    }
+
+    let proofs: Vec<Value> = proofs
+        .into_iter()
+        .map(|proof| {
+            let mut result = json!({ "proof": proof.proof, "name": proof.circuit_name, "version": manifest.version });
+            if let Some(vkey_hash) = proof.vkey_hash.filter(|hash| !hash.is_empty()) {
+                result["vkeyHash"] = json!(vkey_hash);
+            }
+            if let Some(committed_inputs) = proof.committed_inputs {
+                result["committedInputs"] = committed_inputs;
+            }
+            result
+        })
+        .collect();
+    Ok(ProofResult { json: json!({ "proofs": proofs, "queryResult": inputs["query_result"] }).to_string() })
+}
+
+pub(crate) async fn latest_roots(platform: &Platform, chain_id: u64) -> Result<LatestRoots, ZkPassportError> {
+    let request = latest_roots_request(chain_id).map_err(ZkPassportError::registry)?;
+    let rpc_call = post_json(request.url.to_string(), request.body.into_bytes(), RPC_TIMEOUT_SECONDS);
+    let reply = platform.downloads.body(rpc_call).await?;
+    parse_latest_roots(&String::from_utf8_lossy(&reply)).map_err(ZkPassportError::registry)
+}
+
+/// The time of Ethereum's latest block, whatever chain the request is for.
+async fn ethereum_block_time(platform: &Platform) -> Option<u64> {
+    // getCurrentBlockTimestamp of the Multicall contract
+    const CALL: &str = r#"{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0xcA11bde05977b3631167028862bE2a173976CA11","data":"0x0f28c97d"},"latest"]}"#;
+    let rpc_url = latest_roots_request(ETHEREUM).ok()?.url;
+    let rpc_call = post_json(rpc_url.to_string(), CALL.as_bytes().to_vec(), RPC_TIMEOUT_SECONDS);
+    let reply: Value = serde_json::from_slice(&platform.downloads.body(rpc_call).await.ok()?).ok()?;
+    u64::from_str_radix(reply["result"].as_str()?.strip_prefix("0x")?, 16).ok()
+}
+
+fn phone_time() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since_epoch| since_epoch.as_secs())
+}
+
+/// 31 bytes, so that the salt fits a BN254 field element.
+fn random_salt() -> BigUint {
+    let mut bytes = [0u8; 31];
+    getrandom::getrandom(&mut bytes).expect("the system has a random source");
+    BigUint::from_bytes_be(&bytes)
+}
+
+/// The manifest of the newest circuit release when the SDK can use that release, else of the
+/// release the SDK is built for. Only a patch release (same major and minor version) keeps the
+/// circuits compatible.
+async fn circuit_manifest(
+    platform: &Platform,
+    chain_id: u64,
+    newest_circuits_root: &str,
+) -> Result<CircuitManifest, ZkPassportError> {
+    let read = |file: &[u8]| serde_json::from_slice::<CircuitManifest>(file).map_err(ZkPassportError::registry);
+    let built_for_minor = CIRCUIT_VERSION.rsplit_once('.').map_or(CIRCUIT_VERSION, |(minor, _)| minor);
+    let newest = platform.downloads.registry_file(&manifest_url_by_root(chain_id, newest_circuits_root)).await;
+    if let Ok(newest) = newest.and_then(|file| read(&file)) {
+        let is_patch_release = newest.version.strip_prefix(built_for_minor).is_some_and(|patch| patch.starts_with('.'));
+        if is_patch_release {
+            return Ok(newest);
+        }
+    }
+    read(&platform.downloads.registry_file(&manifest_url_by_version(chain_id, CIRCUIT_VERSION)).await?)
+}
+
+async fn prove_on_phone(
+    platform: &Platform,
+    circuit: &PlannedCircuit,
+    inputs: &Value,
+    committed_inputs: Option<Value>,
+) -> Result<Proof, ZkPassportError> {
+    let packaged_circuit = platform.downloads.registry_file(&circuit.url).await?;
+    let PackagedCircuit { vkey, vkey_hash } =
+        serde_json::from_slice(&packaged_circuit).map_err(ZkPassportError::registry)?;
+    let vkey = base64::engine::general_purpose::STANDARD.decode(vkey).map_err(ZkPassportError::registry)?;
+    let is_base_circuit = committed_inputs.is_none();
+    let proof = platform
+        .prover
+        .prove(CircuitToProve {
+            name: circuit.name.clone(),
+            packaged_circuit: packaged_circuit.to_vec(),
+            size: circuit.size,
+            inputs_json: inputs.to_string(),
+            vkey: vkey.clone(),
+        })
+        .await
+        .map_err(|error| match error {
+            ProverError::InputsRejected { .. } if is_base_circuit => {
+                ZkPassportError::unsupported_id(format!("{} rejected the ID's data", circuit.name))
+            }
+            ProverError::InputsRejected { .. } => ZkPassportError::RequirementsNotMet { circuit: circuit.name.clone() },
+            ProverError::Failed { reason } => ZkPassportError::Prover { reason: format!("{}: {reason}", circuit.name) },
+        })?;
+    // The first 4 bytes hold the number of public inputs, which the verifier does not read
+    let proof = proof.get(4..).ok_or_else(|| ZkPassportError::Prover {
+        reason: format!("{}: the proof is too short", circuit.name),
+    })?;
+    Ok(Proof { circuit_name: circuit.name.clone(), proof: hex::encode(proof), vkey, vkey_hash, committed_inputs })
+}
+
+struct CloudJob<'a> {
+    circuit_name: &'a str,
+    circuit_url: &'a str,
+    circuit_registry_root: &'a str,
+    inputs: &'a Value,
+    /// A proof that another proof can check.
+    recursive: bool,
+    /// A proof that a contract on an EVM chain can check.
+    evm: bool,
+}
+
+async fn prove_in_cloud(platform: &Platform, job: CloudJob<'_>) -> Result<Proof, ZkPassportError> {
+    #[derive(Deserialize)]
+    struct CloudCircuit {
+        bb_version: Value,
+        bytecode: Value,
+        abi: Value,
+        hash: Value,
+        vkey: String,
+        vkey_hash: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct CloudProof {
+        proof: String,
+        public_inputs: String,
+    }
+
+    let packaged_circuit = platform.downloads.registry_file(job.circuit_url).await?;
+    let circuit: CloudCircuit = serde_json::from_slice(&packaged_circuit).map_err(ZkPassportError::registry)?;
+    let body = json!({
+        "bb_version": circuit.bb_version,
+        "inputs": job.inputs,
+        "vkey": circuit.vkey,
+        "circuit_root": job.circuit_registry_root,
+        "circuit_name": job.circuit_name,
+        "recursive": job.recursive,
+        "evm": job.evm,
+        "disable_zk": job.evm,
+        "circuit": { "bytecode": circuit.bytecode, "abi": circuit.abi, "hash": circuit.hash },
+    });
+    // A long upload is what a weak connection drops, so the body is sent compressed (zlib)
+    let compressed_body = miniz_oxide::deflate::compress_to_vec_zlib(body.to_string().as_bytes(), 6);
+    let mut upload = post_json(CLOUD_PROVER_URL.to_string(), compressed_body, CLOUD_PROVER_TIMEOUT_SECONDS);
+    upload.headers.insert("Content-Encoding".into(), "deflate".into());
+    let response = platform.downloads.send(upload).await?;
+    if response.status != 200 {
+        let message: String = String::from_utf8_lossy(&response.body).chars().take(400).collect();
+        return Err(ZkPassportError::CloudProver { reason: format!("status {}: {message}", response.status) });
+    }
+    let CloudProof { proof, public_inputs } = serde_json::from_slice(&response.body)
+        .map_err(|error| ZkPassportError::CloudProver { reason: format!("unexpected reply: {error}") })?;
+    let without_prefix = |hex: &str| hex.strip_prefix("0x").unwrap_or(hex).to_string();
+    Ok(Proof {
+        circuit_name: job.circuit_name.to_string(),
+        proof: without_prefix(&public_inputs) + &without_prefix(&proof),
+        vkey: base64::engine::general_purpose::STANDARD.decode(circuit.vkey).map_err(ZkPassportError::registry)?,
+        vkey_hash: circuit.vkey_hash,
+        committed_inputs: None,
+    })
+}
