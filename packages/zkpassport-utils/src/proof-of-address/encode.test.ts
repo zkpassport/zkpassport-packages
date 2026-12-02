@@ -1,0 +1,80 @@
+import { describe, expect, test } from "bun:test"
+import { canonicalAddressBytes, encodeAddress, MAX_CANONICAL_ADDRESS_BYTES } from "."
+
+describe("encodeAddress", () => {
+  test("keeps a Regula address's lines in order", () => {
+    expect(encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" })).toEqual({
+      version: 1,
+      text: "51147 KÖLN\nHEIDESTRASSE 17",
+    })
+  })
+
+  test("gives decomposed and composed accents the same text", () => {
+    const decomposed = encodeAddress({ source: "regula", address: "51147 KÖLN" })
+    const composed = encodeAddress({ source: "regula", address: "51147 KÖLN" })
+    expect(decomposed.text).toBe(composed.text)
+    expect(canonicalAddressBytes(decomposed)).toEqual(canonicalAddressBytes(composed))
+  })
+
+  test("collapses whitespace, trims lines and drops empty ones", () => {
+    const address = "  23  STREET\tADDRESS \r\n\n  \rYOUR CITY WA   99999-0000 "
+    expect(encodeAddress({ source: "regula", address }).text).toBe(
+      "23 STREET ADDRESS\nYOUR CITY WA 99999-0000",
+    )
+  })
+
+  test("prints a licence barcode's city, state and postal code on one line", () => {
+    const licence = encodeAddress({
+      source: "aamva",
+      dag: "23 STREET ADDRESS",
+      dai: "YOUR CITY",
+      daj: "WA",
+      dak: "99999-0000",
+    })
+    expect(licence.text).toBe("23 STREET ADDRESS\nYOUR CITY WA 99999-0000")
+    expect(licence).toEqual(
+      encodeAddress({ source: "regula", address: "23 STREET ADDRESS\nYOUR CITY WA 99999-0000" }),
+    )
+  })
+
+  test("puts a licence barcode's second street line between the street and the city", () => {
+    const licence = encodeAddress({
+      source: "aamva",
+      dag: "655 WEST OLIVE AVE",
+      dah: "APT 4",
+      dai: "FRESNO",
+      daj: "CA",
+      dak: "937280000  ",
+    })
+    expect(licence.text).toBe("655 WEST OLIVE AVE\nAPT 4\nFRESNO CA 937280000")
+  })
+
+  test("refuses evidence from an unknown source", () => {
+    const stored = JSON.parse('{"source":"dg11","lines":["HEIDESTRASSE 17"]}')
+    expect(() => encodeAddress(stored)).toThrow("Unknown address source: dg11")
+  })
+
+  test("refuses an address with no text", () => {
+    expect(() => encodeAddress({ source: "regula", address: " \n\t\n" })).toThrow(
+      "Address has no text",
+    )
+  })
+
+  test("accepts an address that fills the circuit's buffer and refuses one byte more", () => {
+    const fits = "A".repeat(MAX_CANONICAL_ADDRESS_BYTES - 1)
+    expect(encodeAddress({ source: "regula", address: fits }).text).toBe(fits)
+    expect(() => encodeAddress({ source: "regula", address: `${fits}A` })).toThrow(
+      "257 bytes, over the 256-byte limit",
+    )
+    expect(() =>
+      encodeAddress({ source: "regula", address: "Ö".repeat(MAX_CANONICAL_ADDRESS_BYTES / 2) }),
+    ).toThrow("over the 256-byte limit")
+  })
+})
+
+describe("canonicalAddressBytes", () => {
+  test("is the version byte followed by the UTF-8 text", () => {
+    const bytes = canonicalAddressBytes(encodeAddress({ source: "regula", address: "KÖLN\nDE" }))
+    expect(Array.from(bytes)).toEqual([1, 0x4b, 0xc3, 0x96, 0x4c, 0x4e, 0x0a, 0x44, 0x45])
+  })
+})
