@@ -1,4 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js"
+import { DG1_INPUT_LENGTH, padDg1 } from "./dg1"
+export { DG1_INPUT_LENGTH, padDg1 } from "./dg1"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "../utils"
 import { Binary } from "../binary"
@@ -28,9 +30,6 @@ export const isChiplessPassport = (passport: PassportViewModel) =>
 export function getPortraitHash(passport: PassportViewModel): Uint8Array {
   return sha256(Binary.fromBase64(passport.originalPhoto).toUInt8Array())
 }
-
-/** The circuits' DG1 input size; a TD3 DG1 is 93 bytes and gets zero-padded to it */
-export const DG1_INPUT_LENGTH = 95
 
 /** The DG2 hash type the attested digest is recorded as: SHA-256 */
 export const ATTESTED_DIGEST_HASH_TYPE = 3
@@ -154,17 +153,6 @@ export async function getAttestationRevocationProofs(
 /** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
 export function getCertificateSerialNumber(serialBytes: Uint8Array): bigint {
   return serialBytes.reduce((acc, byte) => acc * 256n + BigInt(byte), 0n)
-}
-
-export function padDg1(dg1: Uint8Array): Uint8Array {
-  if (dg1.length > DG1_INPUT_LENGTH) {
-    throw new Error(
-      `DG1 is ${dg1.length} bytes, more than the ${DG1_INPUT_LENGTH} the circuits take`,
-    )
-  }
-  const padded = new Uint8Array(DG1_INPUT_LENGTH)
-  padded.set(dg1)
-  return padded
 }
 
 /**
