@@ -14,12 +14,7 @@ import type { Alpha3Code } from "i18n-iso-countries"
 import { DG1_INPUT_LENGTH, padDg1 } from "../circuits/dg1"
 import { canonicalAddressBytes } from "./encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./types"
-
-/** Where an attested address came from: read from a document, or declared by the user */
-export enum AddressSource {
-  DOCUMENT = 1,
-  SELF_DECLARED = 2,
-}
+import { VerificationTier } from "../types/verification-method"
 
 /** One approximate location reading, taken when the proof was made */
 export type AddressLocation = {
@@ -31,8 +26,9 @@ export type AddressLocation = {
 }
 
 /**
- * What the device attests about an address. Only a self-declared address carries a country, the one the
- * user picked: a document rarely prints one.
+ * What the device attests about an address, at the tier it can prove: a document it read
+ * (device-attested) or an address the user declared. Only a self-declared address carries a
+ * country, the one the user picked: a document rarely prints one.
  */
 export type AddressStatement = {
   address: CanonicalAddress
@@ -40,7 +36,8 @@ export type AddressStatement = {
   identityDg1: Uint8Array
   location?: AddressLocation
 } & (
-  { source: AddressSource.DOCUMENT } | { source: AddressSource.SELF_DECLARED; country: Alpha3Code }
+  | { tier: VerificationTier.DEVICE_ATTESTED }
+  | { tier: VerificationTier.SELF_DECLARED; country: Alpha3Code }
 )
 
 export type AttestedDigest = {
@@ -72,7 +69,7 @@ export function getAddressStatementBytes(statement: AddressStatement): Uint8Arra
   bytes.set(address, 2)
   let offset = 2 + MAX_CANONICAL_ADDRESS_BYTES
 
-  if (statement.source === AddressSource.SELF_DECLARED) {
+  if (statement.tier === VerificationTier.SELF_DECLARED) {
     bytes.set(alpha3Bytes(statement.country), offset)
   }
   offset += 3
@@ -118,7 +115,7 @@ export function encodeAddressClientData(params: {
   secondDocument?: SecondDocumentMatch
 }): Uint8Array {
   const attestation = new AddressAttestation({
-    source: params.statement.source,
+    tier: params.statement.tier,
     addressDigest: new OctetString(getAddressStatementDigest(params.statement)),
     identityDg2Hash: toDigestInfo(params.identityDg2Hash),
     secondDocument: params.secondDocument
@@ -143,6 +140,8 @@ export function encodeAddressClientData(params: {
   }
   return clientData
 }
+
+type AddressTier = AddressStatement["tier"]
 
 const ATTESTATION_TYPE_ADDRESS = 3
 const FACE_MATCH_MODE_STRICT = 2
@@ -200,7 +199,7 @@ class SecondDocumentMatchAsn {
 /**
  * ```asn
  * AddressAttestation ::= SEQUENCE {
- *   source           AddressSource,           -- document(1) | selfDeclared(2)
+ *   tier             VerificationTier,        -- deviceAttested(2) | selfDeclared(3)
  *   addressDigest    OCTET STRING (SIZE(32)), -- SHA-256 of the address statement
  *   identityDg2Hash  DigestInfo,
  *   secondDocument   [0] SecondDocumentMatch OPTIONAL
@@ -210,7 +209,7 @@ class SecondDocumentMatchAsn {
 @AsnType({ type: AsnTypeTypes.Sequence })
 class AddressAttestation {
   @AsnProp({ type: AsnPropTypes.Enumerated })
-  public source: AddressSource = AddressSource.DOCUMENT
+  public tier: AddressTier = VerificationTier.DEVICE_ATTESTED
 
   @AsnProp({ type: OctetString })
   public addressDigest: OctetString = new OctetString()

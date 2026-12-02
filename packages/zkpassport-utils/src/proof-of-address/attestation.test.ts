@@ -4,7 +4,6 @@ import type { Alpha3Code } from "i18n-iso-countries"
 import {
   ADDRESS_CLIENT_DATA_MAX_LEN,
   ADDRESS_STATEMENT_LENGTH,
-  AddressSource,
   type AddressStatement,
   encodeAddress,
   encodeAddressClientData,
@@ -12,12 +11,13 @@ import {
   getAddressStatementBytes,
   getAddressStatementDigest,
 } from "."
+import { VerificationTier } from "../types/verification-method"
 
 const address = encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" })
 const identityDg1 = new Uint8Array(93).fill(0x3c)
-const document: AddressStatement = { source: AddressSource.DOCUMENT, address, identityDg1 }
+const document: AddressStatement = { tier: VerificationTier.DEVICE_ATTESTED, address, identityDg1 }
 const selfDeclared: AddressStatement = {
-  source: AddressSource.SELF_DECLARED,
+  tier: VerificationTier.SELF_DECLARED,
   address,
   identityDg1,
   country: "DEU",
@@ -87,7 +87,21 @@ describe("address client data", () => {
     expect(clientData[15]).toBe(0xa2)
   })
 
-  test("differs with the source, the identity portrait and a second document", () => {
+  test("carries the statement's tier as its VerificationTier value", () => {
+    // After [2] and the AddressAttestation SEQUENCE, each with a short-form length: ENUMERATED tier
+    const tierOf = (statement: AddressStatement) => {
+      const clientData = encodeAddressClientData({
+        appVersion: "1.6.5",
+        statement,
+        identityDg2Hash: sha256Digest,
+      })
+      return Array.from(clientData.subarray(19, 22))
+    }
+    expect(tierOf(document)).toEqual([0x0a, 0x01, VerificationTier.DEVICE_ATTESTED])
+    expect(tierOf(selfDeclared)).toEqual([0x0a, 0x01, VerificationTier.SELF_DECLARED])
+  })
+
+  test("differs with the tier, the identity portrait and a second document", () => {
     const base = { appVersion: "1.6.5", statement: document, identityDg2Hash: sha256Digest }
     const encoded = encodeAddressClientData(base)
     expect(encodeAddressClientData({ ...base, statement: selfDeclared })).not.toEqual(encoded)
