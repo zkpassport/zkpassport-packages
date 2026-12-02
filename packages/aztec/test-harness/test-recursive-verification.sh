@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# bb-level fixture harness: prove & recursively verify a ZKPassport `outer_count_4` proof through
+# bb-level fixture harness: prove & recursively verify a ZKPassport outer proof fixture through
 # the zkpassport library, under the Aztec toolchain that packages/aztec/.aztecrc pins (its
-# aztec-nargo and bb).
+# aztec-nargo and bb). The fixture's kind picks the harness crate: recursive_verification for a
+# disclose fixture (`outer_count_4`), recursive_verification_sanctions_facematch for a
+# sanctions_facematch fixture (`outer_count_7`).
 #
 # Usage: test-recursive-verification.sh <fixture.json> [--tamper-proof|--tamper-public-input]
 #
@@ -17,17 +19,15 @@
 #                             verification
 #
 # WARNING: do not run this script concurrently with itself (or with another mode) -- all
-# invocations write to the shared recursive_verification/Prover.toml before executing. Run the
-# matrix sequentially.
+# invocations for a kind write to its crate's shared Prover.toml before executing. Run the matrix
+# sequentially.
 set -uo pipefail
 
 HARNESS_DIR=$(cd "$(dirname "$0")" && pwd)
-WRAP=$HARNESS_DIR/recursive_verification
 AZTEC_VERSION=$(grep -v -e '^#' -e '^$' "$HARNESS_DIR/../.aztecrc" | head -n 1 | tr -d '[:space:]')
 AZTEC=${AZTEC:-${AZTEC_HOME:-$HOME/.aztec}/versions/$AZTEC_VERSION}
 BB=$AZTEC/node_modules/.bin/bb
 NARGO=$AZTEC/bin/aztec-nargo
-ARTIFACT=target/recursive_verification.json
 
 if [ $# -lt 1 ]; then
   echo "usage: $0 <fixture.json> [--tamper-proof|--tamper-public-input]" >&2
@@ -35,6 +35,14 @@ if [ $# -lt 1 ]; then
 fi
 FIXTURE=$1
 TAMPER=${2:-}
+KIND=$(jq -r .kind "$FIXTURE") || exit 2
+case $KIND in
+  disclose) CRATE=recursive_verification ;;
+  sanctions_facematch) CRATE=recursive_verification_sanctions_facematch ;;
+  *) echo "no recursion harness for a fixture of kind '$KIND'" >&2; exit 2 ;;
+esac
+WRAP=$HARNESS_DIR/$CRATE
+ARTIFACT=target/$CRATE.json
 LABEL=$(basename "$FIXTURE" .json)${TAMPER:+-${TAMPER#--}}
 OUT=$WRAP/out-$LABEL
 rm -rf "$OUT" && mkdir -p "$OUT"
