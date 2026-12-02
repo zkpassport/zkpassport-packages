@@ -71,13 +71,13 @@ const AGE_MIN = 18
 const AGE_MAX = 0 // 0 == "no upper bound" per the compare_age circuit
 
 // The address the age proof is bound to (the bind subproof's user_address): the third initial test
-// account of Aztec 6.0.0's local network, so a contract can send a note to it there
-const BIND_ADDRESS = "0x12e9f7c55fde8e16d302671fa37f39399b72d6e9f019623f0b1801070a0effc9"
+// account of Aztec 6.1.0's local network, so a contract can send a note to it there
+const BIND_ADDRESS = "0x2cee46865852292c6e664f1ee81a6969abc7ac8792c12a32df9f339762d8107b"
 
-// The chain the age proof is bound to: a local network started with Aztec 6.0.0's
+// The chain the age proof is bound to: a local network started with Aztec 6.1.0's
 // `aztec start --local-network`, whose chain id is the rollup version its contracts read from their
 // context. The local-network e2e in zkpassport/aztec-examples verifies the fixture there.
-const BIND_CHAIN_ID = 1685378643
+const BIND_CHAIN_ID = 2941362139
 
 // The domain the age proof is made for, since verify_zkpassport_proof requires one. The disclose
 // fixture has none (0), the scope the core tests and the bb harness verify it with.

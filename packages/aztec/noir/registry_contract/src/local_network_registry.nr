@@ -17,17 +17,17 @@ use aztec::{
 
 /// The local network registry's address in TXE and on a local network.
 pub global LOCAL_NETWORK_REGISTRY_ADDRESS: AztecAddress = AztecAddress::from_field(
-    0x1f8557ce60d735f39647263557ad1a872859120ec06464b7fc4ddce854c45c60,
+    0x1127d640c6cab8a620b0a99f4823d04a19df04b6231bd6560823cb0bcbd9f0f1,
 );
 
 /// The local network registry's admin: the local network's test account 0.
 pub global LOCAL_NETWORK_REGISTRY_ADMIN: AztecAddress = AztecAddress::from_field(
-    0x0e900d357d0a7b9de3c0293c6b1a58dccfc1862f31c745ba5d3a5a5aaf4ac1fd,
+    0x0dde9e70631385ed4189637512e1e07caa1b307a2849fb5704a204071adf4714,
 );
 
 /// The local network registry's operator: the local network's test account 1.
 pub global LOCAL_NETWORK_REGISTRY_OPERATOR: AztecAddress = AztecAddress::from_field(
-    0x3029dfcca99e1f1fc1b9c88aa32de4eec686e79a0103a780ded503402aca3d08,
+    0x23c1961fb44236c0793bfde8bc082f6101b7055345cdfeedefcd5fea4f38abb8,
 );
 
 /// The salt the local network registry is deployed with.
