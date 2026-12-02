@@ -1624,7 +1624,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
         bind: { user_address: "0xabcdef", chain: "ethereum" },
       }
       const queryResult: QueryResult = {
-        bind: { user_address: "0xabcdef", chain: "optimism" },
+        bind: { user_address: "0xabcdef", chain: "base" },
       }
       const { isCorrect, queryResultErrors } = PublicInputChecker.checkBindPublicInputs(
         oq,
@@ -1654,7 +1654,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
     test("captures all mismatches in a single error when multiple fields differ", () => {
       // originalQuery matches the committed boundData so the originalQuery check doesn't overwrite
       const oq: Query = {
-        bind: { user_address: "0xccc", chain: "arbitrum", custom_data: "baz" },
+        bind: { user_address: "0xccc", chain: "base", custom_data: "baz" },
       }
       const queryResult: QueryResult = {
         bind: { user_address: "0xbbb", chain: "ethereum", custom_data: "bar" },
@@ -1663,7 +1663,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       const { isCorrect, queryResultErrors } = PublicInputChecker.checkBindPublicInputs(
         oq,
         queryResult,
-        { user_address: "0xccc", chain: "arbitrum", custom_data: "baz" },
+        { user_address: "0xccc", chain: "base", custom_data: "baz" },
       )
       expect(isCorrect).toBe(false)
       expect(queryResultErrors.bind?.eq).toBeDefined()
@@ -2170,6 +2170,30 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       // because proofs are sorted internally
       expect(queryResultErrors.sig_check_id_data?.commitment).toBeUndefined()
       expect(queryResultErrors.data_check_integrity?.commitment).toBeUndefined()
+    })
+
+    test("reads each proof's committed inputs from its own entry", async () => {
+      const ageProof = await makeAgeDisclosureProof(commitment3)
+      ageProof.committedInputs = {
+        ...ageProof.committedInputs,
+        exclusion_check_sanctions: { rootHash: VALID_SANCTIONS_ROOT, isStrict: true },
+      } as ProofResult["committedInputs"]
+      const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        [
+          makeDSCProof(1n, commitment1),
+          makeIDDataProof(commitment1, commitment2),
+          makeIntegrityProof(commitment2, commitment3),
+          ageProof,
+        ],
+        { age: { gte: 18 }, sanctions: { countries: "all", lists: "all", strict: true } },
+        {
+          age: { gte: { expected: 18, result: true } },
+          sanctions: { passed: true, isStrict: true },
+        },
+        86400 * 365,
+      )
+      expect(isCorrect).toBe(false)
     })
   })
 
@@ -3786,8 +3810,9 @@ describe("PublicInputChecker - registry chain", () => {
 
   test("rejects a query bound to a chain without a registry", async () => {
     mockCertificateRootValidOn("ethereum")
+    const arbitrum = "arbitrum" as string as SupportedChain
 
-    expect(await isCertificateRootAccepted({ bind: { chain: "arbitrum" } }, false)).toBe(false)
+    expect(await isCertificateRootAccepted({ bind: { chain: arbitrum } }, false)).toBe(false)
   })
 
   test("checks an unbound query on Sepolia in dev mode and on Ethereum otherwise", async () => {

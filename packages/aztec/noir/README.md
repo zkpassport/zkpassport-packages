@@ -24,8 +24,8 @@ already supplies it: `registry_contract/`, `verifier/`, and `core/` for the `zkp
 | Package | Type | Purpose | Key dependencies |
 |---|---|---|---|
 | `zkpassport_registry_contract` | `contract` | The registry. Roles (`admin`/`operator`) are plain `PublicMutable`, writes take effect instantly. Everything else: `paused`, per-registry root sets (certificate/circuit/sanctions/Android attestation revocation) with validity windows and revocation, version-accepted VK sets, and the OPRF pubkey hash, is `DelayedPublicMutable` (24h delay). Exposes `update_root` (operator), policy setters (admin or operator), and private view functions (`assert_proof_valid`, `assert_sanctions_root_valid`, `assert_attestation_revocation_root_accepted`, `assert_root_valid_at_timestamp`) that verifiers can bind to. | `aztec` (git, tag `v6.0.0`) |
-| `zkpassport` | `lib` | Pure, no-`aztec`-dependency core: outer-proof recursion (`verify_outer_proof_core`), public-input parsing, the circuits-version encoding and policy (`version.nr`), ZKPassport's app ids and the attestation root keys a face match is checked against (`app_attest.nr`, the L1 verifier's `AppAttest` constants), a face match's parameters, the parser for their capsule payload and the L1 verifier's policies for them as a face match and as a device attestation (`face_match.nr`), and commitment wrappers (`age_commitment`, `disclose_commitment`, `sanctions_commitment`, `bind_commitment`, `birthdate_commitment`, `expiry_date_commitment`, `nationality_inclusion_commitment`, `nationality_exclusion_commitment`, `issuing_country_inclusion_commitment`, `issuing_country_exclusion_commitment`) over the ZKPassport circuits' own Noir libs, and `face_match_commitment` and `attested_id_commitment`, which compute the circuits 0.23.0 face match and attested ID commitments themselves. | `bb_proof_verification` (git, tag `v6.0.0`), `poseidon` (git, tag `v0.3.0`), plus the ZKPassport `circuits` commitment libs (git, tag `noir-v1.0.0`) — see Pins below |
-| `zkpassport_aztec_verifier` | `lib` | The glue Aztec apps actually depend on: re-exports `zkpassport`'s `app_attest`, `commitments`, `constants`, `disclosed_data`, `face_match` and `version`, and adds `query.nr` — `Query`, what a proof must show — and `verify.nr` — `ServiceConfig`, `scope_hash`, `verify_zkpassport_proof` for tier 1 proofs (which also loads and checks the disclose, sanctions and face match payloads) and `verify_device_attested_proof` for tier 2, each with `_for_user` and `_with_registry` variants, `VerifiedProof` with a reader per disclosed field, and `emit_uniqueness_nullifier`. This is the only crate consumer contracts should import. | `aztec`, `poseidon`, `zkpassport` (path), `zkpassport_registry_contract` (path) |
+| `zkpassport` | `lib` | Pure, no-`aztec`-dependency core: outer-proof recursion (`verify_outer_proof_core`), public-input parsing, the circuits-version encoding and policy (`version.nr`), ZKPassport's app ids and the attestation root keys a face match is checked against (`app_attest.nr`, the L1 verifier's `AppAttest` constants), a face match's parameters, the parser for their capsule payload and the L1 verifier's policies for them as a face match and as a device attestation (`face_match.nr`), and commitment wrappers (`age_commitment`, `disclose_commitment`, `sanctions_commitment`, `bind_commitment`, `birthdate_commitment`, `expiry_date_commitment`, `nationality_inclusion_commitment`, `nationality_exclusion_commitment`, `nationality_exclusion_commitment_sorted`, `issuing_country_inclusion_commitment`, `issuing_country_exclusion_commitment`) over the ZKPassport circuits' own Noir libs, and `face_match_commitment` and `attested_id_commitment`, which compute the circuits 0.23.0 face match and attested ID commitments themselves. | `bb_proof_verification` (git, tag `v6.0.0`), `poseidon` (git, tag `v0.3.0`), plus the ZKPassport `circuits` commitment libs (git, tag `noir-v1.0.0`) — see Pins below |
+| `zkpassport_aztec_verifier` | `lib` | The glue Aztec apps actually depend on: re-exports `zkpassport`'s `app_attest`, `commitments`, `constants`, `disclosed_data`, `face_match` and `version`, and adds `query.nr` — `Query`, what a proof must show — and `verify.nr` — `ServiceConfig`, `scope_hash`, `verify_zkpassport_proof` for tier 1 proofs (which also loads and checks the disclose, sanctions and face match payloads) and `verify_device_attested_proof` for tier 2, each with `_for_user` and `_with_registry` variants, `VerifiedProof` with a reader per disclosed field, and `emit_uniqueness_nullifier` and `emit_custom_uniqueness_nullifier`. This is the only crate consumer contracts should import. | `aztec`, `poseidon`, `zkpassport` (path), `zkpassport_registry_contract` (path) |
 | `zkpassport_verifier_test_contract` | `contract` | A contract that calls `verify_zkpassport_proof` with one query per kind of check, for the workspace's TXE tests of the capsules a sender's PXE hands the verifier. Not deployed. | `aztec`, `zkpassport` (path), `zkpassport_aztec_verifier` (path), `zkpassport_registry_contract` (path) |
 
 TXE integration tests are colocated in the contract crate (upstream noir-contracts style):
@@ -73,6 +73,13 @@ fn claim(user: AztecAddress) {
 }
 ```
 
+`emit_uniqueness_nullifier` allows one claim per passport in the contract that pushes it.
+`emit_custom_uniqueness_nullifier(context, verified.unique_identifier, components)` allows one per
+passport per set of `components`. A contract that verifies through another contract's private
+function, so it can switch verifiers, has that function return the `UniqueIdentifier` and pushes the
+nullifier itself, so its count survives a verifier change. The capsules then go to the verifier
+contract, under the scope the app passes it.
+
 `ServiceConfig::new` takes the domain as a hostname, and lowercases it as the ZKPassport SDK does; a
 URL, a port, a path or whitespace fails. `ServiceConfig::from_domain_hash` takes a domain already
 hashed with `scope_hash`, such as one a contract reads from storage. The rest defaults to proofs from every circuits release the
@@ -107,6 +114,11 @@ network without one, use `verify_zkpassport_proof_with_registry`.
 and `disclose_full_name`, which requires the whole name where `disclose_name` accepts part of it.
 The proof must carry exactly the subproofs the query asks for, so the ZKPassport request that
 made it asks for the same checks.
+
+`nationality_out` takes a list whose length is fixed when the contract compiles.
+`nationality_out_commitment` takes the list's commitment instead, so a contract can keep lists of
+any length as data, such as a policy in storage.
+`commitments::nationality_exclusion_commitment_sorted` gives the commitment in the form L1's `PolicyEvaluatorV2` takes. It fails for a list in any other form.
 
 `bind_user_address(user)` and `bind_custom_data(data)` share one bind subproof, alone or together
 in either order, and either one also binds the network the contract runs on. `data` is a string of
@@ -388,6 +400,12 @@ runs from `test-harness/` (a sibling of `noir/` under `packages/aztec/`):
 ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-public-input
 ```
 
+The fixture's kind picks the circuit that verifies it: `recursive_verification` for a disclose
+fixture, `recursive_verification_sanctions_facematch` for a sanctions_facematch fixture, which
+recomputes its four param commitments from the fixture's parameters and checks its domain and scope.
+The same three runs on `fixtures/outer_count_7_sanctions_facematch.json` cover it. The script reads
+the kind with `jq`.
+
 The script resolves the toolchain at `$AZTEC_HOME/versions/<version in .aztecrc>`, where
 `AZTEC_HOME` is the Aztec root as `aztec-up` uses it (default `~/.aztec`); set `AZTEC` to a version
 directory to use another one.
@@ -427,23 +445,41 @@ A pair of assertions (`proof dated in the future` / `proof too old`) are enforce
 block timestamp. Note `zkpassport::verify::verify_outer_proof_core` does **not** check
 freshness itself, that requires an Aztec `PrivateContext` to provide a notion of `now`.
 
-Regenerate via `test-harness/generate-proof-fixtures.sh [disclose|age]`. The `age` run also rewrites the
-embedded TXE fixture, `core/src/fixtures/proof.nr` (run `aztec-nargo fmt` over `noir/` afterwards), and a
+The `sanctions_facematch` fixture is an `outer_count_7` proof of strict sanctions, a strict face
+match, a nationality exclusion of North Korea and a bind, with a salted unique identifier, for the
+domain `zk.money` and the scope `verified-portal`: what a contract that verifies
+`Query::new().sanctions().strict_face_match().nationality_out(["PRK"])` with
+`verify_zkpassport_proof_for_user` asks for. The OPRF evaluation that salts its unique identifier
+uses the test key of the circuits repo's own fixture script, so a registry that verifies it needs
+that key's hash, `oprfPkHash`, as its OPRF key hash. Its face match is a strict one by ZKPassport's
+iOS app in production, from the circuits repo's test attestations; the face match subproof hides the
+private nullifier, since its circuit can't salt one, and the other three carry the unique
+identifier. Its sanctions root is the one sanctions.zkpassport.id published when it was generated,
+recorded as `sanctionsRoot`. The JSON also records the face match's parameters (`faceMatch`, the
+SDK's `FacematchCommittedInputs`), the bound address and chain id, and the scoped nullifier.
+
+Regenerate via `test-harness/generate-proof-fixtures.sh [disclose|age|sanctions_facematch]`.
+`BIND_ADDRESS`, `BIND_CHAIN_ID`, `SERVICE_DOMAIN`, `SERVICE_SCOPE` and `FIXTURE_NOW` change the
+address and chain a proof is bound to, the domain and scope it is made for, and its date; the
+defaults are the third test account and the rollup version of Aztec 6.0.0's local network,
+`example.com` (`zk.money` and `verified-portal` for sanctions_facematch), and 2050-01-01.
+The `age` run also rewrites the embedded TXE fixture, `core/src/fixtures/proof.nr` (run `aztec-nargo fmt` over `noir/` afterwards), and a
 new disclose fixture needs its public inputs copied into `FIXTURE_PUBLIC_INPUTS` in `core/src/fixtures.nr`,
 which the conformance test checks. Fixture generation proves the released circuits of the
 `test-harness/circuits` submodule's version (its `package.json`), downloaded from the circuits CDN,
 so each fixture's circuit registry root is that release's root and its outer vk hash is the one the
-release publishes; the passport and its certificates are synthetic. It proves them with `bb` 6.0.0
-from the 6.0.0 toolchain, because the Aztec protocol only accepts proofs made with that `bb`'s Honk
-transcript. Everywhere else in this workspace the 6.0.0 toolchain is used.
+release publishes; the passport and its certificates are synthetic. It proves them with the `bb` of
+the toolchain `.aztecrc` pins, because the Aztec protocol only accepts proofs made with its `bb`'s Honk
+transcript. Everywhere else in this workspace that toolchain is used.
 
 ## Toolchain & dependency pins
 
 | Component | Pin | Notes |
 |---|---|---|
-| Aztec toolchain | `v6.0.0` (`aztec-nargo` 1.0.0-rc.3, `aztec test`, `bb` 6.0.0) | Everything under `noir/` and `scripts/` compiles/tests/runs against this. Pinned in `packages/aztec/.aztecrc`, which CI reads, failing if an `aztec-nr` or `bb_proof_verification` tag below names another release. Installed via `aztec-up install "$(cat .aztecrc)"` (lands in `~/.aztec/versions/<version>`). |
-| `aztec-nr` (the `aztec` crate) | git `https://github.com/aztec-labs-eng/aztec-nr`, tag `v6.0.0`, dir `aztec` | Depended on by `zkpassport_registry_contract` and `zkpassport_aztec_verifier`, which share one `aztec` source. |
-| `bb_proof_verification` | git `https://github.com/AztecProtocol/aztec-packages/`, tag `v6.0.0`, dir `barretenberg/noir/bb_proof_verification` | `zkpassport`'s recursive-verification dependency, at the barretenberg release the 6.0.0 toolchain ships. |
+| Aztec toolchain | `v6.1.0` (`aztec-nargo` 1.0.0-rc.3, `aztec test`, `bb` 6.1.0) | Everything under `noir/` and `scripts/` compiles/tests/runs against this. Pinned in `packages/aztec/.aztecrc`, which CI reads, failing if an `aztec-nr` or `bb_proof_verification` tag below names another release. Installed via `aztec-up install "$(cat .aztecrc)"` (lands in `~/.aztec/versions/<version>`). |
+| `@aztec-labs/*` in `scripts/` | `6.0.0` | The deployment scripts' accounts are Schnorr initializerless accounts derived with 6.0.0, whose account contract class 6.1.0 changed: on 6.1.0 the same secrets derive other addresses. |
+| `aztec-nr` (the `aztec` crate) | git `https://github.com/aztec-labs-eng/aztec-nr`, tag `v6.1.0`, dir `aztec` | Depended on by `zkpassport_registry_contract` and `zkpassport_aztec_verifier`, which share one `aztec` source. |
+| `bb_proof_verification` | git `https://github.com/AztecProtocol/aztec-packages/`, tag `v6.1.0`, dir `barretenberg/noir/bb_proof_verification` | `zkpassport`'s recursive-verification dependency, at the barretenberg release the 6.1.0 toolchain ships. |
 | `poseidon` | git `https://github.com/noir-lang/poseidon`, tag `v0.3.0` | Pinned for commitment parity with ZKPassport's own circuits; used by `zkpassport` and `zkpassport_aztec_verifier`. |
 | ZKPassport `circuits` repo | git `https://github.com/zkpassport/circuits`, tag `noir-v1.0.0` (= `327d19eb`, release 0.22.0) for the libs; submodule at `4d90f1f8` (release 0.23.0) for the fixtures | `zkpassport`'s commitment libs: `utils`, `disclose_lib`, `bind_lib`, `compare_age_lib`, `compare_date_lib`, `inclusion_check_country_lib`, `exclusion_check_country_lib`, `exclusion_check_sanctions_lib`. Their commitments are the same in 0.23.0, which the conformance anchors check. The face match commitment is not: 0.23.0 added the attestation revocation root to it, so `face_match_commitment` computes it without the `facematch` lib. The proof fixtures are generated from the `test-harness/circuits` **submodule** and prove the circuits released at its version. Only fixture regeneration (`test-harness/generate-proof-fixtures.sh`) needs the submodule initialized — building/testing the workspace does not. |
 | `@zkpassport/utils` (TS) | `0.40.0-beta.3` (the `circuits` submodule's pin) | `test-harness/generate-proof-fixtures.ts` imports it from the `circuits` submodule's own node_modules. `test-harness/fixture-conformance.test.ts` reads the conformance vectors from this repo's `packages/zkpassport-utils/conformance/vectors.json`. Not a dependency of `scripts/` or any Noir package. |

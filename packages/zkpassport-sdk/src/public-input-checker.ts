@@ -4093,9 +4093,24 @@ export class PublicInputChecker {
       oprfPublicKeyHash = oprfPkHashes[0]
     }
 
+    const isOuterBundle = sortedProofs.some((p) => p.name?.startsWith("outer"))
+    if (!isOuterBundle && !firstDisclosureProof) {
+      console.warn("The proofs do not include any disclosure proof")
+      isCorrect = false
+    }
+
     const committedInputKeys = new Set<string>()
     for (const p of sortedProofs!) {
-      for (const key of Object.keys(p.committedInputs ?? {})) committedInputKeys.add(key)
+      if (isOuterBundle) {
+        for (const [key, value] of Object.entries(p.committedInputs ?? {})) {
+          if (value) committedInputKeys.add(key)
+        }
+        continue
+      }
+      const ownKey = p.name?.startsWith("facematch") ? "facematch" : p.name
+      if (ownKey && p.committedInputs?.[ownKey as keyof typeof p.committedInputs]) {
+        committedInputKeys.add(ownKey)
+      }
     }
     const { isCorrect: isQueryComplete, queryResultErrors: completenessErrors } =
       this.checkQueryCompleteness(originalQuery, committedInputKeys)

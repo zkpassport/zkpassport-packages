@@ -1,12 +1,13 @@
-import { getIdFromChain } from "@zkpassport/utils"
+import { getIdFromChain, type SupportedChain } from "@zkpassport/utils"
 import { describe, expect, test } from "bun:test"
 import { createRegistryClient } from "./client"
 
 describe("createRegistryClient", () => {
   test("throws for a chain RegistryClient does not support", () => {
-    const arbitrumChainId = getIdFromChain("arbitrum")
+    const arbitrum = "arbitrum" as string as SupportedChain
+    const arbitrumChainId = 42161
 
-    expect(() => createRegistryClient("arbitrum")).toThrow("Unsupported chain: arbitrum")
+    expect(() => createRegistryClient(arbitrum)).toThrow("Unsupported chain: arbitrum")
     expect(() => createRegistryClient(arbitrumChainId)).toThrow(
       `Unsupported chain: ${arbitrumChainId}`,
     )
