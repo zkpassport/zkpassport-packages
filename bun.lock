@@ -37,8 +37,8 @@
         "tsx": "^4.19.2",
       },
       "peerDependencies": {
-        "@aztec-labs/aztec.js": "6.0.x",
-        "@aztec-labs/stdlib": "6.0.x",
+        "@aztec-labs/aztec.js": "6.1.x",
+        "@aztec-labs/stdlib": "6.1.x",
       },
     },
     "packages/bridge": {
