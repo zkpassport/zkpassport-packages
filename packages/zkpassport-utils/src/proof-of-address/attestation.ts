@@ -15,10 +15,10 @@ import { DG1_INPUT_LENGTH, padDg1 } from "../circuits/dg1"
 import { canonicalAddressBytes } from "./encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./types"
 
-/** Where an attested address came from: read from a document, or typed by the user */
+/** Where an attested address came from: read from a document, or declared by the user */
 export enum AddressSource {
   DOCUMENT = 1,
-  TYPED = 2,
+  SELF_DECLARED = 2,
 }
 
 /** One approximate location reading, taken when the proof was made */
@@ -31,7 +31,7 @@ export type AddressLocation = {
 }
 
 /**
- * What the device attests about an address. Only a typed address carries a country, the one the
+ * What the device attests about an address. Only a self-declared address carries a country, the one the
  * user picked: a document rarely prints one.
  */
 export type AddressStatement = {
@@ -39,7 +39,9 @@ export type AddressStatement = {
   /** The DG1 of the ID that proves identity */
   identityDg1: Uint8Array
   location?: AddressLocation
-} & ({ source: AddressSource.DOCUMENT } | { source: AddressSource.TYPED; country: Alpha3Code })
+} & (
+  { source: AddressSource.DOCUMENT } | { source: AddressSource.SELF_DECLARED; country: Alpha3Code }
+)
 
 export type AttestedDigest = {
   algorithm: "sha1" | "sha224" | "sha256" | "sha384" | "sha512"
@@ -58,7 +60,7 @@ export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
 
 /**
  * The bytes the address digest covers, in a fixed layout: the address length (2), its canonical
- * bytes zero-padded to 256, the country (3, zeros unless typed), the identity's padded DG1 (95) and
+ * bytes zero-padded to 256, the country (3, zeros unless self-declared), the identity's padded DG1 (95) and
  * the location reading (21, zeros when there is none).
  */
 export function getAddressStatementBytes(statement: AddressStatement): Uint8Array {
@@ -70,7 +72,7 @@ export function getAddressStatementBytes(statement: AddressStatement): Uint8Arra
   bytes.set(address, 2)
   let offset = 2 + MAX_CANONICAL_ADDRESS_BYTES
 
-  if (statement.source === AddressSource.TYPED) {
+  if (statement.source === AddressSource.SELF_DECLARED) {
     bytes.set(alpha3Bytes(statement.country), offset)
   }
   offset += 3
@@ -198,7 +200,7 @@ class SecondDocumentMatchAsn {
 /**
  * ```asn
  * AddressAttestation ::= SEQUENCE {
- *   source           AddressSource,           -- document(1) | typed(2)
+ *   source           AddressSource,           -- document(1) | selfDeclared(2)
  *   addressDigest    OCTET STRING (SIZE(32)), -- SHA-256 of the address statement
  *   identityDg2Hash  DigestInfo,
  *   secondDocument   [0] SecondDocumentMatch OPTIONAL

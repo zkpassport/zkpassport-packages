@@ -16,8 +16,8 @@ import {
 const address = encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" })
 const identityDg1 = new Uint8Array(93).fill(0x3c)
 const document: AddressStatement = { source: AddressSource.DOCUMENT, address, identityDg1 }
-const typed: AddressStatement = {
-  source: AddressSource.TYPED,
+const selfDeclared: AddressStatement = {
+  source: AddressSource.SELF_DECLARED,
   address,
   identityDg1,
   country: "DEU",
@@ -37,18 +37,20 @@ describe("address statement", () => {
     expect(bytes.subarray(356).every((b) => b === 0)).toBe(true)
   })
 
-  test("carries the country only for a typed address", () => {
-    expect(Array.from(getAddressStatementBytes(typed).subarray(258, 261))).toEqual([
+  test("carries the country only for a self-declared address", () => {
+    expect(Array.from(getAddressStatementBytes(selfDeclared).subarray(258, 261))).toEqual([
       0x44, 0x45, 0x55,
     ])
-    expect(() => getAddressStatementBytes({ ...typed, country: "de" as Alpha3Code })).toThrow(
-      "Not an alpha-3 country code",
-    )
+    expect(() =>
+      getAddressStatementBytes({ ...selfDeclared, country: "de" as Alpha3Code }),
+    ).toThrow("Not an alpha-3 country code")
   })
 
   test("its digest is SHA-256 of its bytes", () => {
-    expect(getAddressStatementDigest(typed)).toEqual(sha256(getAddressStatementBytes(typed)))
-    expect(getAddressStatementDigest(typed)).not.toEqual(getAddressStatementDigest(document))
+    expect(getAddressStatementDigest(selfDeclared)).toEqual(
+      sha256(getAddressStatementBytes(selfDeclared)),
+    )
+    expect(getAddressStatementDigest(selfDeclared)).not.toEqual(getAddressStatementDigest(document))
   })
 
   test("encodes a location reading in 1e-5 degrees, signed, with accuracy and time", () => {
@@ -88,7 +90,7 @@ describe("address client data", () => {
   test("differs with the source, the identity portrait and a second document", () => {
     const base = { appVersion: "1.6.5", statement: document, identityDg2Hash: sha256Digest }
     const encoded = encodeAddressClientData(base)
-    expect(encodeAddressClientData({ ...base, statement: typed })).not.toEqual(encoded)
+    expect(encodeAddressClientData({ ...base, statement: selfDeclared })).not.toEqual(encoded)
     expect(
       encodeAddressClientData({
         ...base,
@@ -104,7 +106,7 @@ describe("address client data", () => {
     const sha512Digest = { algorithm: "sha512" as const, digest: new Uint8Array(64).fill(9) }
     const longest = encodeAddressClientData({
       appVersion: "9".repeat(64),
-      statement: typed,
+      statement: selfDeclared,
       identityDg2Hash: sha512Digest,
       secondDocument: { portraitHash: sha512Digest },
     })
