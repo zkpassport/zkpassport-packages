@@ -9,6 +9,7 @@ import {
   expandAllowedVerificationMethods,
   getVerificationMethodForPassport,
   isVerificationMethodAllowed,
+  isAddressVerificationMethodAllowed,
   parseAllowedVerificationMethods,
   serializeAllowedVerificationMethods,
   getVerificationMethodFromAttestedIdProof,
@@ -46,7 +47,10 @@ describe("verification method", () => {
       VerificationTier.GOVERNMENT_SIGNED,
     )
     expect(() => getTierForVerificationMethod(99 as VerificationMethod)).toThrow("in no tier")
-    expect(() => getTierForVerificationMethod(300 as VerificationMethod)).toThrow("in no tier")
+    expect(getTierForVerificationMethod(399 as VerificationMethod)).toBe(
+      VerificationTier.SELF_DECLARED,
+    )
+    expect(() => getTierForVerificationMethod(400 as VerificationMethod)).toThrow("in no tier")
   })
 
   test("the tiers and schemes match the contracts' Credentials.sol", () => {
@@ -90,6 +94,53 @@ describe("verification method", () => {
     )
   })
 
+  test("a self-declared scheme passes an address policy and never an ID policy", () => {
+    const selfDeclared = [
+      VerificationMethod.SELF_DECLARED_IOS,
+      VerificationMethod.SELF_DECLARED_ANDROID,
+    ]
+    for (const scheme of selfDeclared) {
+      expect(getTierForVerificationMethod(scheme)).toBe(VerificationTier.SELF_DECLARED)
+      expect(isAddressVerificationMethodAllowed(scheme, [VerificationTier.SELF_DECLARED])).toBe(
+        true,
+      )
+      expect(isAddressVerificationMethodAllowed(scheme, [scheme])).toBe(true)
+      expect(isAddressVerificationMethodAllowed(scheme)).toBe(false)
+      expect(isVerificationMethodAllowed(scheme, [VerificationTier.SELF_DECLARED, scheme])).toBe(
+        false,
+      )
+    }
+    expect(
+      isAddressVerificationMethodAllowed(VerificationMethod.SELF_DECLARED_IOS, [
+        VerificationMethod.SELF_DECLARED_ANDROID,
+      ]),
+    ).toBe(false)
+    expect(expandAllowedVerificationMethods([VerificationTier.SELF_DECLARED])).toEqual([])
+  })
+
+  test("an address policy accepts tiers 1 and 2 as an ID policy does", () => {
+    const schemes = [
+      VerificationMethod.ICAO_CHIP,
+      VerificationMethod.UIDAI_AADHAAR,
+      VerificationMethod.ATTESTED_CAPTURE_IOS,
+      VerificationMethod.ATTESTED_CAPTURE_ANDROID,
+    ]
+    const policies = [
+      undefined,
+      [],
+      [VerificationTier.GOVERNMENT_SIGNED],
+      [VerificationTier.DEVICE_ATTESTED],
+      [VerificationTier.GOVERNMENT_SIGNED, VerificationMethod.ATTESTED_CAPTURE_IOS],
+    ]
+    for (const scheme of schemes) {
+      for (const policy of policies) {
+        expect(isAddressVerificationMethodAllowed(scheme, policy)).toBe(
+          isVerificationMethodAllowed(scheme, policy),
+        )
+      }
+    }
+  })
+
   test("a policy round-trips through its request URL form", () => {
     const policy = [VerificationTier.GOVERNMENT_SIGNED, VerificationMethod.ATTESTED_CAPTURE_IOS]
     expect(serializeAllowedVerificationMethods(policy)).toBe("1,200")
@@ -100,7 +151,11 @@ describe("verification method", () => {
     expect(() => parseAllowedVerificationMethods("1,7")).toThrow(
       "Unknown verification tier or scheme",
     )
-    expect(() => serializeAllowedVerificationMethods([3 as VerificationTier])).toThrow(
+    expect(parseAllowedVerificationMethods("3,301")).toEqual([
+      VerificationTier.SELF_DECLARED,
+      VerificationMethod.SELF_DECLARED_ANDROID,
+    ])
+    expect(() => serializeAllowedVerificationMethods([4 as VerificationTier])).toThrow(
       "Unknown verification tier or scheme",
     )
   })
