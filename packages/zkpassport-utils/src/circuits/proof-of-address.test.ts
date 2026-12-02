@@ -71,11 +71,20 @@ describe("address committed inputs", () => {
   })
 
   test("are the same bytes for a request whether or not later sub-records exist", () => {
-    const withoutLocation = { ...everything, location: undefined }
+    const withoutExclusion = { ...everything, countryExclusion: undefined }
     const full = formatAddressCommittedInputs(everything)
-    const partial = formatAddressCommittedInputs(withoutLocation)
-    expect(partial.subarray(0, 1600)).toEqual(full.subarray(0, 1600))
-    expect(partial.subarray(1600).every((b) => b === 0)).toBe(true)
+    const partial = formatAddressCommittedInputs(withoutExclusion)
+    expect(partial.subarray(0, 997)).toEqual(full.subarray(0, 997))
+    expect(partial.subarray(997, 1021)).toEqual(full.subarray(1600, 1624))
+  })
+
+  test("carry a reading exactly when the address is self-declared", () => {
+    expect(() => formatAddressCommittedInputs({ ...everything, location: undefined })).toThrow(
+      "A self-declared address carries a location reading",
+    )
+    expect(() =>
+      formatAddressCommittedInputs({ ...coreOnly, location: everything.location }),
+    ).toThrow("A self-declared address carries a location reading")
   })
 
   test("refuse an unknown or repeated tag, a wrong length, trailing bytes and a missing core", () => {

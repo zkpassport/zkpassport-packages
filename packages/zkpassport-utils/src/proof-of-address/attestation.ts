@@ -27,17 +27,17 @@ export type AddressLocation = {
 
 /**
  * What the device attests about an address, at the tier it can prove: a document it read
- * (device-attested) or an address the user declared. Only a self-declared address carries a
- * country, the one the user picked: a document rarely prints one.
+ * (device-attested) or an address the user declared. A self-declared address carries what a
+ * document would vouch for: the country the user picked and one location reading taken when the
+ * proof was made. A document address carries neither.
  */
 export type AddressStatement = {
   address: CanonicalAddress
   /** The DG1 of the ID that proves identity */
   identityDg1: Uint8Array
-  location?: AddressLocation
 } & (
   | { tier: VerificationTier.DEVICE_ATTESTED }
-  | { tier: VerificationTier.SELF_DECLARED; country: Alpha3Code }
+  | { tier: VerificationTier.SELF_DECLARED; country: Alpha3Code; location: AddressLocation }
 )
 
 export type AttestedDigest = {
@@ -58,7 +58,7 @@ export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
 /**
  * The bytes the address digest covers, in a fixed layout: the address length (2), its canonical
  * bytes zero-padded to 256, the country (3, zeros unless self-declared), the identity's padded DG1 (95) and
- * the location reading (21, zeros when there is none).
+ * the location reading (21, zeros unless self-declared).
  */
 export function getAddressStatementBytes(statement: AddressStatement): Uint8Array {
   const address = canonicalAddressBytes(statement.address)
@@ -77,7 +77,9 @@ export function getAddressStatementBytes(statement: AddressStatement): Uint8Arra
   bytes.set(padDg1(statement.identityDg1), offset)
   offset += DG1_INPUT_LENGTH
 
-  bytes.set(getAddressLocationBytes(statement.location), offset)
+  if (statement.tier === VerificationTier.SELF_DECLARED) {
+    bytes.set(getAddressLocationBytes(statement.location), offset)
+  }
   return bytes
 }
 

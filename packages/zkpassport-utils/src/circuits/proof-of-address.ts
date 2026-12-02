@@ -5,7 +5,11 @@ import { ProofType, ProofTypeLength } from "."
 import { getAddressLocationBytes, type AddressLocation } from "../proof-of-address/attestation"
 import { canonicalAddressBytes } from "../proof-of-address/encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "../proof-of-address/types"
-import { VerificationMethod } from "../types/verification-method"
+import {
+  getTierForVerificationMethod,
+  VerificationMethod,
+  VerificationTier,
+} from "../types/verification-method"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
 /**
@@ -52,6 +56,7 @@ export type AddressParameters = {
   disclosed?: CanonicalAddress
   countryInclusion?: Alpha3Code[]
   countryExclusion?: Alpha3Code[]
+  /** The reading a self-declared address (methods 300-399) always carries; no other has one */
   location?: AddressLocation
 }
 
@@ -79,6 +84,11 @@ export function formatAddressCommittedInputs(params: AddressParameters): Uint8Ar
   if (params.countryExclusion) {
     const sorted = [...params.countryExclusion].sort()
     records.push(record(AddressRecord.ADDRESS_COUNTRY_EXCLUSION, countryListBytes(sorted)))
+  }
+  const selfDeclared =
+    getTierForVerificationMethod(params.verificationMethod) === VerificationTier.SELF_DECLARED
+  if (selfDeclared !== (params.location !== undefined)) {
+    throw new Error("A self-declared address carries a location reading, and no other address does")
   }
   if (params.location) {
     records.push(record(AddressRecord.ADDRESS_LOCATION, getAddressLocationBytes(params.location)))

@@ -16,11 +16,13 @@ import { VerificationTier } from "../types/verification-method"
 const address = encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" })
 const identityDg1 = new Uint8Array(93).fill(0x3c)
 const document: AddressStatement = { tier: VerificationTier.DEVICE_ATTESTED, address, identityDg1 }
-const selfDeclared: AddressStatement = {
-  tier: VerificationTier.SELF_DECLARED,
+const reading = { latitude: 50.93, longitude: 6.96, accuracyMeters: 3000, timestamp: 1796206947 }
+const selfDeclared = {
+  tier: VerificationTier.SELF_DECLARED as const,
   address,
   identityDg1,
-  country: "DEU",
+  country: "DEU" as Alpha3Code,
+  location: reading,
 }
 const sha256Digest = { algorithm: "sha256" as const, digest: new Uint8Array(32).fill(7) }
 
@@ -37,7 +39,11 @@ describe("address statement", () => {
     expect(bytes.subarray(356).every((b) => b === 0)).toBe(true)
   })
 
-  test("carries the country only for a self-declared address", () => {
+  test("carries the country and the reading only for a self-declared address", () => {
+    const bytes = getAddressStatementBytes(selfDeclared)
+    expect(bytes[356]).toBe(1)
+    expect(bytes.subarray(356)).toEqual(getAddressLocationBytes(reading))
+
     expect(Array.from(getAddressStatementBytes(selfDeclared).subarray(258, 261))).toEqual([
       0x44, 0x45, 0x55,
     ])
