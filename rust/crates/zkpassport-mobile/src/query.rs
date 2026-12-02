@@ -1,11 +1,14 @@
 //! The request a client's app builds: the same fields as the JavaScript SDK's `createRequest`.
 
 use crate::error::ZkPassportError;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value};
 use zkpassport_core::wire_query::to_wire_query;
 
 /// What the proofs must show. A field left out is not asked.
-#[derive(Clone, Default, uniffi::Record)]
+#[derive(Clone, Default, uniffi::Record, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Query {
     #[uniffi(default = None)]
     pub age: Option<AgeBounds>,
@@ -36,7 +39,8 @@ pub struct Query {
 }
 
 /// Inclusive bounds: "under 65" is `max: 64`.
-#[derive(Clone, Default, uniffi::Record)]
+#[derive(Clone, Default, uniffi::Record, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgeBounds {
     #[uniffi(default = None)]
     pub min: Option<u8>,
@@ -45,7 +49,8 @@ pub struct AgeBounds {
 }
 
 /// Inclusive bounds. `disclose` reveals the date itself.
-#[derive(Clone, Default, uniffi::Record)]
+#[derive(Clone, Default, uniffi::Record, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct DateBounds {
     #[uniffi(default = None)]
     pub min: Option<CalendarDate>,
@@ -55,8 +60,9 @@ pub struct DateBounds {
     pub disclose: bool,
 }
 
-/// A day as the ID prints it, without a time zone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, uniffi::Record)]
+/// A day as the ID prints it, without a time zone. In JSON it is written `"2007-12-31"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, uniffi::Record, Deserialize)]
+#[serde(try_from = "String")]
 pub struct CalendarDate {
     pub year: u16,
     pub month: u8,
@@ -64,7 +70,8 @@ pub struct CalendarDate {
 }
 
 /// Countries as alpha-3 codes, such as "FRA". `disclose` reveals the country itself.
-#[derive(Clone, Default, uniffi::Record)]
+#[derive(Clone, Default, uniffi::Record, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Countries {
     #[uniffi(default = None)]
     pub included: Option<Vec<String>>,
@@ -74,13 +81,14 @@ pub struct Countries {
     pub disclose: bool,
 }
 
-/// Reveals a field's value.
+/// Reveals a field's value. In JSON it is written `{ "disclose": true }`.
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Disclosure {
     Disclose,
 }
 
-/// A live face scan matched to the ID's photo. Strict mode adds a head turn.
+/// A live face scan matched to the ID's photo. Strict mode adds a head turn. In JSON it is written
+/// `true` (strict) or `{ "mode": "strict" | "regular" }`.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum FacematchMode {
     Strict,
@@ -88,19 +96,23 @@ pub enum FacematchMode {
 }
 
 /// How the client's service checks the proofs. Its server checks them with the same values.
-#[derive(Clone, uniffi::Record)]
+#[derive(Clone, uniffi::Record, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Service {
     /// A name for the check inside the domain, for example "signup".
     #[uniffi(default = "")]
+    #[serde(default)]
     pub scope: String,
     /// The server checks proofs against the test network, which accepts test passports.
     #[uniffi(default = false)]
+    #[serde(default)]
     pub dev_mode: bool,
     pub unique_identifier_type: UniqueIdentifierType,
 }
 
 /// The unique id the proofs give the client's server: the same for one ID at one domain, or none.
-#[derive(Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Clone, Copy, PartialEq, uniffi::Enum, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum UniqueIdentifierType {
     NonSalted,
     None,
@@ -109,7 +121,8 @@ pub enum UniqueIdentifierType {
 /// How the proofs reach the client: several proofs checked on a server (fast), or one proof that
 /// our cloud prover combines, which contracts can check (compressed on Aztec, compressed-evm on
 /// EVM chains).
-#[derive(Clone, Copy, PartialEq, uniffi::Enum)]
+#[derive(Clone, Copy, PartialEq, uniffi::Enum, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ProofMode {
     Fast,
     Compressed,
@@ -118,7 +131,8 @@ pub enum ProofMode {
 
 /// Data the proofs commit to. A one-time value from the client's server in `data` stops a proof
 /// from being used twice.
-#[derive(Clone, Default, uniffi::Record)]
+#[derive(Clone, Default, uniffi::Record, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bind {
     #[uniffi(default = None)]
     pub account: Option<String>,
@@ -126,6 +140,61 @@ pub struct Bind {
     pub chain_id: Option<u64>,
     #[uniffi(default = None)]
     pub data: Option<String>,
+}
+
+/// A whole request as JSON, with the field names of the JavaScript SDK's `createRequest`:
+/// `{ "query": {...}, "service": {...}, "bind": {...}, "purpose": "...", "mode": "fast" }`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RequestJson {
+    pub query: Query,
+    pub service: Service,
+    pub bind: Option<Bind>,
+    pub purpose: Option<String>,
+    pub mode: Option<ProofMode>,
+}
+
+impl<'de> Deserialize<'de> for Disclosure {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if Value::deserialize(deserializer)? == json!({ "disclose": true }) {
+            Ok(Self::Disclose)
+        } else {
+            Err(D::Error::custom("expected { \"disclose\": true }"))
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for FacematchMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        if value == json!(true) || value == json!({ "mode": "strict" }) {
+            Ok(Self::Strict)
+        } else if value == json!({ "mode": "regular" }) {
+            Ok(Self::Regular)
+        } else {
+            Err(D::Error::custom("facematch: expected true or { \"mode\": \"strict\" | \"regular\" }"))
+        }
+    }
+}
+
+impl TryFrom<String> for CalendarDate {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        fn number<T: std::str::FromStr>(digits: &str, length: usize) -> Option<T> {
+            let only_digits = digits.len() == length && digits.bytes().all(|byte| byte.is_ascii_digit());
+            if only_digits { digits.parse().ok() } else { None }
+        }
+        let not_a_date = || format!("\"{text}\" is not a date like \"2007-12-31\"");
+        let &[year, month, day] = text.split('-').collect::<Vec<_>>().as_slice() else {
+            return Err(not_a_date());
+        };
+        Ok(Self {
+            year: number(year, 4).ok_or_else(not_a_date)?,
+            month: number(month, 2).ok_or_else(not_a_date)?,
+            day: number(day, 2).ok_or_else(not_a_date)?,
+        })
+    }
 }
 
 impl FacematchMode {
@@ -259,6 +328,55 @@ mod tests {
                 "bind": { "user_address": "0xabc", "chain": "base", "custom_data": "nonce" },
             })
         );
+    }
+
+    #[test]
+    fn a_json_request_becomes_the_same_query_as_a_typed_one() {
+        let request: RequestJson = serde_json::from_value(json!({
+            "query": {
+                "age": { "min": 18 },
+                "expiry_date": { "min": "2027-01-01" },
+                "nationality": { "excluded": ["PRK"], "disclose": true },
+                "firstname": { "disclose": true },
+                "sanctions": true,
+                "facematch": { "mode": "regular" },
+            },
+            "service": { "scope": "signup", "uniqueIdentifierType": "non-salted" },
+            "bind": { "account": "0xabc", "chainId": 8453, "data": "nonce" },
+            "mode": "compressed-evm",
+        }))
+        .unwrap();
+
+        let wire = wire_query(&request.query, request.bind.as_ref()).unwrap();
+
+        assert_eq!(
+            wire,
+            json!({
+                "age": { "gte": 18 },
+                "expiry_date": { "gte": "2027-01-01T00:00:00.000Z" },
+                "nationality": { "out": ["PRK"], "disclose": true },
+                "firstname": { "disclose": true },
+                "document_type": { "disclose": true },
+                "sanctions": { "strict": true },
+                "facematch": { "mode": "regular" },
+                "bind": { "user_address": "0xabc", "chain": "base", "custom_data": "nonce" },
+            })
+        );
+        assert_eq!(request.service.scope, "signup");
+        assert!(!request.service.dev_mode);
+        assert!(request.service.unique_identifier_type == UniqueIdentifierType::NonSalted);
+        assert!(request.mode == Some(ProofMode::CompressedEvm));
+    }
+
+    #[test]
+    fn a_json_request_with_a_misspelt_field_or_a_date_with_a_time_is_rejected() {
+        let service = json!({ "uniqueIdentifierType": "none" });
+        let misspelt = json!({ "query": { "nationalty": { "disclose": true } }, "service": service });
+        let date_with_time =
+            json!({ "query": { "birthdate": { "max": "2007-12-31T00:00:00.000Z" } }, "service": service });
+
+        assert!(serde_json::from_value::<RequestJson>(misspelt).is_err());
+        assert!(serde_json::from_value::<RequestJson>(date_with_time).is_err());
     }
 
     #[test]

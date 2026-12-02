@@ -5,7 +5,7 @@ use crate::facematch::FaceScan;
 use crate::flow::{self, Platform, ETHEREUM, SEPOLIA};
 use crate::id::IdData;
 use crate::platform::{HttpClient, ProgressListener, Prover};
-use crate::query::{wire_query, Bind, FacematchMode, ProofMode, Query, Service, UniqueIdentifierType};
+use crate::query::{wire_query, Bind, FacematchMode, ProofMode, Query, RequestJson, Service, UniqueIdentifierType};
 use serde_json::Value;
 use std::sync::Arc;
 use zkpassport_core::aadhaar::is_nationality_condition_allowed;
@@ -50,6 +50,14 @@ impl ZkPassport {
             facematch: query.facematch,
             bound_chain_id: bind.and_then(|bind| bind.chain_id),
         }))
+    }
+
+    /// The same request from JSON, for callers that cannot build the typed values, such as React
+    /// Native: `{ "query": {...}, "service": {...}, "bind": {...}, "purpose": "...", "mode": "fast" }`.
+    /// The fields are named as in the JavaScript SDK's `createRequest`; a date is written `"2007-12-31"`.
+    pub fn create_request_from_json(&self, json: String) -> Result<Arc<Request>, ZkPassportError> {
+        let request: RequestJson = serde_json::from_str(&json).map_err(ZkPassportError::invalid_request)?;
+        self.create_request(request.query, request.service, request.bind, request.purpose, request.mode)
     }
 
     /// The newest circuits root on Ethereum: a check that the SDK can reach the registry.

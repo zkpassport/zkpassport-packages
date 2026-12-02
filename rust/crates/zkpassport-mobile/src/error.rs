@@ -42,6 +42,23 @@ impl ZkPassportError {
         }
         .into()
     }
+
+    /// A fixed name for the kind of failure, for callers that cannot match on the error itself, such
+    /// as React Native.
+    pub fn code(&self) -> String {
+        match self {
+            Self::InvalidRequest { .. } => "invalid-request",
+            Self::Network { .. } => "network",
+            Self::Registry { .. } => "registry",
+            Self::UnsupportedId { .. } => "unsupported-id",
+            Self::IdNotAccepted { .. } => "id-not-accepted",
+            Self::RequirementsNotMet { .. } => "requirements-not-met",
+            Self::FaceDoesNotMatch => "face-does-not-match",
+            Self::Prover { .. } => "prover",
+            Self::CloudProver { .. } => "cloud-prover",
+        }
+        .into()
+    }
 }
 
 impl ZkPassportError {
