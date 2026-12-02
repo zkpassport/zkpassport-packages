@@ -26,6 +26,7 @@ export default defineConfig(
       "types/index": "src/types/index.ts",
       "oprf/index": "src/oprf/index.ts",
       "document-coverage/index": "src/document-coverage/index.ts",
+      "proof-of-address/index": "src/proof-of-address/index.ts",
     },
     dts: {
       compilerOptions: {
