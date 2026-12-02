@@ -5,9 +5,9 @@ use base64::Engine;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use zkpassport_mobile::{
-    AgeBounds, CircuitToProve, Countries, FaceScan, FacematchMode, HttpClient, HttpError, HttpRequest, HttpResponse,
-    IdData, ProgressListener, ProofMode, ProofProgress, Prover, ProverError, Query, Request, Service,
-    UniqueIdentifierType, ZkPassport, ZkPassportError,
+    AgeBounds, AllowedVerificationMethod, CircuitToProve, Countries, FaceScan, FacematchMode, HttpClient, HttpError,
+    HttpRequest, HttpResponse, IdData, IdType, ProgressListener, ProofMode, ProofProgress, Prover, ProverError,
+    Query, Request, Service, UniqueIdentifierType, ZkPassport, ZkPassportError,
 };
 
 const ETHEREUM_BLOCK_TIME: u64 = 1_790_000_000;
@@ -210,6 +210,7 @@ impl Phone {
             scope: "signup".into(),
             dev_mode: false,
             unique_identifier_type: UniqueIdentifierType::NonSalted,
+            allowed_verification_methods: vec![],
         };
         self.zk_passport.create_request(query, service, None, None, mode).unwrap()
     }
@@ -379,6 +380,33 @@ fn a_lost_connection_is_tried_three_times() {
 
     assert!(matches!(outcome, Err(ZkPassportError::Network { .. })), "{outcome:?}");
     assert_eq!(phone.servers.requests.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn only_the_id_types_the_service_accepts_are_offered_and_proved() {
+    let (aadhaar, _) = test_aadhaar();
+    let phone = Phone::new(Setup::default());
+    let create = |allowed_verification_methods| {
+        let service = Service {
+            scope: "signup".into(),
+            dev_mode: false,
+            unique_identifier_type: UniqueIdentifierType::NonSalted,
+            allowed_verification_methods,
+        };
+        phone.zk_passport.create_request(age_18_or_older(), service, None, None, None)
+    };
+    let chips_only = create(vec![AllowedVerificationMethod::IcaoChip]).unwrap();
+
+    assert_eq!(create(vec![]).unwrap().accepted_id_types(), [IdType::Chip, IdType::Aadhaar]);
+    assert_eq!(chips_only.accepted_id_types(), [IdType::Chip]);
+    assert!(matches!(
+        phone.prove(&chips_only, aadhaar, Some(app_attest_face_scan())),
+        Err(ZkPassportError::IdNotAccepted { .. })
+    ));
+    assert!(matches!(
+        create(vec![AllowedVerificationMethod::DeviceAttested]),
+        Err(ZkPassportError::InvalidRequest { .. })
+    ));
 }
 
 #[test]

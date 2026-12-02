@@ -1,5 +1,24 @@
 use zkpassport_core::document::IdSource;
 
+use crate::query::AllowedVerificationMethod;
+
+/// The kinds of ID the SDK reads.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
+pub enum IdType {
+    /// A passport or ID card, read from its chip.
+    Chip,
+    Aadhaar,
+}
+
+impl IdType {
+    pub(crate) fn verification_method(self) -> AllowedVerificationMethod {
+        match self {
+            IdType::Chip => AllowedVerificationMethod::IcaoChip,
+            IdType::Aadhaar => AllowedVerificationMethod::UidaiAadhaar,
+        }
+    }
+}
+
 /// The data of one ID that the proofs are made from.
 #[derive(Clone, uniffi::Enum)]
 pub enum IdData {
@@ -23,5 +42,12 @@ impl IdData {
 
     pub(crate) fn is_aadhaar(&self) -> bool {
         matches!(self, IdData::Aadhaar { .. })
+    }
+
+    pub(crate) fn id_type(&self) -> IdType {
+        match self {
+            IdData::Chip { .. } => IdType::Chip,
+            IdData::Aadhaar { .. } => IdType::Aadhaar,
+        }
     }
 }

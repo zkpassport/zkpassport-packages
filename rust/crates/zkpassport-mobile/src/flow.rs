@@ -122,16 +122,16 @@ pub(crate) async fn prove(
     progress: &dyn ProgressListener,
 ) -> Result<ProofResult, ZkPassportError> {
     let platform = &request.platform;
+    if !request.accepted_id_types.contains(&id.id_type()) {
+        return Err(ZkPassportError::IdNotAccepted {
+            reason: format!("the request accepts only {:?}", request.accepted_id_types),
+        });
+    }
     let face_scan = match (request.needed_facematch(id), face_scan) {
         (Some(_), None) => return Err(ZkPassportError::invalid_request("this request needs a face scan for this ID")),
         (Some(_), face_scan) => face_scan,
         (None, _) => None,
     };
-    if id.is_aadhaar() && !request.aadhaar_can_answer() {
-        return Err(ZkPassportError::IdNotAccepted {
-            reason: "an Aadhaar does not prove a nationality, so it can only pass an exclusion check".into(),
-        });
-    }
     let chain_id = request.registry_chain_id(id);
     let evm = request.mode.is_evm();
 

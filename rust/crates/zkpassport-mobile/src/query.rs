@@ -108,6 +108,29 @@ pub struct Service {
     #[serde(default)]
     pub dev_mode: bool,
     pub unique_identifier_type: UniqueIdentifierType,
+    /// The ways of verifying an ID that the service accepts. Empty means data its issuer signed only (tier 1), as
+    /// in the JavaScript SDK.
+    #[uniffi(default = [])]
+    #[serde(default)]
+    pub allowed_verification_methods: Vec<AllowedVerificationMethod>,
+}
+
+/// A way of verifying an ID: a tier stands for every method in it. The numbers are the JavaScript SDK's
+/// (`VerificationTier` and `VerificationMethod` in `@zkpassport/utils`), which a request in JSON uses.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum, Deserialize)]
+#[serde(try_from = "u16")]
+pub enum AllowedVerificationMethod {
+    /// Tier 1: data the ID's issuer signed.
+    GovernmentSigned,
+    /// Tier 2: an ID read by camera, attested by the phone.
+    DeviceAttested,
+    /// A passport or ID card read from its chip.
+    IcaoChip,
+    UidaiAadhaar,
+    Jpki,
+    IsoMdoc,
+    AttestedCaptureIos,
+    AttestedCaptureAndroid,
 }
 
 /// The unique id the proofs give the client's server: the same for one ID at one domain, or none.
@@ -140,6 +163,48 @@ pub struct Bind {
     pub chain_id: Option<u64>,
     #[uniffi(default = None)]
     pub data: Option<String>,
+}
+
+impl AllowedVerificationMethod {
+    const ALL: [Self; 8] = [
+        Self::GovernmentSigned,
+        Self::DeviceAttested,
+        Self::IcaoChip,
+        Self::UidaiAadhaar,
+        Self::Jpki,
+        Self::IsoMdoc,
+        Self::AttestedCaptureIos,
+        Self::AttestedCaptureAndroid,
+    ];
+
+    fn number(self) -> u16 {
+        match self {
+            Self::GovernmentSigned => 1,
+            Self::DeviceAttested => 2,
+            Self::IcaoChip => 100,
+            Self::UidaiAadhaar => 101,
+            Self::Jpki => 102,
+            Self::IsoMdoc => 103,
+            Self::AttestedCaptureIos => 200,
+            Self::AttestedCaptureAndroid => 201,
+        }
+    }
+
+    /// Whether this entry accepts a method: the method itself, or its tier, the method's hundreds.
+    pub(crate) fn accepts(self, method: AllowedVerificationMethod) -> bool {
+        self == method || self.number() == method.number() / 100
+    }
+}
+
+impl TryFrom<u16> for AllowedVerificationMethod {
+    type Error = String;
+
+    fn try_from(number: u16) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|entry| entry.number() == number)
+            .ok_or_else(|| format!("unknown verification method {number}"))
+    }
 }
 
 /// A whole request as JSON, with the field names of the JavaScript SDK's `createRequest`:
@@ -341,7 +406,11 @@ mod tests {
                 "sanctions": true,
                 "facematch": { "mode": "regular" },
             },
-            "service": { "scope": "signup", "uniqueIdentifierType": "non-salted" },
+            "service": {
+                "scope": "signup",
+                "uniqueIdentifierType": "non-salted",
+                "allowedVerificationMethods": [1, 200],
+            },
             "bind": { "account": "0xabc", "chainId": 8453, "data": "nonce" },
             "mode": "compressed-evm",
         }))
@@ -365,6 +434,10 @@ mod tests {
         assert_eq!(request.service.scope, "signup");
         assert!(!request.service.dev_mode);
         assert!(request.service.unique_identifier_type == UniqueIdentifierType::NonSalted);
+        assert_eq!(
+            request.service.allowed_verification_methods,
+            [AllowedVerificationMethod::GovernmentSigned, AllowedVerificationMethod::AttestedCaptureIos]
+        );
         assert!(request.mode == Some(ProofMode::CompressedEvm));
     }
 

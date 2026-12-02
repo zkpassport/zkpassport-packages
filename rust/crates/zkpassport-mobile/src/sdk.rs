@@ -3,9 +3,12 @@ use crate::downloads::Downloads;
 use crate::error::ZkPassportError;
 use crate::facematch::FaceScan;
 use crate::flow::{self, Platform, ETHEREUM, SEPOLIA};
-use crate::id::IdData;
+use crate::id::{IdData, IdType};
 use crate::platform::{HttpClient, ProgressListener, Prover};
-use crate::query::{wire_query, Bind, FacematchMode, ProofMode, Query, RequestJson, Service, UniqueIdentifierType};
+use crate::query::{
+    wire_query, AllowedVerificationMethod, Bind, FacematchMode, ProofMode, Query, RequestJson, Service,
+    UniqueIdentifierType,
+};
 use serde_json::Value;
 use std::sync::Arc;
 use zkpassport_core::aadhaar::is_nationality_condition_allowed;
@@ -38,8 +41,15 @@ impl ZkPassport {
         purpose: Option<String>,
         mode: Option<ProofMode>,
     ) -> Result<Arc<Request>, ZkPassportError> {
+        let wire_query = wire_query(&query, bind.as_ref())?;
+        let accepted_id_types = accepted_id_types(&service.allowed_verification_methods, &wire_query);
+        if accepted_id_types.is_empty() {
+            // Chips and Aadhaar are tier 1, and an Aadhaar can't answer a request about nationality
+            return Err(ZkPassportError::invalid_request("no ID type the SDK reads is accepted for this request"));
+        }
         Ok(Arc::new(Request {
-            wire_query: wire_query(&query, bind.as_ref())?,
+            wire_query,
+            accepted_id_types,
             platform: self.platform.clone(),
             domain: self.domain.clone(),
             scope: service.scope,
@@ -71,6 +81,7 @@ pub struct Request {
     pub(crate) platform: Arc<Platform>,
     /// The query and bind in the form the circuits are planned from.
     pub(crate) wire_query: Value,
+    pub(crate) accepted_id_types: Vec<IdType>,
     pub(crate) domain: String,
     pub(crate) scope: String,
     dev_mode: bool,
@@ -100,10 +111,9 @@ impl Request {
         self.needed_facematch(&id)
     }
 
-    /// Whether an Aadhaar can answer this request. It records no nationality, so it can pass an
-    /// exclusion list and nothing else.
-    pub fn aadhaar_can_answer(&self) -> bool {
-        is_nationality_condition_allowed(&self.wire_query)
+    /// The ID types the service accepts and that can answer this request, so the screens offer only these.
+    pub fn accepted_id_types(&self) -> Vec<IdType> {
+        self.accepted_id_types.clone()
     }
 
     /// Makes the proofs. Run it off the main thread: building the inputs keeps the CPU busy.
@@ -115,6 +125,17 @@ impl Request {
     ) -> Result<ProofResult, ZkPassportError> {
         flow::prove(self, &id, face_scan.as_ref(), progress.as_ref()).await
     }
+}
+
+/// The ID types that the service accepts and that can answer the request. An Aadhaar records no nationality, so it
+/// can pass an exclusion list and nothing else.
+fn accepted_id_types(allowed: &[AllowedVerificationMethod], wire_query: &Value) -> Vec<IdType> {
+    let allowed = if allowed.is_empty() { &[AllowedVerificationMethod::GovernmentSigned][..] } else { allowed };
+    [IdType::Chip, IdType::Aadhaar]
+        .into_iter()
+        .filter(|id_type| allowed.iter().any(|entry| entry.accepts(id_type.verification_method())))
+        .filter(|id_type| *id_type != IdType::Aadhaar || is_nationality_condition_allowed(wire_query))
+        .collect()
 }
 
 impl Request {
