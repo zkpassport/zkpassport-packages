@@ -13,7 +13,8 @@ pub contract VerifierTest {
     };
     use zkpassport_aztec_verifier::query::Query;
     use zkpassport_aztec_verifier::verify::{
-        ServiceConfig, verify_device_attested_proof_for_user, verify_zkpassport_proof,
+        emit_custom_uniqueness_nullifier, emit_uniqueness_nullifier, ServiceConfig,
+        UniqueIdentifier, verify_device_attested_proof_for_user, verify_zkpassport_proof,
         verify_zkpassport_proof_for_user,
     };
 
@@ -23,6 +24,8 @@ pub contract VerifierTest {
     // strict face match
     global SALTED_SERVICE: ServiceConfig =
         ServiceConfig::new("example.com").unique_identifier_type(NULLIFIER_TYPE_SALTED);
+
+    global CLAIM_DOMAIN: Field = 0xc1a1;
 
     // An app that accepts chips but not Aadhaar
     global CHIP_SERVICE: ServiceConfig =
@@ -46,7 +49,7 @@ pub contract VerifierTest {
             CAMERA_SERVICE,
             query,
         );
-        [verified.unique_identifier, verified.verification_method]
+        [verified.unique_identifier.value, verified.verification_method]
     }
 
     #[external("private")]
@@ -60,6 +63,7 @@ pub contract VerifierTest {
             query,
         )
             .unique_identifier
+            .value
     }
 
     // The attested ID commitment of the face match a strict face match query reads
@@ -79,13 +83,53 @@ pub contract VerifierTest {
     }
 
     #[external("private")]
-    fn verify_age(user: AztecAddress) -> Field {
+    fn verify_age(user: AztecAddress) -> UniqueIdentifier {
         let query = Query::new().age_min(18).bind_user_address(user);
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query).unique_identifier
     }
 
+    // As a verifier contract an app calls: the capsules are delivered to this contract under the
+    // scope the app passes, since the app is this call's msg_sender
     #[external("private")]
-    fn verify_age_for_user(user: AztecAddress) -> Field {
+    fn verify_age_for(capsule_scope: AztecAddress, user: AztecAddress) -> UniqueIdentifier {
+        let query = Query::new().age_min(18);
+        verify_zkpassport_proof_for_user(self.context, capsule_scope, user, SERVICE, query)
+            .unique_identifier
+    }
+
+    #[external("private")]
+    fn claim_age(user: AztecAddress) {
+        let query = Query::new().age_min(18);
+        let verified =
+            verify_zkpassport_proof_for_user(self.context, self.msg_sender(), user, SERVICE, query);
+        emit_uniqueness_nullifier(self.context, verified.unique_identifier);
+    }
+
+    #[external("private")]
+    fn claim_age_with_component(user: AztecAddress, component: Field) {
+        let query = Query::new().age_min(18);
+        let verified =
+            verify_zkpassport_proof_for_user(self.context, self.msg_sender(), user, SERVICE, query);
+        emit_custom_uniqueness_nullifier(
+            self.context,
+            verified.unique_identifier,
+            [CLAIM_DOMAIN, component],
+        );
+    }
+
+    #[external("private")]
+    fn claim_age_with_component_through_a_verifier(user: AztecAddress, component: Field) {
+        let unique_identifier =
+            self.call(VerifierTest::at(self.address).verify_age_for(self.msg_sender(), user));
+        emit_custom_uniqueness_nullifier(
+            self.context,
+            unique_identifier,
+            [CLAIM_DOMAIN, component],
+        );
+    }
+
+    #[external("private")]
+    fn verify_age_for_user(user: AztecAddress) -> UniqueIdentifier {
         let query = Query::new().age_min(18);
         verify_zkpassport_proof_for_user(self.context, self.msg_sender(), user, SERVICE, query)
             .unique_identifier
@@ -93,20 +137,20 @@ pub contract VerifierTest {
 
     // An app that only accepts proofs from circuits releases of `min_version` or later
     #[external("private")]
-    fn verify_age_from(user: AztecAddress, min_version: Field) -> Field {
+    fn verify_age_from(user: AztecAddress, min_version: Field) -> UniqueIdentifier {
         let config = SERVICE.min_version(min_version);
         let query = Query::new().age_min(18).bind_user_address(user);
         verify_zkpassport_proof(self.context, self.msg_sender(), config, query).unique_identifier
     }
 
     #[external("private")]
-    fn verify_age_with_custom_data(user: AztecAddress, custom_data: str<8>) -> Field {
+    fn verify_age_with_custom_data(user: AztecAddress, custom_data: str<8>) -> UniqueIdentifier {
         let query = Query::new().age_min(18).bind_user_address(user).bind_custom_data(custom_data);
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query).unique_identifier
     }
 
     #[external("private")]
-    fn verify_age_with_custom_data_alone(custom_data: str<8>) -> Field {
+    fn verify_age_with_custom_data_alone(custom_data: str<8>) -> UniqueIdentifier {
         let query = Query::new().age_min(18).bind_custom_data(custom_data);
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query).unique_identifier
     }
@@ -137,7 +181,7 @@ pub contract VerifierTest {
         let query = Query::new().strict_face_match().bind_user_address(user);
         let verified =
             verify_zkpassport_proof(self.context, self.msg_sender(), SALTED_SERVICE, query);
-        [verified.unique_identifier, verified.face_match.unwrap().commitment()]
+        [verified.unique_identifier.value, verified.face_match.unwrap().commitment()]
     }
 
     // The verification method, and the commitment of the face match the proof returns
@@ -149,7 +193,7 @@ pub contract VerifierTest {
     }
 
     #[external("private")]
-    fn verify_strict_face_match_from_chips(user: AztecAddress) -> Field {
+    fn verify_strict_face_match_from_chips(user: AztecAddress) -> UniqueIdentifier {
         let query = Query::new().strict_face_match().bind_user_address(user);
         verify_zkpassport_proof(self.context, self.msg_sender(), CHIP_SERVICE, query)
             .unique_identifier
@@ -162,13 +206,13 @@ pub contract VerifierTest {
     }
 
     #[external("private")]
-    fn verify_nationality_in_with_strict_face_match() -> Field {
+    fn verify_nationality_in_with_strict_face_match() -> UniqueIdentifier {
         let query = Query::new().nationality_in(["IND"]).strict_face_match();
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query).unique_identifier
     }
 
     #[external("private")]
-    fn verify_nationality_out_with_strict_face_match() -> Field {
+    fn verify_nationality_out_with_strict_face_match() -> UniqueIdentifier {
         let query = Query::new().nationality_out(["PRK"]).strict_face_match();
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query).unique_identifier
     }

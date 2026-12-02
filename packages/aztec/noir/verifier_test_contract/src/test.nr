@@ -237,7 +237,7 @@ unconstrained fn verifies_an_age_proof() {
         Option::none(),
     );
 
-    assert(env.call_private(sender, VerifierTest::at(verifier).verify_age(user)) != 0);
+    assert(env.call_private(sender, VerifierTest::at(verifier).verify_age(user)).value != 0);
 }
 
 #[test]
@@ -255,7 +255,9 @@ unconstrained fn verifies_an_age_proof_for_the_user_it_is_bound_to() {
         Option::none(),
     );
 
-    assert(env.call_private(sender, VerifierTest::at(verifier).verify_age_for_user(user)) != 0);
+    assert(
+        env.call_private(sender, VerifierTest::at(verifier).verify_age_for_user(user)).value != 0,
+    );
 }
 
 #[test(should_fail_with = "param commitment mismatch")]
@@ -274,6 +276,57 @@ unconstrained fn rejects_an_age_proof_for_a_user_it_is_not_bound_to() {
     );
 
     let _ = env.call_private(sender, VerifierTest::at(verifier).verify_age_for_user(other_user));
+}
+
+// The test contract with the age fixture delivered to it, the proof's user, and the sender
+unconstrained fn setup_claim() -> (TestEnvironment, AztecAddress, AztecAddress, AztecAddress) {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    deliver(
+        &mut env,
+        verifier,
+        sender,
+        Option::some(age_fixture_blob_for_txe()),
+        Option::none(),
+        Option::none(),
+    );
+    (env, verifier, user, sender)
+}
+
+#[test(should_fail_with = "duplicate nullifiers")]
+unconstrained fn rejects_a_second_claim_with_the_same_components() {
+    let (env, verifier, user, sender) = setup_claim();
+
+    env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
+    env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
+}
+
+#[test]
+unconstrained fn accepts_a_claim_with_other_components() {
+    let (env, verifier, user, sender) = setup_claim();
+
+    env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
+    env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 8));
+}
+
+#[test]
+unconstrained fn a_custom_uniqueness_nullifier_is_not_the_plain_one() {
+    let (env, verifier, user, sender) = setup_claim();
+
+    env.call_private(sender, VerifierTest::at(verifier).claim_age(user));
+    env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
+}
+
+#[test(should_fail_with = "duplicate nullifiers")]
+unconstrained fn a_claim_through_a_verifier_call_shares_the_direct_claims_nullifier() {
+    let (env, verifier, user, sender) = setup_claim();
+
+    env.call_private(
+        sender,
+        VerifierTest::at(verifier).claim_age_with_component_through_a_verifier(user, 7),
+    );
+    env.call_private(sender, VerifierTest::at(verifier).claim_age_with_component(user, 7));
 }
 
 // The release after the age fixture's, in the same family
@@ -418,7 +471,9 @@ unconstrained fn verifies_a_proof_bound_to_custom_data() {
     );
 
     let verifier = VerifierTest::at(verifier);
-    assert(env.call_private(sender, verifier.verify_age_with_custom_data(user, "order-42")) != 0);
+    assert(
+        env.call_private(sender, verifier.verify_age_with_custom_data(user, "order-42")).value != 0,
+    );
 }
 
 #[test(should_fail_with = "param commitment mismatch")]
@@ -495,7 +550,9 @@ unconstrained fn verifies_a_proof_bound_to_custom_data_without_an_address() {
     );
 
     let verifier = VerifierTest::at(verifier);
-    assert(env.call_private(sender, verifier.verify_age_with_custom_data_alone("order-42")) != 0);
+    assert(
+        env.call_private(sender, verifier.verify_age_with_custom_data_alone("order-42")).value != 0,
+    );
 }
 
 #[test]
@@ -1191,10 +1248,12 @@ unconstrained fn verifies_an_aadhaar_for_a_nationality_not_in_a_list() {
     );
 
     assert(
-        env.call_private(
-            sender,
-            VerifierTest::at(verifier).verify_nationality_out_with_strict_face_match(),
-        )
+        env
+            .call_private(
+                sender,
+                VerifierTest::at(verifier).verify_nationality_out_with_strict_face_match(),
+            )
+            .value
             != 0,
     );
 }
