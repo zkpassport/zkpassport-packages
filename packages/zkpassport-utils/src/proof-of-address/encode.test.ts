@@ -49,6 +49,11 @@ describe("encodeAddress", () => {
     expect(licence.text).toBe("655 WEST OLIVE AVE\nAPT 4\nFRESNO CA 937280000")
   })
 
+  test("refuses evidence from an unknown source", () => {
+    const stored = JSON.parse('{"source":"dg11","lines":["HEIDESTRASSE 17"]}')
+    expect(() => encodeAddress(stored)).toThrow("Unknown address source: dg11")
+  })
+
   test("refuses an address with no text", () => {
     expect(() => encodeAddress({ source: "regula", address: " \n\t\n" })).toThrow(
       "Address has no text",

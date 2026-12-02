@@ -42,6 +42,8 @@ function addressLines(evidence: AddressEvidence): string[] {
       return evidence.address.split(/\r\n|\r|\n/)
     case "aamva":
       return [evidence.dag, evidence.dah ?? "", `${evidence.dai} ${evidence.daj} ${evidence.dak}`]
+    default:
+      throw new Error(`Unknown address source: ${(evidence as { source: unknown }).source}`)
   }
 }
 
