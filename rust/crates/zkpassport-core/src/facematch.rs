@@ -480,6 +480,12 @@ pub fn pack_and_hash_poseidon2(input: &[u8]) -> Vec<u8> {
     poseidon2_hash(&fields).to_bytes_be()
 }
 
+/// The app id hash the face match circuit commits (`poseidon2_hash_packed` of the app id), which
+/// verifiers compare with the apps they accept. 32 bytes, big-endian.
+pub fn app_id_hash(app_id: &str) -> Vec<u8> {
+    left_pad_with_zeros(&pack_and_hash_poseidon2(app_id.as_bytes()), 32)
+}
+
 fn child<'a>(tlv: &Tlv<'a>, idx: usize, what: &str) -> Result<Tlv<'a>, String> {
     tlv.children()?
         .into_iter()
@@ -578,6 +584,32 @@ pub fn build_facematch_client_data(
     Ok(tlv_bytes(0x30, &top))
 }
 
+pub struct FacematchClientData {
+    /// The ZKPassportAppAttest DER.
+    pub client_data: Vec<u8>,
+    /// What App Attest signs: 32 bytes.
+    pub client_data_hash: Vec<u8>,
+    pub dg2_faceprint_hash: Vec<u8>,
+}
+
+/// The `client_data` of a face match and the hash of it that App Attest signs.
+/// `cosine`/`threshold` are the scores × 10^8.
+pub fn facematch_client_data(
+    app_version: &str,
+    mode: u8,
+    dg2_hash: &[u8],
+    dg2_faceprint: &[f32],
+    cosine: i64,
+    threshold: Option<i64>,
+) -> Result<FacematchClientData, String> {
+    let dg2_faceprint_hash = hash_faceprint_poseidon2(dg2_faceprint)?;
+    let client_data =
+        build_facematch_client_data(app_version, mode, dg2_hash, &dg2_faceprint_hash, cosine, threshold)?;
+    // App Attest signs this hash and the circuit rebuilds it with 32 bytes, so a leading zero byte must stay
+    let client_data_hash = left_pad_with_zeros(&pack_and_hash_poseidon2(&client_data), 32);
+    Ok(FacematchClientData { client_data, client_data_hash, dg2_faceprint_hash })
+}
+
 /// `hashFaceprintPoseidon2` (utils.ts): serialize 512 floats as big-endian f32
 /// (normalizing -0 → +0), then the same pack+poseidon2 as `pack_and_hash_poseidon2`.
 pub fn hash_faceprint_poseidon2(faceprint: &[f32]) -> Result<Vec<u8>, String> {
@@ -599,6 +631,19 @@ pub fn hash_faceprint_poseidon2(faceprint: &[f32]) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn app_id_hash_matches_the_hashes_verifiers_pin() {
+        // ZKPASSPORT_IOS_APP_ID_HASH and ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH in @zkpassport/sdk
+        assert_eq!(
+            hex::encode(app_id_hash("YL5MS3Z639.app.zkpassport.zkpassport")),
+            "1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b"
+        );
+        assert_eq!(
+            hex::encode(app_id_hash("YL5MS3Z639.app.zkpassport.zkpassport.clip")),
+            "1409355f7733451c37093c8aac68611b102c0f270c9961d74ef6cfa6f888d3f0"
+        );
+    }
 
     fn fixture() -> (Vec<u8>, Vec<u8>) {
         let raw = include_str!("../tests/fixtures/facematch-attestation.json");

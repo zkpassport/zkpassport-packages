@@ -1,0 +1,433 @@
+//! The proof flow as Swift and Kotlin call it, on a fake phone: its HTTP client serves recorded
+//! registry files, and its prover returns a proof of the right shape.
+
+use base64::Engine;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use zkpassport_mobile::{
+    AgeBounds, AllowedVerificationMethod, CircuitToProve, Countries, FaceScan, FacematchMode, HttpClient, HttpError,
+    HttpRequest, HttpResponse, IdData, IdType, ProgressListener, ProofMode, ProofProgress, Prover, ProverError,
+    Query, Request, Service, UniqueIdentifierType, ZkPassport, ZkPassportError,
+};
+
+const ETHEREUM_BLOCK_TIME: u64 = 1_790_000_000;
+const CIRCUIT_VKEY: [u8; 64] = [7; 64];
+const CIRCUIT_VKEY_HASH: &str = "0x1234";
+const PROOF_FROM_PROVER: [u8; 384] = [0x11; 384];
+const SRS_FILE_NAME: &str = "srs_g1_524289.dat";
+const SRS_FILE_LENGTH: u64 = 524_289 * 64;
+const CHIP_BASE_CIRCUITS: [&str; 3] = [
+    "sig_check_dsc_tbs_700_rsa_pkcs_2048_sha256",
+    "sig_check_id_data_tbs_700_rsa_pkcs_2048_sha256",
+    "data_check_integrity_sa_sha256_dg_sha256",
+];
+
+fn fixture(path: &str) -> Value {
+    let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn from_base64(text: &Value) -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD.decode(text.as_str().unwrap()).unwrap()
+}
+
+fn manifest() -> Value {
+    fixture("tests/fixtures/manifest-0.23.0.json")
+}
+
+fn sanctions_tree() -> Value {
+    fixture("../zkpassport-core/tests/fixtures/sanctions-oracle.json")
+}
+
+fn test_passport() -> IdData {
+    let vectors = fixture("../../vectors/vectors.json");
+    let dg1 = vectors["idData"][0]["dg1"].as_array().unwrap().iter().map(|byte| byte.as_u64().unwrap() as u8);
+    IdData::Chip { sod: from_base64(&vectors["sod"][0]["sod_base64"]), dg1: dg1.collect(), is_test_document: false }
+}
+
+fn test_aadhaar() -> (IdData, Value) {
+    let case = fixture("../../vectors/aadhaar.json")["cases"][0].clone();
+    let id = IdData::Aadhaar {
+        signed_data: from_base64(&case["signed_data"]),
+        signature: from_base64(&case["signature"]),
+    };
+    (id, case["certs"].clone())
+}
+
+fn app_attest_face_scan() -> FaceScan {
+    let recorded = fixture("../zkpassport-core/tests/fixtures/facematch-attestation.json");
+    FaceScan { attestation: from_base64(&recorded["attestation"]), client_data: from_base64(&recorded["client_data"]) }
+}
+
+fn age_18_or_older() -> Query {
+    Query { age: Some(AgeBounds { min: Some(18), max: None }), ..Default::default() }
+}
+
+/// The registry, the RPC node and the cloud prover.
+struct FakeServers {
+    certificates: Value,
+    newest_circuit_version: Option<&'static str>,
+    loses_every_connection: bool,
+    requests: Mutex<Vec<HttpRequest>>,
+}
+
+impl FakeServers {
+    fn body(&self, request: &HttpRequest) -> Option<Vec<u8>> {
+        let url = request.url.as_str();
+        let json = if url.contains("alchemy.com") {
+            let asks_block_time = String::from_utf8_lossy(request.body.as_ref()?).contains("0x0f28c97d");
+            if asks_block_time {
+                json!({ "jsonrpc": "2.0", "id": 1, "result": format!("0x{ETHEREUM_BLOCK_TIME:064x}") })
+            } else {
+                json!([
+                    { "id": 1, "result": format!("0x{}", "1".repeat(64)) },
+                    { "id": 2, "result": manifest()["root"] },
+                    { "id": 3, "result": sanctions_tree()["root"] },
+                ])
+            }
+        } else if url.contains("certificates.zkpassport.id") {
+            self.certificates.clone()
+        } else if url.contains("/by-root/") {
+            let mut newest_manifest = manifest();
+            newest_manifest["version"] = json!(self.newest_circuit_version?);
+            newest_manifest
+        } else if url.contains("/by-version/0.23.0/") {
+            manifest()
+        } else if url.contains("/by-hash/") {
+            json!({
+                "vkey": base64::engine::general_purpose::STANDARD.encode(CIRCUIT_VKEY),
+                "vkey_hash": CIRCUIT_VKEY_HASH,
+                "bytecode": "bytecode", "abi": {}, "hash": "1", "bb_version": "1.0.0",
+            })
+        } else if url.contains("crs.aztec.network") {
+            let last_byte: usize = request.headers["Range"].strip_prefix("bytes=0-")?.parse().ok()?;
+            return Some(vec![0; last_byte + 1]);
+        } else if url.contains("sanctions.zkpassport.id") {
+            sanctions_tree()["serialized_tree"].clone()
+        } else if url.contains("cloud-prover.zkpassport.id") {
+            json!({ "proof": format!("0x{}", "ab".repeat(64)), "public_inputs": format!("0x{}", "cd".repeat(256)) })
+        } else {
+            return None;
+        };
+        Some(json.to_string().into_bytes())
+    }
+}
+
+#[async_trait::async_trait]
+impl HttpClient for FakeServers {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.requests.lock().unwrap().push(request.clone());
+        if self.loses_every_connection {
+            return Err(HttpError::ConnectionLost);
+        }
+        Ok(match self.body(&request) {
+            Some(body) => HttpResponse { status: 200, body },
+            None => HttpResponse { status: 404, body: vec![] },
+        })
+    }
+}
+
+#[derive(Default)]
+struct FakeProver {
+    rejects_inputs_of: Option<&'static str>,
+    set_ups: Mutex<Vec<(String, u32)>>,
+    proved: Mutex<Vec<(String, Value)>>,
+}
+
+#[async_trait::async_trait]
+impl Prover for FakeProver {
+    async fn set_up(&self, srs_path: String, circuit_size: u32) -> Result<(), ProverError> {
+        self.set_ups.lock().unwrap().push((srs_path, circuit_size));
+        Ok(())
+    }
+
+    async fn prove(&self, circuit: CircuitToProve) -> Result<Vec<u8>, ProverError> {
+        if self.rejects_inputs_of == Some(circuit.name.as_str()) {
+            return Err(ProverError::InputsRejected { reason: "cannot satisfy constraint".into() });
+        }
+        assert_eq!(circuit.vkey, CIRCUIT_VKEY);
+        self.proved.lock().unwrap().push((circuit.name, serde_json::from_str(&circuit.inputs_json).unwrap()));
+        let public_input_count = [0, 0, 0, 8];
+        Ok([&public_input_count[..], &PROOF_FROM_PROVER].concat())
+    }
+}
+
+#[derive(Default)]
+struct Steps(Mutex<Vec<ProofProgress>>);
+
+impl ProgressListener for Steps {
+    fn on_progress(&self, progress: ProofProgress) {
+        self.0.lock().unwrap().push(progress);
+    }
+}
+
+#[derive(Default)]
+struct Setup {
+    /// No prover setup file on the phone yet.
+    first_run: bool,
+    certificates: Option<Value>,
+    newest_circuit_version: Option<&'static str>,
+    loses_every_connection: bool,
+    prover_rejects_inputs_of: Option<&'static str>,
+}
+
+struct Phone {
+    servers: Arc<FakeServers>,
+    prover: Arc<FakeProver>,
+    steps: Arc<Steps>,
+    cache_folder: tempfile::TempDir,
+    zk_passport: ZkPassport,
+}
+
+impl Phone {
+    fn new(setup: Setup) -> Self {
+        let servers = Arc::new(FakeServers {
+            certificates: setup
+                .certificates
+                .unwrap_or_else(|| fixture("../../../packages/zkpassport-utils/tests/fixtures/root-certs-v1.json")),
+            newest_circuit_version: setup.newest_circuit_version,
+            loses_every_connection: setup.loses_every_connection,
+            requests: Mutex::default(),
+        });
+        let prover =
+            Arc::new(FakeProver { rejects_inputs_of: setup.prover_rejects_inputs_of, ..Default::default() });
+        let cache_folder = tempfile::tempdir().unwrap();
+        if !setup.first_run {
+            let srs_file = std::fs::File::create(cache_folder.path().join(SRS_FILE_NAME)).unwrap();
+            srs_file.set_len(SRS_FILE_LENGTH).unwrap();
+        }
+        let zk_passport = ZkPassport::new(
+            "client.example".into(),
+            servers.clone(),
+            prover.clone(),
+            cache_folder.path().to_string_lossy().into_owned(),
+        );
+        Phone { servers, prover, steps: Arc::default(), cache_folder, zk_passport }
+    }
+
+    fn request(&self, query: Query, mode: Option<ProofMode>) -> Arc<Request> {
+        let service = Service {
+            scope: "signup".into(),
+            dev_mode: false,
+            unique_identifier_type: UniqueIdentifierType::NonSalted,
+            allowed_verification_methods: vec![],
+        };
+        self.zk_passport.create_request(query, service, None, None, mode).unwrap()
+    }
+
+    /// The result as the client's server reads it.
+    fn prove(&self, request: &Request, id: IdData, face_scan: Option<FaceScan>) -> Result<Value, ZkPassportError> {
+        let result = futures_executor::block_on(request.prove(id, face_scan, self.steps.clone()))?;
+        Ok(serde_json::from_str(&result.json).unwrap())
+    }
+
+    fn circuits_proved_on_phone(&self) -> Vec<String> {
+        self.prover.proved.lock().unwrap().iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    fn requests_to(&self, host: &str) -> Vec<HttpRequest> {
+        self.servers.requests.lock().unwrap().iter().filter(|request| request.url.contains(host)).cloned().collect()
+    }
+
+    /// The request the cloud prover got, unpacked.
+    fn cloud_prover_job(&self) -> Value {
+        let uploads = self.requests_to("cloud-prover.zkpassport.id");
+        assert_eq!(uploads.len(), 1);
+        assert_eq!(uploads[0].headers["Content-Encoding"], "deflate");
+        let body = miniz_oxide::inflate::decompress_to_vec_zlib(uploads[0].body.as_ref().unwrap()).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+}
+
+fn names(proofs: &Value) -> Vec<&str> {
+    proofs.as_array().unwrap().iter().map(|proof| proof["name"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn fast_mode_proves_each_circuit_on_the_phone() {
+    let phone = Phone::new(Setup { first_run: true, ..Default::default() });
+    let request = phone.request(age_18_or_older(), None);
+    let circuits = [&CHIP_BASE_CIRCUITS[..], &["compare_age"]].concat();
+
+    let result = phone.prove(&request, test_passport(), None).unwrap();
+
+    assert_eq!(phone.circuits_proved_on_phone(), circuits);
+    assert_eq!(names(&result["proofs"]), circuits);
+    assert_eq!(
+        result["proofs"][3],
+        json!({
+            "name": "compare_age",
+            "proof": hex::encode(PROOF_FROM_PROVER),
+            "version": "0.23.0",
+            "vkeyHash": CIRCUIT_VKEY_HASH,
+            "committedInputs": { "compare_age": { "minAge": 18, "maxAge": 0 } },
+        })
+    );
+    assert!(result["proofs"][0].get("committedInputs").is_none());
+    assert_eq!(result["queryResult"], json!({ "age": { "gte": { "expected": 18, "result": true } } }));
+    let mut steps = vec![ProofProgress::GettingReady, ProofProgress::CheckingId, ProofProgress::Downloading];
+    steps.extend((1..=4).map(|number| ProofProgress::Proving { number, total: 4 }));
+    assert_eq!(*phone.steps.0.lock().unwrap(), steps);
+
+    let srs_path = phone.cache_folder.path().join(SRS_FILE_NAME);
+    assert_eq!(std::fs::metadata(&srs_path).unwrap().len(), SRS_FILE_LENGTH);
+    assert_eq!(*phone.prover.set_ups.lock().unwrap(), [(srs_path.to_string_lossy().into_owned(), 500_000)]);
+
+    phone.prove(&request, test_passport(), None).unwrap();
+
+    assert_eq!(phone.prover.set_ups.lock().unwrap().len(), 1, "the prover is set up once");
+    assert_eq!(phone.requests_to("/by-hash/").len(), 4, "circuit files are downloaded once");
+    assert_eq!(phone.requests_to("crs.aztec.network").len(), 1);
+}
+
+#[test]
+fn compressed_evm_mode_gives_one_proof_from_the_cloud_prover() {
+    let phone = Phone::new(Setup::default());
+    let request = phone.request(age_18_or_older(), Some(ProofMode::CompressedEvm));
+
+    let result = phone.prove(&request, test_passport(), None).unwrap();
+
+    assert_eq!(phone.circuits_proved_on_phone(), [&CHIP_BASE_CIRCUITS[..], &["compare_age_evm"]].concat());
+    let age_inputs = &phone.prover.proved.lock().unwrap()[3].1;
+    assert_eq!(age_inputs["current_date"], ETHEREUM_BLOCK_TIME, "a contract rejects a proof time after its block time");
+    let job = phone.cloud_prover_job();
+    assert_eq!(job["circuit_name"], "outer_evm_count_4");
+    assert_eq!(job["circuit_root"], manifest()["root"]);
+    assert_eq!((&job["evm"], &job["disable_zk"], &job["recursive"]), (&json!(true), &json!(true), &json!(false)));
+    assert_eq!(job["inputs"]["disclosure_proofs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["proofs"],
+        json!([{
+            "name": "outer_evm_count_4",
+            "proof": "cd".repeat(256) + &"ab".repeat(64),
+            "version": "0.23.0",
+            "vkeyHash": CIRCUIT_VKEY_HASH,
+            "committedInputs": { "compare_age_evm": { "minAge": 18, "maxAge": 0 } },
+        }])
+    );
+    assert_eq!(phone.steps.0.lock().unwrap().last(), Some(&ProofProgress::FinishingUp));
+}
+
+#[test]
+fn sanctions_are_proved_on_the_phone_and_the_face_match_in_the_cloud() {
+    let phone = Phone::new(Setup::default());
+    let query = Query { sanctions: true, facematch: Some(FacematchMode::Regular), ..Default::default() };
+    let request = phone.request(query, None);
+
+    let result = phone.prove(&request, test_passport(), Some(app_attest_face_scan())).unwrap();
+
+    let circuits_on_phone = [&CHIP_BASE_CIRCUITS[..], &["disclose_bytes", "exclusion_check_sanctions"]].concat();
+    assert_eq!(phone.circuits_proved_on_phone(), circuits_on_phone);
+    assert_eq!(names(&result["proofs"]), [&circuits_on_phone[..], &["facematch_ios"]].concat());
+    assert_eq!(
+        result["proofs"][4]["committedInputs"],
+        json!({ "exclusion_check_sanctions": { "rootHash": sanctions_tree()["root"], "isStrict": true } })
+    );
+    let job = phone.cloud_prover_job();
+    assert_eq!(job["circuit_name"], "facematch_ios");
+    assert_eq!((&job["evm"], &job["disable_zk"], &job["recursive"]), (&json!(false), &json!(false), &json!(false)));
+    let face_match = &result["proofs"][5]["committedInputs"]["facematch"];
+    assert_eq!(face_match["mode"], "regular");
+    assert_eq!(face_match["environment"], "development");
+    assert_eq!(face_match["appIdHash"].as_str().unwrap().len(), 66);
+    assert_eq!(result["queryResult"]["sanctions"], json!({ "passed": true, "isStrict": true }));
+    assert_eq!(result["queryResult"]["facematch"], json!({ "mode": "regular", "passed": true }));
+}
+
+#[test]
+fn an_aadhaar_is_proved_with_one_base_proof_and_always_a_face_match() {
+    let (aadhaar, certificates) = test_aadhaar();
+    let phone = Phone::new(Setup { certificates: Some(certificates), ..Default::default() });
+    let request = phone.request(age_18_or_older(), None);
+    let only_french = Query {
+        nationality: Some(Countries { included: Some(vec!["FRA".into()]), ..Default::default() }),
+        ..Default::default()
+    };
+
+    assert_eq!(request.facematch_mode(aadhaar.clone()), Some(FacematchMode::Strict));
+    assert!(matches!(
+        phone.prove(&request, aadhaar.clone(), None),
+        Err(ZkPassportError::InvalidRequest { .. })
+    ));
+    assert!(matches!(
+        phone.prove(&phone.request(only_french, None), aadhaar.clone(), Some(app_attest_face_scan())),
+        Err(ZkPassportError::IdNotAccepted { .. })
+    ));
+
+    let result = phone.prove(&request, aadhaar, Some(app_attest_face_scan())).unwrap();
+
+    assert_eq!(phone.circuits_proved_on_phone(), ["aadhaar_id", "compare_age"]);
+    assert_eq!(names(&result["proofs"]), ["aadhaar_id", "compare_age", "facematch_ios"]);
+}
+
+#[test]
+fn a_patch_release_of_the_circuits_is_used_and_a_bigger_release_is_not() {
+    let version_proved_with = |newest_circuit_version| {
+        let phone = Phone::new(Setup { newest_circuit_version: Some(newest_circuit_version), ..Default::default() });
+        let result = phone.prove(&phone.request(age_18_or_older(), None), test_passport(), None).unwrap();
+        result["proofs"][0]["version"].clone()
+    };
+
+    assert_eq!(version_proved_with("0.23.7"), "0.23.7");
+    assert_eq!(version_proved_with("0.24.0"), "0.23.0");
+}
+
+#[test]
+fn a_lost_connection_is_tried_three_times() {
+    let phone = Phone::new(Setup { loses_every_connection: true, ..Default::default() });
+
+    let outcome = phone.prove(&phone.request(age_18_or_older(), None), test_passport(), None);
+
+    assert!(matches!(outcome, Err(ZkPassportError::Network { .. })), "{outcome:?}");
+    assert_eq!(phone.servers.requests.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn only_the_id_types_the_service_accepts_are_offered_and_proved() {
+    let (aadhaar, _) = test_aadhaar();
+    let phone = Phone::new(Setup::default());
+    let create = |allowed_verification_methods| {
+        let service = Service {
+            scope: "signup".into(),
+            dev_mode: false,
+            unique_identifier_type: UniqueIdentifierType::NonSalted,
+            allowed_verification_methods,
+        };
+        phone.zk_passport.create_request(age_18_or_older(), service, None, None, None)
+    };
+    let chips_only = create(vec![AllowedVerificationMethod::IcaoChip]).unwrap();
+
+    assert_eq!(create(vec![]).unwrap().accepted_id_types(), [IdType::Chip, IdType::Aadhaar]);
+    assert_eq!(chips_only.accepted_id_types(), [IdType::Chip]);
+    assert!(matches!(
+        phone.prove(&chips_only, aadhaar, Some(app_attest_face_scan())),
+        Err(ZkPassportError::IdNotAccepted { .. })
+    ));
+    assert!(matches!(
+        create(vec![AllowedVerificationMethod::DeviceAttested]),
+        Err(ZkPassportError::InvalidRequest { .. })
+    ));
+}
+
+#[test]
+fn an_id_that_fails_a_check_of_the_request_is_reported_as_such() {
+    let phone = Phone::new(Setup { prover_rejects_inputs_of: Some("compare_age"), ..Default::default() });
+
+    let outcome = phone.prove(&phone.request(age_18_or_older(), None), test_passport(), None);
+
+    assert!(
+        matches!(&outcome, Err(ZkPassportError::RequirementsNotMet { circuit }) if circuit == "compare_age"),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_request_with_a_face_match_needs_a_face_scan() {
+    let phone = Phone::new(Setup::default());
+    let query = Query { facematch: Some(FacematchMode::Strict), ..age_18_or_older() };
+
+    let outcome = phone.prove(&phone.request(query, None), test_passport(), None);
+
+    assert!(matches!(outcome, Err(ZkPassportError::InvalidRequest { .. })), "{outcome:?}");
+    assert!(phone.servers.requests.lock().unwrap().is_empty());
+}

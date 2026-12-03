@@ -39,10 +39,10 @@ use std::ffi::{c_char, CStr, CString};
 mod facematch;
 use zkpassport_core::commitments::IntegrityToDisclosureSalts;
 use zkpassport_core::dsc::PackagedCertsMeta;
-use zkpassport_core::disclosure::{get_facematch_circuit_inputs, get_sanctions_circuit_inputs, DisclosureInput};
+use zkpassport_core::disclosure::{get_facematch_circuit_inputs, get_sanctions_circuit_inputs};
+use zkpassport_core::document::{Document, IdSource};
 use zkpassport_core::input_gen::{
-    expiry_from_mrz, generate_all_inputs, hash_data_group, mrz_from_dg1, processed_sod_signature,
-    scope_hash, GenerateParams, InputGenSalts,
+    generate_inputs, hash_data_group, scope_hash, InputGenSalts, InputsRequest,
 };
 use zkpassport_core::registry::{PackagedCertificate, Revocation};
 
@@ -172,144 +172,72 @@ fn input_gen_salts(salt: &Option<String>, salts: &Option<SaltsJson>) -> Result<I
     }
 }
 
-/// The ID data the disclosure proofs are built on, from a chip read or an Aadhaar QR code.
-struct Document {
-    dg1: Vec<u8>,
-    e_content: Vec<u8>,
-    sod_signature_processed: Vec<u8>,
-    dg2_hash: Vec<u8>,
-    mrz: String,
-    expiry: String,
-    private_nullifier: Option<BigUint>,
+/// The photo hash a request gives in place of the SOD's: the hash itself, or the photo to hash
+/// with the SOD's data-group hash algorithm.
+fn given_dg2_hash(
+    sod_der: &[u8],
+    dg2_hash: &Option<String>,
+    dg2: &Option<String>,
+) -> Result<Option<Vec<u8>>, String> {
+    match (dg2_hash, dg2) {
+        (Some(h), _) => Ok(Some(b64(h)?)),
+        (None, Some(raw)) => {
+            let parsed = zkpassport_core::sod::parse_sod(sod_der)?;
+            Ok(Some(hash_data_group(&b64(raw)?, &parsed.dg_hash_alg)?))
+        }
+        (None, None) => Ok(None),
+    }
 }
 
-impl Document {
-    fn resolve(
-        sod: &str,
-        dg1: &str,
-        dg2_hash: &Option<String>,
-        dg2: &Option<String>,
-        aadhaar: &Option<AadhaarJson>,
-    ) -> Result<Self, String> {
-        if let Some(aadhaar) = aadhaar {
-            let parsed = zkpassport_core::aadhaar::parse_aadhaar(&b64(&aadhaar.signed_data)?)?;
-            let mrz = parsed.mrz().to_string();
-            return Ok(Document {
-                expiry: expiry_from_mrz(&mrz)?,
-                mrz,
-                private_nullifier: Some(parsed.private_nullifier()),
-                dg1: parsed.dg1,
-                dg2_hash: parsed.photo_hash,
-                e_content: vec![],
-                sod_signature_processed: vec![],
-            });
-        }
-        let dg1 = b64(dg1)?;
-        let parsed = zkpassport_core::sod::parse_sod(&b64(sod)?)?;
-        let dg2_hash = match (dg2_hash, dg2) {
-            (Some(h), _) => b64(h)?,
-            (None, Some(raw)) => hash_data_group(&b64(raw)?, &parsed.dg_hash_alg)?,
-            (None, None) => parsed
-                .dg_hashes
-                .iter()
-                .find(|(n, _)| *n == 2)
-                .map(|(_, h)| h.clone())
-                .ok_or("SOD has no DG2 hash")?,
-        };
-        let mrz = mrz_from_dg1(&dg1)?;
-        Ok(Document {
-            expiry: expiry_from_mrz(&mrz)?,
-            mrz,
-            private_nullifier: None,
-            sod_signature_processed: processed_sod_signature(&parsed)?,
-            e_content: parsed.e_content,
-            dg1,
-            dg2_hash,
-        })
+fn resolve_document(
+    sod: &str,
+    dg1: &str,
+    dg2_hash: &Option<String>,
+    dg2: &Option<String>,
+    aadhaar: &Option<AadhaarJson>,
+) -> Result<Document, String> {
+    if let Some(aadhaar) = aadhaar {
+        return Document::from_aadhaar(&b64(&aadhaar.signed_data)?);
     }
-
-    fn disclosure_input(&self, hide_nullifier: bool) -> DisclosureInput<'_> {
-        DisclosureInput {
-            dg1: &self.dg1,
-            e_content: &self.e_content,
-            sod_signature_processed: &self.sod_signature_processed,
-            dg2_hash: &self.dg2_hash,
-            expiry_date: &self.expiry,
-            mrz: &self.mrz,
-            hide_nullifier,
-            private_nullifier: self.private_nullifier.clone(),
-        }
-    }
+    let dg1 = b64(dg1)?;
+    let sod_der = b64(sod)?;
+    Document::from_chip(&sod_der, &dg1, given_dg2_hash(&sod_der, dg2_hash, dg2)?)
 }
 
 fn run(request_json: &str) -> Result<serde_json::Value, String> {
     let req: Request =
         serde_json::from_str(request_json).map_err(|e| format!("invalid request: {e}"))?;
-    if let Some(aadhaar) = &req.aadhaar {
-        return run_aadhaar(&req, aadhaar);
-    }
-
-    let sod_der = b64(&req.sod)?;
-    let dg1 = b64(&req.dg1)?;
-    let dg2_hash = match (&req.dg2_hash, &req.dg2) {
-        (Some(h), _) => b64(h)?,
-        (None, Some(raw)) => {
-            let parsed = zkpassport_core::sod::parse_sod(&sod_der)?;
-            zkpassport_core::input_gen::hash_data_group(&b64(raw)?, &parsed.dg_hash_alg)?
+    let (sod_der, dg1, signed_data, signature);
+    let id = match &req.aadhaar {
+        Some(aadhaar) => {
+            signed_data = b64(&aadhaar.signed_data)?;
+            signature = b64(&aadhaar.signature)?;
+            IdSource::Aadhaar { signed_data: &signed_data, signature: &signature }
         }
-        // No DG2 needed on-chip: the SOD's LDSSecurityObject already carries
-        // every data-group hash (the same value the integrity circuit checks).
-        (None, None) => {
-            let parsed = zkpassport_core::sod::parse_sod(&sod_der)?;
-            parsed
-                .dg_hashes
-                .iter()
-                .find(|(n, _)| *n == 2)
-                .map(|(_, h)| h.clone())
-                .ok_or("SOD has no DG2 hash")?
+        None => {
+            sod_der = b64(&req.sod)?;
+            dg1 = b64(&req.dg1)?;
+            let dg2_hash = given_dg2_hash(&sod_der, &req.dg2_hash, &req.dg2)?;
+            IdSource::Chip { sod: &sod_der, dg1: &dg1, dg2_hash }
         }
     };
     let cert_leaves = match &req.cert_leaves {
-        Some(leaves) => leaves.iter().map(|s| dec(s)).collect::<Result<Vec<_>, _>>()?,
-        None => {
-            let certs = req
-                .certificates
-                .as_ref()
-                .ok_or("either cert_leaves or certificates is required")?;
-            zkpassport_core::registry::get_certificate_leaf_hashes(certs, req.certs_meta.version)?
-        }
+        Some(leaves) => Some(leaves.iter().map(|s| dec(s)).collect::<Result<Vec<_>, _>>()?),
+        None => None,
     };
-    let csca = match &req.csca {
-        Some(c) => c.clone(),
-        None => {
-            let certs = req
-                .certificates
-                .as_ref()
-                .ok_or("either csca or certificates is required")?;
-            let parsed = zkpassport_core::sod::parse_sod(&sod_der)?;
-            zkpassport_core::registry::match_csca(
-                certs,
-                &parsed.dsc_country,
-                parsed.authority_key_identifier.as_deref(),
-            )
-            .ok_or("could not match a CSCA for this passport's DSC")?
-            .clone()
-        }
-    };
-    let meta = PackagedCertsMeta {
+    let certs_meta = PackagedCertsMeta {
         version: req.certs_meta.version,
         root: &req.certs_meta.root,
         timestamp: req.certs_meta.timestamp,
         revocations: &req.certs_meta.revocations,
         masterlists: &req.certs_meta.masterlists,
     };
-    let params = GenerateParams {
-        sod_der: &sod_der,
-        dg1: &dg1,
-        dg2_hash: &dg2_hash,
-        csca: &csca,
-        certs_meta: &meta,
-        cert_leaves: &cert_leaves,
+    let request = InputsRequest {
+        id,
+        certificates: req.certificates.as_deref(),
+        certs_meta: &certs_meta,
+        csca: req.csca.as_ref(),
+        cert_leaves,
         query: &req.query,
         evm: req.evm,
         nullifier_secret: match &req.nullifier_secret {
@@ -317,80 +245,13 @@ fn run(request_json: &str) -> Result<serde_json::Value, String> {
             None => BigUint::from(0u8),
         },
         hide_nullifier: hides_identifier(req.unique_identifier_type),
-        service_scope: scope_hash(&req.service_scope),
-        service_subscope: scope_hash(&req.service_subscope),
+        service_scope: &req.service_scope,
+        service_subscope: &req.service_subscope,
         current_date_timestamp: req.current_date_timestamp,
+        manifest: req.manifest.as_ref(),
+        chain_id: req.chain_id,
     };
-    let salts = input_gen_salts(&req.salt, &req.salts)?;
-    let mut result = generate_all_inputs(&params, &salts)?;
-    // Circuit names: base three (from the passport) + one per disclosure
-    // (query-driven, already named in the result), in proving order.
-    let parsed = zkpassport_core::sod::parse_sod(&sod_der)?;
-    let names = zkpassport_core::select::get_circuit_names(&parsed, &csca, req.evm)?;
-    let mut circuit_names: Vec<String> =
-        vec![names.dsc.clone(), names.id_data.clone(), names.integrity.clone()];
-    if let Some(discs) = result["disclosures"].as_array() {
-        for d in discs {
-            if let Some(n) = d["name"].as_str() {
-                circuit_names.push(n.to_string());
-            }
-        }
-    }
-    let name_refs: Vec<&str> = circuit_names.iter().map(|s| s.as_str()).collect();
-    result["base_circuits"] = serde_json::json!({
-        "dsc": names.dsc, "id_data": names.id_data, "integrity": names.integrity,
-    });
-    result["circuits"] = match &req.manifest {
-        Some(manifest) => {
-            zkpassport_core::plan::plan_for_names(manifest, &name_refs, req.chain_id)?
-        }
-        None => serde_json::json!({ "list": circuit_names }),
-    };
-    Ok(result)
-}
-
-/// The inputs of an Aadhaar: one `aadhaar_id` base proof in place of the three chip base
-/// proofs. The response has it under `aadhaar_id` and names it in `base_circuits`.
-fn run_aadhaar(req: &Request, aadhaar: &AadhaarJson) -> Result<serde_json::Value, String> {
-    use zkpassport_core::aadhaar::AADHAAR_CIRCUIT_NAME;
-    let certificates = req.certificates.as_ref().ok_or("certificates is required")?;
-    let meta = PackagedCertsMeta {
-        version: req.certs_meta.version,
-        root: &req.certs_meta.root,
-        timestamp: req.certs_meta.timestamp,
-        revocations: &req.certs_meta.revocations,
-        masterlists: &req.certs_meta.masterlists,
-    };
-    let params = zkpassport_core::input_gen::AadhaarParams {
-        signed_data: &b64(&aadhaar.signed_data)?,
-        signature: &b64(&aadhaar.signature)?,
-        certificates,
-        certs_meta: &meta,
-        cert_leaves: &zkpassport_core::registry::get_certificate_leaf_hashes(certificates, meta.version)?,
-        query: &req.query,
-        evm: req.evm,
-        nullifier_secret: match &req.nullifier_secret {
-            Some(s) => dec(s)?,
-            None => BigUint::from(0u8),
-        },
-        hide_nullifier: hides_identifier(req.unique_identifier_type),
-        service_scope: scope_hash(&req.service_scope),
-        service_subscope: scope_hash(&req.service_subscope),
-        current_date_timestamp: req.current_date_timestamp,
-    };
-    let salts = input_gen_salts(&req.salt, &req.salts)?;
-    let mut result = zkpassport_core::input_gen::generate_aadhaar_inputs(&params, &salts.disclosure)?;
-    let mut circuit_names = vec![AADHAAR_CIRCUIT_NAME];
-    if let Some(disclosures) = result["disclosures"].as_array() {
-        circuit_names.extend(disclosures.iter().filter_map(|d| d["name"].as_str()));
-    }
-    let circuits = match &req.manifest {
-        Some(manifest) => zkpassport_core::plan::plan_for_names(manifest, &circuit_names, req.chain_id)?,
-        None => serde_json::json!({ "list": circuit_names }),
-    };
-    result["circuits"] = circuits;
-    result["base_circuits"] = serde_json::json!({ AADHAAR_CIRCUIT_NAME: AADHAAR_CIRCUIT_NAME });
-    Ok(result)
+    generate_inputs(&request, &input_gen_salts(&req.salt, &req.salts)?)
 }
 
 /// URL helpers so the platform runner never builds URLs itself.
@@ -485,66 +346,28 @@ fn build_outer_request(request_json: &str) -> Result<serde_json::Value, String> 
         chain_id: u64,
     }
     let req: Req = serde_json::from_str(request_json).map_err(|e| e.to_string())?;
-    let is_aadhaar = req.subproofs.first().is_some_and(|s| s.name == zkpassport_core::aadhaar::AADHAAR_CIRCUIT_NAME);
-    let base_count = if is_aadhaar { 1 } else { 3 };
-    if req.subproofs.len() <= base_count {
-        return Err("need the base subproofs + 1 disclosure subproof".into());
-    }
-    let build = |s: &OuterSubproofJson| -> Result<outer::OuterSubproof, String> {
-        let key_hash = req
-            .manifest
-            .circuits
-            .get(&s.name)
-            .ok_or_else(|| format!("circuit {} not in manifest", s.name))?
-            .hash
-            .clone();
-        let pd = outer::get_proof_data(
-            &s.proof,
-            outer::num_public_inputs(&s.name, Some(&req.manifest.version)),
-        )?;
-        let vkey_bytes = base64::engine::general_purpose::STANDARD
-            .decode(&s.vkey)
-            .map_err(|e| e.to_string())?;
-        let (tree_index, tree_hash_path) = outer::circuit_merkle_proof(&req.manifest, &key_hash)?;
-        Ok(outer::OuterSubproof {
-            // 0x-prefix each proof field so it matches public_inputs and vkey. The
-            // cloud prover's compressed-evm path (bb `prove`, disable_zk) parses
-            // these as witness Fields and rejects bare hex ("Expected hexadecimal
-            // number for parameter: proof"); the recursive path tolerated it.
-            // get_proof_data stays bare-hex (faithful TS port) - normalize only here.
-            proof: pd.proof.iter().map(|f| format!("0x{f}")).collect(),
-            public_inputs: pd.public_inputs,
-            vkey: outer::ultra_vk_to_fields(&vkey_bytes),
-            key_hash,
-            tree_hash_path,
-            tree_index,
+    let vkeys: Vec<Vec<u8>> = req
+        .subproofs
+        .iter()
+        .map(|s| {
+            base64::engine::general_purpose::STANDARD
+                .decode(&s.vkey)
+                .map_err(|e| e.to_string())
         })
-    };
-    let subs: Vec<outer::OuterSubproof> =
-        req.subproofs.iter().map(build).collect::<Result<_, _>>()?;
-    let disclosures = &subs[base_count..];
-    let (inputs, circuit_name) = if is_aadhaar {
-        (
-            outer::get_aadhaar_outer_circuit_inputs(&subs[0], disclosures, &req.manifest.root)?,
-            outer::aadhaar_outer_circuit_name(disclosures.len(), req.evm)?,
-        )
-    } else {
-        (
-            outer::get_outer_circuit_inputs(&subs[0], &subs[1], &subs[2], disclosures, &req.manifest.root)?,
-            outer::outer_circuit_name(disclosures.len(), req.evm)?,
-        )
-    };
-    let entry = req
-        .manifest
-        .circuits
-        .get(&circuit_name)
-        .ok_or_else(|| format!("outer circuit {circuit_name} not in manifest"))?;
+        .collect::<Result<_, _>>()?;
+    let subproofs: Vec<outer::Subproof> = req
+        .subproofs
+        .iter()
+        .zip(&vkeys)
+        .map(|(s, vkey)| outer::Subproof { name: &s.name, proof: &s.proof, vkey })
+        .collect();
+    let request = outer::build_outer_request(&subproofs, &req.manifest, req.evm, req.chain_id)?;
     Ok(serde_json::json!({
-        "circuit_name": circuit_name,
-        "circuit_registry_root": req.manifest.root,
-        "outer_circuit_hash": entry.hash,
-        "outer_circuit_url": zkpassport_core::plan::packaged_circuit_url(req.chain_id, &entry.hash),
-        "inputs": inputs,
+        "circuit_name": request.circuit_name,
+        "circuit_registry_root": request.circuit_registry_root,
+        "outer_circuit_hash": request.outer_circuit_hash,
+        "outer_circuit_url": request.outer_circuit_url,
+        "inputs": request.inputs,
     }))
 }
 
@@ -699,7 +522,7 @@ struct FmInputsRequest {
 /// plus `{attestation, clientData}`.
 pub fn facematch_circuit_inputs_json(request_json: &str) -> Result<serde_json::Value, String> {
     let req: FmInputsRequest = serde_json::from_str(request_json).map_err(|e| e.to_string())?;
-    let document = Document::resolve(&req.sod, &req.dg1, &req.dg2_hash, &req.dg2, &req.aadhaar)?;
+    let document = resolve_document(&req.sod, &req.dg1, &req.dg2_hash, &req.dg2, &req.aadhaar)?;
     let salts = input_gen_salts(&req.salt, &req.salts)?;
     let disc_input = document.disclosure_input(false);
     let nullifier_secret = match &req.nullifier_secret {
@@ -762,7 +585,7 @@ struct SanctionsInputsRequest {
 /// non-membership proofs. Same passport request as the facematch inputs, plus `{tree_path, is_strict}`.
 pub fn sanctions_circuit_inputs_json(request_json: &str) -> Result<serde_json::Value, String> {
     let req: SanctionsInputsRequest = serde_json::from_str(request_json).map_err(|e| e.to_string())?;
-    let document = Document::resolve(&req.sod, &req.dg1, &req.dg2_hash, &req.dg2, &req.aadhaar)?;
+    let document = resolve_document(&req.sod, &req.dg1, &req.dg2_hash, &req.dg2, &req.aadhaar)?;
     let salts = input_gen_salts(&req.salt, &req.salts)?;
     let disc_input = document.disclosure_input(hides_identifier(req.unique_identifier_type));
     let nullifier_secret = match &req.nullifier_secret {
@@ -847,6 +670,23 @@ pub unsafe extern "C" fn zkpassport_facematch_circuit_inputs(request_json: *cons
 #[no_mangle]
 pub unsafe extern "C" fn zkpassport_sanctions_circuit_inputs(request_json: *const c_char) -> *mut c_char {
     ffi_json(request_json, sanctions_circuit_inputs_json)
+}
+
+/// Turn the query of `createRequest` into the query `zkpassport_generate_inputs` reads.
+/// Request: `{query, bind?}` as the JavaScript SDK's `createRequest` takes them. Response: `{query}`.
+/// Free with `zkpassport_free_string`.
+///
+/// # Safety
+/// `request_json` must be a valid NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn zkpassport_to_wire_query(request_json: *const c_char) -> *mut c_char {
+    ffi_json(request_json, |request_json| {
+        let request: serde_json::Value =
+            serde_json::from_str(request_json).map_err(|e| format!("invalid request: {e}"))?;
+        let query = request.get("query").ok_or("a request needs a query")?;
+        let wire = zkpassport_core::wire_query::to_wire_query(query, request.get("bind"))?;
+        Ok(serde_json::json!({ "query": wire }))
+    })
 }
 
 /// Free a string returned by `zkpassport_generate_inputs`.

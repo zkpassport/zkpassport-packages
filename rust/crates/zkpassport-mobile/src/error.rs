@@ -1,0 +1,76 @@
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ZkPassportError {
+    /// The request cannot be made, or `prove` lacks the face scan the request needs.
+    #[error("Invalid request: {reason}")]
+    InvalidRequest { reason: String },
+    /// A download or upload failed, or a server answered with an error.
+    #[error("Network problem: {reason}")]
+    Network { reason: String },
+    /// The registry's roots, manifest, certificates or a circuit file are not as expected.
+    #[error("Unexpected registry data: {reason}")]
+    Registry { reason: String },
+    /// The base proofs cannot be built for this ID.
+    #[error("This ID is not supported: {reason}")]
+    UnsupportedId { reason: String },
+    /// This kind of ID cannot answer this request.
+    #[error("This ID cannot be used for this request: {reason}")]
+    IdNotAccepted { reason: String },
+    /// A check of the request rejected the ID's data.
+    #[error("The ID does not pass the check {circuit}")]
+    RequirementsNotMet { circuit: String },
+    #[error("The face did not match the ID photo closely enough")]
+    FaceDoesNotMatch,
+    #[error("The proof could not be made: {reason}")]
+    Prover { reason: String },
+    #[error("The cloud prover failed: {reason}")]
+    CloudProver { reason: String },
+}
+
+#[uniffi::export]
+impl ZkPassportError {
+    /// The text for the failure screen. The error itself holds the cause, for the app's developer.
+    pub fn message(&self) -> String {
+        match self {
+            Self::InvalidRequest { .. } => "This request cannot be answered. Please contact the app's support.",
+            Self::Network { .. } => "Could not reach the server. Check your internet connection and try again.",
+            Self::Registry { .. } => "Something went wrong. Please try again later.",
+            Self::UnsupportedId { .. } => "This ID is not supported yet.",
+            Self::IdNotAccepted { .. } => "This ID cannot be used for this request.",
+            Self::RequirementsNotMet { .. } => "Your ID does not meet what this request asks for.",
+            Self::FaceDoesNotMatch => "Your face did not match the photo on your ID.",
+            Self::Prover { .. } | Self::CloudProver { .. } => "The proof could not be made. Please try again.",
+        }
+        .into()
+    }
+
+    /// A fixed name for the kind of failure, for callers that cannot match on the error itself, such
+    /// as React Native.
+    pub fn code(&self) -> String {
+        match self {
+            Self::InvalidRequest { .. } => "invalid-request",
+            Self::Network { .. } => "network",
+            Self::Registry { .. } => "registry",
+            Self::UnsupportedId { .. } => "unsupported-id",
+            Self::IdNotAccepted { .. } => "id-not-accepted",
+            Self::RequirementsNotMet { .. } => "requirements-not-met",
+            Self::FaceDoesNotMatch => "face-does-not-match",
+            Self::Prover { .. } => "prover",
+            Self::CloudProver { .. } => "cloud-prover",
+        }
+        .into()
+    }
+}
+
+impl ZkPassportError {
+    pub(crate) fn invalid_request(reason: impl ToString) -> Self {
+        Self::InvalidRequest { reason: reason.to_string() }
+    }
+
+    pub(crate) fn registry(reason: impl ToString) -> Self {
+        Self::Registry { reason: reason.to_string() }
+    }
+
+    pub(crate) fn unsupported_id(reason: impl ToString) -> Self {
+        Self::UnsupportedId { reason: reason.to_string() }
+    }
+}

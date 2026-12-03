@@ -38,6 +38,19 @@ pub fn packaged_circuit_url(chain_id: u64, hash: &str) -> String {
     format!("{}/by-hash/{hash}.json", circuit_base(chain_id))
 }
 
+/// The manifest of the circuit release with this registry root.
+pub fn manifest_url_by_root(chain_id: u64, root: &str) -> String {
+    format!("{}/by-root/{root}/manifest.json", circuit_base(chain_id))
+}
+
+/// `SANCTIONS_TREE_URL_TEMPLATE`: each sanctions root has its own tree.
+pub fn sanctions_tree_url(chain_id: u64, root: &str) -> String {
+    let network = if matches!(chain_id, 1 | 8453) { "mainnet" } else { "testnet" };
+    let root = root.to_lowercase();
+    let hex = root.strip_prefix("0x").unwrap_or(&root);
+    format!("https://sanctions.zkpassport.id/{network}/0x{hex:0>64}.tree.json.gz")
+}
+
 #[derive(Deserialize)]
 pub struct ManifestEntry {
     pub hash: String,

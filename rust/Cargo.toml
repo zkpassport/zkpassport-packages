@@ -5,6 +5,7 @@ members = [
     "crates/zkpassport-ffi",
     "crates/zkpassport-wasm",
     "crates/zkpassport-bridge",
+    "crates/zkpassport-mobile",
 ]
 
 [workspace.package]
@@ -37,3 +38,9 @@ opt-level = "z"
 opt-level = "z"
 [profile.release-size.package.num-bigint]
 opt-level = "z"
+
+# For zkpassport-mobile: UniFFI turns a Rust panic into an error in Swift and Kotlin, which needs
+# unwinding. With panic=abort the panic would close the client's app.
+[profile.release-mobile]
+inherits = "release-size"
+panic = "unwind"

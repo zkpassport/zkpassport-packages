@@ -1,0 +1,35 @@
+//! The logic of the ZKPassport mobile SDKs, exposed to Swift and Kotlin with UniFFI.
+//!
+//! Each platform implements [`HttpClient`] and [`Prover`] once. Everything else about a proof
+//! request is decided here: the request, what the consent screen shows, and the proof flow.
+
+uniffi::setup_scaffolding!();
+
+mod aadhaar_qr;
+mod consent;
+mod countries_gen;
+mod downloads;
+mod error;
+mod facematch;
+mod flow;
+mod id;
+mod mrz;
+mod platform;
+mod query;
+mod sdk;
+
+pub use aadhaar_qr::{parse_aadhaar_qr, AadhaarQr};
+pub use consent::{BoundValue, Consent, ConsentCheck};
+pub use error::ZkPassportError;
+pub use facematch::{facematch_client_data, FaceScan, FacematchClientData, FacematchResult};
+pub use id::{IdData, IdType};
+pub use mrz::{alternative_document_numbers, chip_access_key, MrzReader, MrzScan};
+pub use platform::{
+    CircuitToProve, HttpClient, HttpError, HttpRequest, HttpResponse, ProgressListener, ProofProgress, Prover,
+    ProverError,
+};
+pub use query::{
+    AgeBounds, AllowedVerificationMethod, Bind, CalendarDate, Countries, DateBounds, Disclosure, FacematchMode,
+    ProofMode, Query, Service, UniqueIdentifierType,
+};
+pub use sdk::{ProofResult, Request, ZkPassport};

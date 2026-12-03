@@ -569,16 +569,31 @@ pub struct BoundData {
     pub custom_data: Option<String>,
 }
 
-/// `getIdFromChain` in @zkpassport/utils. A cross-repo contract: keep both lists the same.
+/// `CHAIN_IDS` in @zkpassport/utils. A cross-repo contract: keep both lists the same.
+const CHAINS: [(&str, u64); 5] = [
+    ("ethereum", 1),
+    ("base", 8453),
+    ("robinhood", 4663),
+    ("ethereum_sepolia", 11155111),
+    ("local", 31337),
+];
+
+/// `getIdFromChain` in @zkpassport/utils.
 fn chain_id(chain: &str) -> Result<u64, String> {
-    Ok(match chain {
-        "ethereum" => 1,
-        "base" => 8453,
-        "robinhood" => 4663,
-        "ethereum_sepolia" => 11155111,
-        "local" => 31337,
-        _ => return Err(format!("Unsupported chain: {chain}")),
-    })
+    CHAINS
+        .iter()
+        .find(|(name, _)| *name == chain)
+        .map(|(_, id)| *id)
+        .ok_or_else(|| format!("Unsupported chain: {chain}"))
+}
+
+/// `getChainFromId` in @zkpassport/utils.
+pub(crate) fn chain_name(chain_id: u64) -> Result<&'static str, String> {
+    CHAINS
+        .iter()
+        .find(|(_, id)| *id == chain_id)
+        .map(|(name, _)| *name)
+        .ok_or_else(|| format!("Unsupported chain ID: {chain_id}"))
 }
 
 fn hex_bytes(hex: &str) -> Vec<u8> {

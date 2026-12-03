@@ -1,0 +1,123 @@
+//! Everything the proof flow gets over HTTP, with the files it keeps on the phone.
+
+use crate::error::ZkPassportError;
+use crate::platform::{HttpClient, HttpError, HttpRequest, HttpResponse};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use zkpassport_core::plan::sanctions_tree_url;
+
+const TRIES_ON_A_LOST_CONNECTION: usize = 3;
+const DOWNLOAD_TIMEOUT_SECONDS: u32 = 60;
+const SRS_URL: &str = "https://crs.aztec.network/g1.dat";
+const SRS_BYTES_PER_POINT: u64 = 64;
+const SANCTIONS_TREE_FILE_PREFIX: &str = "sanctions_";
+
+pub(crate) struct Downloads {
+    http: Arc<dyn HttpClient>,
+    cache_folder: PathBuf,
+    /// Registry files never change for their URL, so they are kept for the life of the process.
+    registry_files: Mutex<HashMap<String, Arc<Vec<u8>>>>,
+}
+
+impl Downloads {
+    pub fn new(http: Arc<dyn HttpClient>, cache_folder: PathBuf) -> Self {
+        Self { http, cache_folder, registry_files: Mutex::default() }
+    }
+
+    pub async fn registry_file(&self, url: &str) -> Result<Arc<Vec<u8>>, ZkPassportError> {
+        if let Some(file) = self.registry_files.lock().unwrap().get(url) {
+            return Ok(file.clone());
+        }
+        let file = Arc::new(self.body(get(url.to_string())).await?);
+        self.registry_files.lock().unwrap().insert(url.to_string(), file.clone());
+        Ok(file)
+    }
+
+    /// The prover's setup file (SRS) for circuits up to `circuit_size`. It never changes, so it
+    /// is downloaded once.
+    pub async fn srs_file(&self, circuit_size: u32) -> Result<PathBuf, ZkPassportError> {
+        // The prover rounds the size up to a power of two and reads one more point
+        let point_count = u64::from(circuit_size.next_power_of_two()) + 1;
+        let byte_count = point_count * SRS_BYTES_PER_POINT;
+        let path = self.cache_folder.join(format!("srs_g1_{point_count}.dat"));
+        if fs::metadata(&path).is_ok_and(|file| file.len() >= byte_count) {
+            return Ok(path);
+        }
+        let mut request = get(SRS_URL.to_string());
+        request.headers.insert("Range".into(), format!("bytes=0-{}", byte_count - 1));
+        let srs = self.body(request).await?;
+        if (srs.len() as u64) < byte_count {
+            return Err(ZkPassportError::Network { reason: "the prover setup file is incomplete".into() });
+        }
+        save(&path, &srs).map_err(|error| ZkPassportError::Prover {
+            reason: format!("could not save the prover setup file: {error}"),
+        })?;
+        Ok(path)
+    }
+
+    /// The sanctions tree with this registry root, as JSON.
+    pub async fn sanctions_tree(&self, chain_id: u64, root: &str) -> Result<Vec<u8>, ZkPassportError> {
+        let root_digits: String = root.trim_start_matches("0x").to_lowercase().chars().take(16).collect();
+        let path = self.cache_folder.join(format!("{SANCTIONS_TREE_FILE_PREFIX}{root_digits}.json"));
+        if let Ok(tree) = fs::read(&path) {
+            return Ok(tree);
+        }
+        let tree = self.body(get(sanctions_tree_url(chain_id, root))).await?;
+        // A tree is about 36 MB and every registry root has its own, so only the newest is kept
+        for file in fs::read_dir(&self.cache_folder).into_iter().flatten().flatten() {
+            if file.file_name().to_string_lossy().starts_with(SANCTIONS_TREE_FILE_PREFIX) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+        let _ = save(&path, &tree);
+        Ok(tree)
+    }
+
+    /// The body of a successful response.
+    pub async fn body(&self, request: HttpRequest) -> Result<Vec<u8>, ZkPassportError> {
+        let host = host(&request.url).to_string();
+        let response = self.send(request).await?;
+        if !(200..300).contains(&response.status) {
+            return Err(ZkPassportError::Network { reason: format!("{host} answered with status {}", response.status) });
+        }
+        Ok(response.body)
+    }
+
+    /// Sends a request, again after a lost connection: the same request gives the same answer.
+    pub async fn send(&self, request: HttpRequest) -> Result<HttpResponse, ZkPassportError> {
+        let mut tries_left = TRIES_ON_A_LOST_CONNECTION;
+        loop {
+            tries_left -= 1;
+            match self.http.send(request.clone()).await {
+                Ok(response) => return Ok(response),
+                Err(HttpError::ConnectionLost) if tries_left > 0 => {}
+                Err(error) => {
+                    return Err(ZkPassportError::Network { reason: format!("{}: {error}", host(&request.url)) })
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn get(url: String) -> HttpRequest {
+    HttpRequest { url, headers: HashMap::new(), body: None, timeout_seconds: DOWNLOAD_TIMEOUT_SECONDS }
+}
+
+pub(crate) fn post_json(url: String, body: Vec<u8>, timeout_seconds: u32) -> HttpRequest {
+    let headers = HashMap::from([("Content-Type".to_string(), "application/json".to_string())]);
+    HttpRequest { url, headers, body: Some(body), timeout_seconds }
+}
+
+/// Error texts name the host only: a full URL can carry an API key.
+fn host(url: &str) -> &str {
+    url.split('/').nth(2).unwrap_or(url)
+}
+
+/// Writes the whole file or nothing, so a stopped app leaves no half-written file behind.
+fn save(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let unfinished = path.with_extension("unfinished");
+    fs::write(&unfinished, content)?;
+    fs::rename(unfinished, path)
+}

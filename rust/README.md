@@ -34,6 +34,9 @@ rust/
     src/bytes.rs           #   ported: pack*IntoField(s) from utils.ts
     src/poseidon2.rs       #   ported: @zkpassport/poseidon2 hash (sponge over taceo t4)
     tests/differential.rs  # asserts Rust output == TS oracle vectors
+  crates/zkpassport-mobile/  # the mobile SDKs' logic for Swift and Kotlin (UniFFI): request types,
+                             #   consent items, MRZ reading, and the proof flow over two platform
+                             #   interfaces (send an HTTP request, prove a circuit)
   scripts/gen-vectors.ts   # dumps oracle vectors from the TS source
   vectors/vectors.json     # generated; commit so CI can run cargo test without bun
 ```
@@ -46,6 +49,10 @@ cd packages/zkpassport-utils && bun ../../rust/scripts/gen-vectors.ts
 
 # run the differential tests
 cd rust && cargo test
+
+# generate the Swift and Kotlin bindings of zkpassport-mobile
+cd rust && cargo build -p zkpassport-mobile && cargo run -p zkpassport-mobile --features bindgen --bin uniffi-bindgen -- \
+  generate --library target/debug/libzkpassport_mobile.dylib --language swift --language kotlin --out-dir <folder>
 ```
 
 ## Status: base + age input generation fully ported
