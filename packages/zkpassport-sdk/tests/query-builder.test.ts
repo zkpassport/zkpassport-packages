@@ -1,5 +1,10 @@
 import { QueryBuilder, ZKPassport as ZkPassportVerifier, NullifierType } from "../src/index"
 import { MockWebSocket } from "./helpers/mock-websocket"
+import {
+  type AllowedVerificationMethod,
+  VerificationMethod,
+  VerificationTier,
+} from "@zkpassport/utils"
 
 describe("Query Builder", () => {
   let zkPassport: ZkPassportVerifier
@@ -932,5 +937,93 @@ describe("NONE nullifier type requests", () => {
     await expect(noneRequest({ oprfKeyId: "some-oprf-key" })).rejects.toThrow(
       "An OPRF key cannot be used with the NONE unique identifier type",
     )
+  })
+})
+
+describe("Address requests", () => {
+  let zkPassport: ZkPassportVerifier
+  let originalFetch: typeof globalThis.fetch
+
+  beforeEach(() => {
+    MockWebSocket.clearHub()
+    originalFetch = globalThis.fetch
+    globalThis.fetch = (async () =>
+      new Response("{}", {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof globalThis.fetch
+    zkPassport = new ZkPassportVerifier("localhost")
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const addressRequest = (methods: {
+    allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAddressVerificationMethods?: AllowedVerificationMethod[]
+  }) => zkPassport.request({ purpose: "Testing address requests", ...methods })
+
+  const decode = (url: string, param: "c" | "s") =>
+    JSON.parse(Buffer.from(new URL(url).searchParams.get(param)!, "base64").toString())
+
+  test("asks for the address and its country lists with the nationality verbs", async () => {
+    const qb = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationTier.SELF_DECLARED],
+    })
+    const result = qb
+      .disclose("address")
+      .in("address_country", ["United States", "CAN"])
+      .out("address_country", ["PRK"])
+      .done()
+    expect(decode(result.url, "c")).toEqual({
+      address: { disclose: true },
+      address_country: { in: ["USA", "CAN"], out: ["PRK"] },
+    })
+  })
+
+  test("sends the address methods in the service, and none when the service sets none", async () => {
+    const withMethods = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],
+    })
+    const service = decode(withMethods.disclose("address").done().url, "s")
+    expect(service.allowedAddressVerificationMethods).toEqual([VerificationTier.DEVICE_ATTESTED])
+
+    const withoutMethods = await addressRequest({})
+    const defaulted = decode(withoutMethods.disclose("address").done().url, "s")
+    expect(defaulted.allowedAddressVerificationMethods).toBeUndefined()
+  })
+
+  test("refuses unknown address methods", async () => {
+    await expect(
+      addressRequest({ allowedAddressVerificationMethods: [7 as AllowedVerificationMethod] }),
+    ).rejects.toThrow("Unknown verification tier or scheme")
+  })
+
+  test("needs tier 3 accepted for a country list, falling back to the ID's methods", async () => {
+    const documentsOnly = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],
+    })
+    expect(() => documentsOnly.in("address_country", ["FRA"]).done()).toThrow(
+      "An address_country list needs a self-declared address",
+    )
+
+    const byDefault = await addressRequest({})
+    expect(() => byDefault.out("address_country", ["PRK"]).done()).toThrow(
+      "An address_country list needs a self-declared address",
+    )
+
+    const fromIdList = await addressRequest({
+      allowedVerificationMethods: [
+        VerificationTier.GOVERNMENT_SIGNED,
+        VerificationTier.SELF_DECLARED,
+      ],
+    })
+    expect(() => fromIdList.out("address_country", ["PRK"]).done()).not.toThrow()
+
+    const byMethod = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationMethod.SELF_DECLARED_ANDROID],
+    })
+    expect(() => byMethod.in("address_country", ["FRA"]).done()).not.toThrow()
   })
 })

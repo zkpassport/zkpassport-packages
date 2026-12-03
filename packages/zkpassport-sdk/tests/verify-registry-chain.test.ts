@@ -76,6 +76,7 @@ describe("verify() registry chain", () => {
       rootTimestamp: undefined,
       circuitRegistryRoot: circuitRoot,
       verificationMethod: 100,
+      addressVerificationMethod: undefined,
     })
     bbVerifierSpy = spyOn(bbVerifier, "createUltraHonkVerifier").mockResolvedValue({
       verifier: { verifyProof: async () => true },

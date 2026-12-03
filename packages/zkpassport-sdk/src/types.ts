@@ -1,5 +1,7 @@
+import type { Alpha3Code } from "i18n-iso-countries"
 import {
   BoundData,
+  CountryName,
   IDCredential,
   IDCredentialValue,
   NumericalIDCredential,
@@ -16,6 +18,7 @@ import {
   type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 import type { ZKPassport } from "./index"
+import type { CountryListKey } from "./offline-query"
 
 export type QueryResultError<T> = {
   expected?: T
@@ -37,6 +40,8 @@ export type QueryResultErrors = {
       | "bind"
       | "facematch"
       | "sanctions"
+      | "address"
+      | "address_country"
   ]: {
     disclose?: QueryResultError<string | number | Date>
     gte?: QueryResultError<number | Date>
@@ -94,6 +99,8 @@ export type VerificationResult = {
    * signature, so it is not proof against fabricated documents.
    */
   verificationMethod?: VerificationMethod
+  /** The scheme the address was verified with, when the request asked about the address */
+  addressVerificationMethod?: VerificationMethod
   queryResultErrors?: Partial<QueryResultErrors>
 }
 
@@ -294,28 +301,24 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
     end: IDCredentialValue<T>,
   ) => QueryBuilder
   /**
-   * Requires this attribute to be included in the provided list.
+   * Requires this attribute to be included in the provided list. An `"address_country"` list
+   * needs a self-declared address (tier 3) among the accepted address verification methods.
    * @param key The attribute to compare.
    * @param value The list of values to check inclusion against.
    */
-  in: <T extends "nationality" | "issuing_country">(
-    key: T,
-    value: IDCredentialValue<T>[],
-  ) => QueryBuilder
+  in: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => QueryBuilder
   /**
-   * Requires this attribute to be excluded from the provided list.
+   * Requires this attribute to be excluded from the provided list. An `"address_country"` list
+   * needs a self-declared address (tier 3) among the accepted address verification methods.
    * @param key The attribute to compare.
    * @param value The list of values to check exclusion against.
    */
-  out: <T extends "nationality" | "issuing_country">(
-    key: T,
-    value: IDCredentialValue<T>[],
-  ) => QueryBuilder
+  out: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => QueryBuilder
   /**
-   * Requires this attribute to be disclosed.
+   * Requires this attribute to be disclosed. `"address"` discloses the holder's whole address.
    * @param key The attribute to disclose.
    */
-  disclose: (key: DisclosableIDCredential) => QueryBuilder
+  disclose: (key: DisclosableIDCredential | "address") => QueryBuilder
   /**
    * Binds a value to the request.
    * @param key The key of the value to bind.

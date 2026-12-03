@@ -8,6 +8,7 @@ import {
   AddressHolderLink,
   type AddressParameters,
   AddressRecord,
+  decodeAddressCommittedInputs,
   formatAddressCommittedInputs,
   getAddressEvmParameterCommitment,
   getAddressParameterCommitment,
@@ -145,6 +146,41 @@ describe("address committed inputs", () => {
       anchors: { kind: "chip" },
     })
     expect(chip.subarray(3 + 3, 3 + 132).every((b) => b === 0)).toBe(true)
+  })
+})
+
+describe("decoding address committed inputs", () => {
+  test("gives back the parameters they were formatted from, the exclusion list sorted", () => {
+    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(everything))).toEqual({
+      ...everything,
+      countryExclusion: ["CUB", "IRN", "PRK"],
+    })
+    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(coreOnly))).toEqual(coreOnly)
+  })
+
+  test("reads the anchors as the method's family has them", () => {
+    const aadhaar: AddressParameters = {
+      ...coreOnly,
+      verificationMethod: VerificationMethod.UIDAI_AADHAAR,
+      anchors: { kind: "aadhaar", certificateRegistryRoot: 0xabn },
+    }
+    const chip: AddressParameters = {
+      ...coreOnly,
+      verificationMethod: VerificationMethod.ICAO_CHIP,
+      anchors: { kind: "chip" },
+    }
+    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(aadhaar))).toEqual(aadhaar)
+    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(chip))).toEqual(chip)
+  })
+
+  test("refuses an unknown method or holder link", () => {
+    const bytes = formatAddressCommittedInputs(coreOnly)
+    const unknownMethod = bytes.slice()
+    unknownMethod[4] = 99
+    expect(() => decodeAddressCommittedInputs(unknownMethod)).toThrow("Unknown verification method")
+    const unknownLink = bytes.slice()
+    unknownLink[5] = 3
+    expect(() => decodeAddressCommittedInputs(unknownLink)).toThrow("Unknown address holder link")
   })
 })
 
