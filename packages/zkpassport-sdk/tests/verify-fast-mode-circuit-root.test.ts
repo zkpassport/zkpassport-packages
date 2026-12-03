@@ -76,6 +76,7 @@ describe("verify() fast-mode circuit root", () => {
       rootTimestamp,
       circuitRegistryRoot: undefined,
       verificationMethod: 100,
+      addressVerificationMethod: undefined,
     })
     // The fake packaged circuit has no verification key to hash
     packagedCircuitValidationSpy = spyOn(
@@ -122,6 +123,7 @@ describe("verify() fast-mode circuit root", () => {
       rootTimestamp: rootTimestamp + 1,
       circuitRegistryRoot: undefined,
       verificationMethod: 100,
+      addressVerificationMethod: undefined,
     })
 
     const { verified, uniqueIdentifier, queryResultErrors } = await verifyFastModeProofs()

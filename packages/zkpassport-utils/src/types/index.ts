@@ -6,6 +6,7 @@ import type { Alpha2Code, Alpha3Code } from "i18n-iso-countries"
 import type { SOD } from "../passport"
 import type { CountryName } from "./countries"
 import type { DigestAlgorithm, SignatureAlgorithm } from "../cms/types"
+import type { AddressLocation } from "../proof-of-address/attestation"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "@/utils"
 export type { DigestAlgorithm, SignatureAlgorithm }
@@ -281,13 +282,42 @@ export type FacematchResult = {
   passed: boolean
 }
 
+/** What a request asks of the holder's address */
+export type AddressConfig = {
+  disclose?: boolean
+}
+
+/** The country lists a self-declared address's country must be in, or not in */
+export type AddressCountryConfig = {
+  in?: Alpha3Code[]
+  out?: Alpha3Code[]
+}
+
 export type Query = {
   [key in IDCredential]?: IDCredentialConfig
 } & {
   bind?: BoundData
   sanctions?: SanctionsConfig
   facematch?: FacematchConfig
+  address?: AddressConfig
+  address_country?: AddressCountryConfig
   policy?: string
+}
+
+export type AddressResult = {
+  disclose?: { result: string }
+  verificationMethod: VerificationMethod
+  /** Read from a document, or declared by the user (tier 3) */
+  source: "document" | "self_declared"
+  /** Whether the ID that proves identity supplied the address, or a second document matched to its face */
+  holderLink: "same_document" | "face_match"
+  /** The reading a self-declared address always carries; no other address has one */
+  location?: AddressLocation
+}
+
+export type AddressCountryResult = {
+  in?: { expected: Alpha3Code[]; result: boolean }
+  out?: { expected: Alpha3Code[]; result: boolean }
 }
 
 export type QueryResult = {
@@ -296,6 +326,8 @@ export type QueryResult = {
   bind?: BoundData
   sanctions?: SanctionsResult
   facematch?: FacematchResult
+  address?: AddressResult
+  address_country?: AddressCountryResult
 }
 
 export type AgeCommittedInputs = {
@@ -369,6 +401,11 @@ export type SanctionsCommittedInputs = {
   isStrict: boolean
 }
 
+/** An address proof's committed inputs, the bytes of formatAddressCommittedInputs */
+export type AddressCommittedInputs = {
+  bytes: number[]
+}
+
 export type CommittedInputs =
   | AgeCommittedInputs
   | CountryCommittedInputs
@@ -377,6 +414,7 @@ export type CommittedInputs =
   | BindCommittedInputs
   | SanctionsCommittedInputs
   | FacematchCommittedInputs
+  | AddressCommittedInputs
 
 /** The base circuit of a Tier 2 verification, an ID read by camera attested by the device */
 export type AttestedIdCircuitName = "attested_id_ios" | `attested_id_android_${string}`
@@ -410,6 +448,8 @@ export type DisclosureCircuitName =
   | "bind_evm"
   | "facematch"
   | "facematch_evm"
+  | "address"
+  | "address_evm"
 
 export type ProofResult = {
   proof?: string
@@ -435,6 +475,8 @@ export type Service = {
   chainId?: number
   cloudProverUrl?: string
   bridgeUrl?: string
+  /** The verification methods the service accepts for an address; unset, the ones it accepts for the ID */
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[]
 }
 
 export type ProofMode = "fast" | "compressed" | "compressed-evm"

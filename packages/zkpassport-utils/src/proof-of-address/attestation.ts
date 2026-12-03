@@ -106,6 +106,21 @@ export function getAddressLocationBytes(location?: AddressLocation): Uint8Array 
   return bytes
 }
 
+/** The reading in {@link getAddressLocationBytes}; refuses the all-zero absent form */
+export function getAddressLocationFromBytes(bytes: Uint8Array): AddressLocation {
+  if (bytes.length !== 21 || bytes[0] !== 1) {
+    throw new Error("Not a location reading")
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return {
+    latitude: view.getInt32(1) / 1e5,
+    longitude: view.getInt32(5) / 1e5,
+    accuracyMeters: view.getUint32(9),
+    timestamp: Number(view.getBigUint64(13)),
+  }
+}
+
 /**
  * The client data the device attests for an address: a ZKPassportAppAttest of the address
  * attestation type, whose data is the address alternative of AttestationData.

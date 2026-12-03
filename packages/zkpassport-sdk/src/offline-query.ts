@@ -28,6 +28,42 @@ export function normalizeCountry(country: CountryName | Alpha3Code) {
   return normalizedCountry as Alpha3Code | "ZKR"
 }
 
+/** The fields a country list can apply to: the ID's, or a self-declared address's country */
+export type CountryListKey = "nationality" | "issuing_country" | "address_country"
+
+export function countryListCompare(
+  fnName: "in" | "out",
+  key: CountryListKey,
+  countries: (CountryName | Alpha3Code)[],
+  requestId: string,
+  requestIdToConfig: Record<string, Query>,
+) {
+  const value = countries.map((country) => normalizeCountry(country)) as Alpha3Code[]
+  if (key === "address_country") {
+    requestIdToConfig[requestId].address_country = {
+      ...requestIdToConfig[requestId].address_country,
+      [fnName]: value,
+    }
+  } else {
+    generalCompare(fnName, key, value, requestId, requestIdToConfig)
+  }
+}
+
+export function discloseCompare(
+  key: DisclosableIDCredential | "address",
+  requestId: string,
+  requestIdToConfig: Record<string, Query>,
+) {
+  if (key === "address") {
+    requestIdToConfig[requestId].address = {
+      ...requestIdToConfig[requestId].address,
+      disclose: true,
+    }
+  } else {
+    requestIdToConfig[requestId][key] = { ...requestIdToConfig[requestId][key], disclose: true }
+  }
+}
+
 export function numericalCompare(
   fnName: "gte" | "gt" | "lte" | "lt",
   key: NumericalIDCredential,
@@ -122,24 +158,19 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
       rangeCompare(key, [start, end], topic, config)
       return builder as unknown as QueryBuilder
     },
-    in: <T extends "nationality" | "issuing_country">(key: T, value: IDCredentialValue<T>[]) => {
+    in: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => {
       assertNotPolicyLocked("in")
-      value = value.map((v) => normalizeCountry(v as CountryName)) as IDCredentialValue<T>[]
-      generalCompare("in", key, value, topic, config)
+      countryListCompare("in", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
-    out: <T extends "nationality" | "issuing_country">(key: T, value: IDCredentialValue<T>[]) => {
+    out: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => {
       assertNotPolicyLocked("out")
-      value = value.map((v) => normalizeCountry(v as CountryName)) as IDCredentialValue<T>[]
-      generalCompare("out", key, value, topic, config)
+      countryListCompare("out", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
-    disclose: (key: DisclosableIDCredential) => {
+    disclose: (key: DisclosableIDCredential | "address") => {
       assertNotPolicyLocked("disclose")
-      config[topic][key] = {
-        ...config[topic][key],
-        disclose: true,
-      }
+      discloseCompare(key, topic, config)
       return builder as unknown as QueryBuilder
     },
     bind: <T extends keyof BoundData>(

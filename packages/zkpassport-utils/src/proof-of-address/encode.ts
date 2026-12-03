@@ -35,6 +35,20 @@ export function canonicalAddressBytes(address: CanonicalAddress): Uint8Array {
   return bytes
 }
 
+/** The address in {@link canonicalAddressBytes}, which may be zero-padded */
+export function decodeCanonicalAddress(bytes: Uint8Array): CanonicalAddress {
+  if (bytes[0] !== CANONICAL_ADDRESS_VERSION) {
+    throw new Error(`Unknown canonical address version: ${bytes[0]}`)
+  }
+
+  let end = bytes.length
+  while (end > 1 && bytes[end - 1] === 0) {
+    end--
+  }
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(1, end))
+  return { version: CANONICAL_ADDRESS_VERSION, text }
+}
+
 // The lines as the document prints them. A licence prints city, state and postal code on one line.
 function addressLines(evidence: AddressEvidence): string[] {
   switch (evidence.source) {
