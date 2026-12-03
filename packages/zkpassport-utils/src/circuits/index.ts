@@ -321,6 +321,8 @@ export enum ProofType {
   FACEMATCH = 10,
   // The device attestation of a Tier 2 base proof, with the face match parameters
   ATTESTED_ID = 11,
+  // A residential address: its evidence checked, then disclosed or tested against country lists
+  ADDRESS = 12,
 }
 
 export const ProofTypeLength = {
@@ -336,6 +338,7 @@ export const ProofTypeLength = {
   [ProofType.SANCTIONS_EXCLUSION]: { evm: 33, standard: 2 },
   [ProofType.FACEMATCH]: { evm: 130, standard: 6 },
   [ProofType.ATTESTED_ID]: { evm: 130, standard: 6 },
+  [ProofType.ADDRESS]: { evm: 2048, standard: 67 },
 }
 
 export {
@@ -363,3 +366,4 @@ export * from "./bind"
 export * from "./facematch"
 export * from "./sanctions/leaves"
 export * from "./aztec"
+export * from "./proof-of-address"
