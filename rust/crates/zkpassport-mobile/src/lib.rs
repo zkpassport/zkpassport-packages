@@ -23,7 +23,10 @@ pub use consent::{BoundValue, Consent, ConsentCheck};
 pub use error::ZkPassportError;
 pub use facematch::{facematch_client_data, FaceScan, FacematchClientData, FacematchResult};
 pub use id::{IdData, IdType};
-pub use mrz::{alternative_document_numbers, chip_access_key, MrzReader, MrzScan};
+pub use mrz::{
+    alternative_document_numbers, chip_access_key, document_number_shape, scan_from_typed_details, typed_details,
+    MrzReader, MrzScan, TypedDetails,
+};
 pub use platform::{
     CircuitToProve, HttpClient, HttpError, HttpRequest, HttpResponse, ProgressListener, ProofProgress, Prover,
     ProverError,

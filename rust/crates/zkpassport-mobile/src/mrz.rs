@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use crate::flow::phone_time;
+
 /// The photo page details that open an ID's chip. Dates are YYMMDD.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct MrzScan {
@@ -64,6 +66,69 @@ pub fn alternative_document_numbers(document_number: String) -> Vec<String> {
                 }
             }
             alternative.into_iter().collect()
+        })
+        .collect()
+}
+
+/// The details that open a chip, in the form a person reads and types them: dates are DDMMYYYY.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TypedDetails {
+    pub document_number: String,
+    pub date_of_birth: String,
+    pub date_of_expiry: String,
+}
+
+/// The longest document number: 9 characters, continued in the 15 of an ID card's optional data.
+const MOST_DOCUMENT_NUMBER_CHARACTERS: usize = 24;
+const SECONDS_PER_YEAR: u64 = 31_556_952;
+
+/// A scan in the form the details screen shows, for the user to compare with the ID. The MRZ holds
+/// two digits of a year: a birth year later than this year is last century's.
+#[uniffi::export]
+pub fn typed_details(scan: MrzScan) -> TypedDetails {
+    let this_year = 1970 + phone_time() / SECONDS_PER_YEAR;
+    let typed_date = |date: &str, is_birth_date: bool| {
+        let (Some(year), Some(month), Some(day)) = (date.get(0..2), date.get(2..4), date.get(4..6)) else {
+            return String::new();
+        };
+        let is_last_century = is_birth_date && year.parse().is_ok_and(|year: u64| year > this_year % 100);
+        format!("{day}{month}{}{year}", if is_last_century { "19" } else { "20" })
+    };
+    TypedDetails {
+        date_of_birth: typed_date(&scan.date_of_birth, true),
+        date_of_expiry: typed_date(&scan.date_of_expiry, false),
+        document_number: scan.document_number,
+    }
+}
+
+/// The scan for details typed by hand, or nothing while a field cannot be right.
+#[uniffi::export]
+pub fn scan_from_typed_details(details: TypedDetails) -> Option<MrzScan> {
+    let document_number = details.document_number.trim().to_uppercase();
+    let is_document_number = (1..=MOST_DOCUMENT_NUMBER_CHARACTERS).contains(&document_number.len())
+        && document_number.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    let mrz_date = |typed: &str| {
+        let is_eight_digits = typed.len() == 8 && typed.bytes().all(|byte| byte.is_ascii_digit());
+        let date = is_eight_digits.then(|| format!("{}{}{}", &typed[6..8], &typed[2..4], &typed[0..2]))?;
+        is_plausible_date(&date).then_some(date)
+    };
+    Some(MrzScan {
+        document_number: is_document_number.then_some(document_number)?,
+        date_of_birth: mrz_date(&details.date_of_birth)?,
+        date_of_expiry: mrz_date(&details.date_of_expiry)?,
+    })
+}
+
+/// A document number with each letter as `A` and each digit as `9`: what a log may show of it. It tells a
+/// misread character or another kind of ID from the right number, without the number itself.
+#[uniffi::export]
+pub fn document_number_shape(document_number: String) -> String {
+    document_number
+        .chars()
+        .map(|character| match character {
+            '0'..='9' => '9',
+            'A'..='Z' | 'a'..='z' => 'A',
+            _ => '?',
         })
         .collect()
 }
@@ -298,6 +363,21 @@ mod tests {
 
         assert_eq!(key, "L898902C3674081221204159");
         assert!(key_of_short_number.starts_with("D2314589<"));
+    }
+
+    #[test]
+    fn typed_details_give_the_scan_and_a_scan_gives_them_back() {
+        let typed = |document_number: &str, date_of_birth: &str| TypedDetails {
+            document_number: document_number.into(),
+            date_of_birth: date_of_birth.into(),
+            date_of_expiry: "15042012".into(),
+        };
+
+        assert_eq!(scan_from_typed_details(typed(" l898902c3", "12081974")), Some(scan("L898902C3")));
+        assert_eq!(typed_details(scan("L898902C3")), typed("L898902C3", "12081974"));
+        assert_eq!(scan_from_typed_details(typed("L898902C3", "12131974")), None, "there is no month 13");
+        assert_eq!(scan_from_typed_details(typed("L898902<3", "12081974")), None);
+        assert_eq!(document_number_shape("L898902C3".into()), "A999999A9");
     }
 
     #[test]

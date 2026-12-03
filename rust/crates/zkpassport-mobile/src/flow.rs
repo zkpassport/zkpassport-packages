@@ -334,7 +334,7 @@ async fn ethereum_block_time(platform: &Platform) -> Option<u64> {
     u64::from_str_radix(reply["result"].as_str()?.strip_prefix("0x")?, 16).ok()
 }
 
-fn phone_time() -> u64 {
+pub(crate) fn phone_time() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since_epoch| since_epoch.as_secs())
 }
 
