@@ -103,12 +103,21 @@ takes the query as it is, so a query that also binds custom data calls `bind_use
 and goes to `verify_zkpassport_proof`.
 
 `verify_zkpassport_proof` uses ZKPassport's registry on the network, found by its L1 chain id and
-rollup version. In TXE and on a local network that is the local network registry, below. An app
-that deploys its own registry there passes `registry_or(self.context, its_registry)` to
-`verify_zkpassport_proof_with_registry`: it gives `its_registry` in TXE and on a local network and
-ZKPassport's registry on the testnet and mainnet, and fails on any other network, so the app's
-registry never applies on a live one. On another network without a ZKPassport registry, use
-`verify_zkpassport_proof_with_registry` with the registry's address.
+rollup version. In TXE and on a local network that is the local network registry, below.
+
+An app that deploys its own registry for TXE or a local network passes
+`registry_or(self.context, its_registry)` to `verify_zkpassport_proof_with_registry`.
+`registry_or` returns:
+
+- in TXE and on a local network: `its_registry`;
+- on the Aztec testnet and mainnet: ZKPassport's registry, ignoring `its_registry`;
+- on any other network: nothing, it fails with "no default ZKPassport registry on this network".
+
+So the same contract verifies against the app's registry in local tests and against ZKPassport's
+on the testnet and mainnet.
+
+On another network without a ZKPassport registry, use `verify_zkpassport_proof_with_registry`
+with the registry's address.
 
 `Query` asks for each check once, in the terms of the ZKPassport SDK's query: `age_min`,
 `age_max` and `age_between`; the same for `birthdate` and `expiry_date`, in Unix seconds;

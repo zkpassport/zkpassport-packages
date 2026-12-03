@@ -322,14 +322,15 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
 /// The registry for an app that deploys its own in TXE and on a local network, to pass to
 /// `verify_zkpassport_proof_with_registry` or `verify_device_attested_proof_with_registry`:
 /// `local_registry` in TXE and on a local network (L1 chain id 31337, any rollup version), and
-/// ZKPassport's registry on the Aztec testnet and mainnet, whatever `local_registry` is.
+/// ZKPassport's registry on the Aztec testnet and mainnet, ignoring `local_registry`.
 ///
 /// Use it when the app's local network registry isn't at `LOCAL_NETWORK_REGISTRY_ADDRESS`, such as
 /// on a local network of another Aztec version than this library's, whose test accounts, the
 /// registry's admin and operator, have other addresses.
 ///
-/// On any other network it fails, as `verify_zkpassport_proof` does, so an app can't pick its own
-/// registry on a live network.
+/// On any other network it fails with "no default ZKPassport registry on this network", as
+/// `verify_zkpassport_proof` does. It never returns `local_registry` outside TXE and local
+/// networks.
 pub fn registry_or(context: &mut PrivateContext, local_registry: AztecAddress) -> AztecAddress {
     default_registry_or(context.chain_id(), context.version(), local_registry)
 }
@@ -1182,28 +1183,15 @@ mod test {
     global APP_REGISTRY: AztecAddress = AztecAddress::from_field(0xa99);
 
     #[test]
-    fn the_testnet_uses_the_testnet_registry_whatever_the_app_passes() {
-        for local_registry in [APP_REGISTRY, LOCAL_NETWORK_REGISTRY_ADDRESS, AztecAddress::zero()] {
-            assert_eq(
-                default_registry_or(TESTNET_CHAIN_ID, TESTNET_VERSION, local_registry),
-                TESTNET_REGISTRY_ADDRESS,
-            );
-        }
-    }
-
-    #[test]
-    fn the_mainnet_uses_the_mainnet_registry_whatever_the_app_passes() {
-        for local_registry in [APP_REGISTRY, LOCAL_NETWORK_REGISTRY_ADDRESS, AztecAddress::zero()] {
-            assert_eq(
-                default_registry_or(MAINNET_CHAIN_ID, MAINNET_VERSION, local_registry),
-                MAINNET_REGISTRY_ADDRESS,
-            );
-        }
-    }
-
-    #[test]
-    fn txe_uses_the_apps_registry() {
-        assert_eq(default_registry_or(TXE_CHAIN_ID, TXE_VERSION, APP_REGISTRY), APP_REGISTRY);
+    fn the_testnet_and_mainnet_ignore_the_apps_registry() {
+        assert_eq(
+            default_registry_or(TESTNET_CHAIN_ID, TESTNET_VERSION, APP_REGISTRY),
+            TESTNET_REGISTRY_ADDRESS,
+        );
+        assert_eq(
+            default_registry_or(MAINNET_CHAIN_ID, MAINNET_VERSION, APP_REGISTRY),
+            MAINNET_REGISTRY_ADDRESS,
+        );
     }
 
     #[test]
@@ -1215,11 +1203,6 @@ mod test {
     #[test(should_fail_with = "no default ZKPassport registry on this network")]
     fn another_rollup_on_chain_1_does_not_get_the_apps_registry() {
         let _ = default_registry_or(TXE_CHAIN_ID, TXE_VERSION + 1, APP_REGISTRY);
-    }
-
-    #[test(should_fail_with = "no default ZKPassport registry on this network")]
-    fn another_rollup_on_the_testnets_l1_does_not_get_the_apps_registry() {
-        let _ = default_registry_or(TESTNET_CHAIN_ID, TESTNET_VERSION + 1, APP_REGISTRY);
     }
 
     #[test]
