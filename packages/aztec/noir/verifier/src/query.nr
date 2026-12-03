@@ -147,10 +147,17 @@ impl<let K: u32, let D: u32, let B: u32, let F: u32> Query<K, D, B, F> {
 
     /// Ask for a nationality not in `countries`.
     pub fn nationality_out<let N: u32>(self, countries: [str<3>; N]) -> Query<K + 1, D, B, F> {
+        self.nationality_out_commitment(nationality_exclusion_commitment(countries))
+    }
+
+    /// Ask for a nationality not in the countries `commitment` commits to, as
+    /// `nationality_exclusion_commitment` or `nationality_exclusion_commitment_sorted` gives it, so
+    /// the list can be data, such as a policy's list in storage.
+    pub fn nationality_out_commitment(self, commitment: Field) -> Query<K + 1, D, B, F> {
         self.with_commitment(
             CHECK_NATIONALITY_EXCLUSION,
             "nationality exclusion requested twice",
-            nationality_exclusion_commitment(countries),
+            commitment,
         )
     }
 
@@ -868,6 +875,23 @@ mod test {
     #[test(should_fail_with = "sanctions requested twice")]
     fn rejects_sanctions_asked_for_twice() {
         let _ = Query::new().sanctions().non_strict_sanctions();
+    }
+
+    #[test]
+    fn nationality_out_commitment_expects_the_commitment_it_is_given() {
+        let commitment = nationality_exclusion_commitment(["PRK", "IRN"]);
+
+        assert_eq(
+            commitments_without_payloads(Query::new().nationality_out_commitment(commitment)),
+            [commitment],
+        );
+    }
+
+    #[test(should_fail_with = "nationality exclusion requested twice")]
+    fn rejects_a_nationality_exclusion_asked_for_by_list_and_by_commitment() {
+        let _ = Query::new().nationality_out(["PRK"]).nationality_out_commitment(
+            nationality_exclusion_commitment(["IRN"]),
+        );
     }
 
     #[test]

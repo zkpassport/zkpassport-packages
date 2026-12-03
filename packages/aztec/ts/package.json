@@ -42,13 +42,13 @@
     "@zkpassport/utils": "workspace:*"
   },
   "peerDependencies": {
-    "@aztec-labs/aztec.js": "6.0.x",
-    "@aztec-labs/stdlib": "6.0.x"
+    "@aztec-labs/aztec.js": "6.1.x",
+    "@aztec-labs/stdlib": "6.1.x"
   },
   "devDependencies": {
-    "@aztec-labs/accounts": "6.0.0",
-    "@aztec-labs/aztec.js": "6.0.0",
-    "@aztec-labs/stdlib": "6.0.0",
+    "@aztec-labs/accounts": "6.1.0",
+    "@aztec-labs/aztec.js": "6.1.0",
+    "@aztec-labs/stdlib": "6.1.0",
     "tsx": "^4.19.2"
   },
   "packageManager": "bun@1.3.1"

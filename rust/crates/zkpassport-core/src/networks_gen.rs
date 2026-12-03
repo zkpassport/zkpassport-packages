@@ -4,28 +4,12 @@
 use crate::network::{Network, RegistryKind};
 
 /// The ID of each chain a proof can be bound to, by the chain's name.
-pub(crate) const CHAIN_IDS: [(&str, u64); 23] = [
+pub(crate) const CHAIN_IDS: [(&str, u64); 7] = [
     ("ethereum", 1),
     ("base", 8453),
-    ("arbitrum", 42161),
-    ("optimism", 10),
-    ("polygon", 137),
-    ("celo", 42220),
-    ("gnosis", 100),
-    ("scroll", 534352),
-    ("linea", 59144),
-    ("world_chain", 480),
     ("robinhood", 4663),
     ("aztec", 2070860440),
     ("ethereum_sepolia", 11155111),
-    ("base_sepolia", 84532),
-    ("arbitrum_sepolia", 421614),
-    ("polygon_amoy", 80002),
-    ("celo_sepolia", 11142220),
-    ("gnosis_chiado", 10200),
-    ("scroll_sepolia", 534351),
-    ("linea_sepolia", 59141),
-    ("world_chain_sepolia", 4801),
     ("aztec_testnet", 679261766),
     ("local", 31337),
 ];
