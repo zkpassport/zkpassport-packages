@@ -260,7 +260,8 @@ export function stringToAsciiStringArray(str: string): string[] {
   return asciiStringArray.map((b) => `0x${b.toString(16)}`)
 }
 
-const CHAIN_IDS = {
+/** The ID each supported chain is bound to a proof by */
+export const CHAIN_IDS: Record<SupportedChain, number> = {
   // Mainnets
   ethereum: 1,
   base: 8453,

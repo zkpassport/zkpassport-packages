@@ -7,7 +7,7 @@
 //! salted values) and the common tail (scopes / nullifier_secret / oprf_proof).
 //! OPRF is out of scope: `nullifier_secret` = 0 with the zero proof.
 
-use crate::aztec_registry::{AZTEC_CHAIN_ID, AZTEC_TESTNET_CHAIN_ID};
+use crate::network::chain_id;
 use crate::bytes::right_pad_with_zeros;
 use crate::commitments::{
     calculate_private_nullifier, hash_salt_dg1_dg2_hash_private_nullifier, normalize_dg2_hash,
@@ -568,20 +568,6 @@ pub struct BoundData {
     /// Chain name, as the SDK sends it (e.g. "ethereum_sepolia").
     pub chain: Option<String>,
     pub custom_data: Option<String>,
-}
-
-/// `getIdFromChain` in @zkpassport/utils. A cross-repo contract: keep both lists the same.
-fn chain_id(chain: &str) -> Result<u64, String> {
-    Ok(match chain {
-        "ethereum" => 1,
-        "base" => 8453,
-        "robinhood" => 4663,
-        "aztec" => AZTEC_CHAIN_ID,
-        "ethereum_sepolia" => 11155111,
-        "aztec_testnet" => AZTEC_TESTNET_CHAIN_ID,
-        "local" => 31337,
-        _ => return Err(format!("Unsupported chain: {chain}")),
-    })
 }
 
 fn hex_bytes(hex: &str) -> Vec<u8> {
