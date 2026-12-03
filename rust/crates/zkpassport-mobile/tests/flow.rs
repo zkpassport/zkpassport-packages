@@ -211,6 +211,7 @@ impl Phone {
             dev_mode: false,
             unique_identifier_type: UniqueIdentifierType::NonSalted,
             allowed_verification_methods: vec![],
+            validity: None,
         };
         self.zk_passport.create_request(query, service, None, None, mode).unwrap()
     }
@@ -392,6 +393,7 @@ fn only_the_id_types_the_service_accepts_are_offered_and_proved() {
             dev_mode: false,
             unique_identifier_type: UniqueIdentifierType::NonSalted,
             allowed_verification_methods,
+            validity: None,
         };
         phone.zk_passport.create_request(age_18_or_older(), service, None, None, None)
     };

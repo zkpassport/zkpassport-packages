@@ -113,6 +113,11 @@ pub struct Service {
     #[uniffi(default = [])]
     #[serde(default)]
     pub allowed_verification_methods: Vec<AllowedVerificationMethod>,
+    /// How old, in seconds, the server's `verify()` lets the proof of the ID's expiry date be. The phone does not
+    /// use it: it always makes new proofs.
+    #[uniffi(default = None)]
+    #[serde(default)]
+    pub validity: Option<u32>,
 }
 
 /// A way of verifying an ID: a tier stands for every method in it. The numbers are the JavaScript SDK's
@@ -410,6 +415,7 @@ mod tests {
                 "scope": "signup",
                 "uniqueIdentifierType": "non-salted",
                 "allowedVerificationMethods": [1, 200],
+                "validity": 86400,
             },
             "bind": { "account": "0xabc", "chainId": 8453, "data": "nonce" },
             "mode": "compressed-evm",
@@ -438,6 +444,7 @@ mod tests {
             request.service.allowed_verification_methods,
             [AllowedVerificationMethod::GovernmentSigned, AllowedVerificationMethod::AttestedCaptureIos]
         );
+        assert_eq!(request.service.validity, Some(86_400));
         assert!(request.mode == Some(ProofMode::CompressedEvm));
     }
 
