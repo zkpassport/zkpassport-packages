@@ -27,6 +27,7 @@ pub mod input_gen;
 pub mod integrity;
 pub mod latest_roots;
 pub mod merkle;
+pub mod network;
 mod oids_gen;
 pub mod outer;
 pub mod plan;

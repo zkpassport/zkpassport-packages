@@ -393,22 +393,26 @@ fn run_aadhaar(req: &Request, aadhaar: &AadhaarJson) -> Result<serde_json::Value
     Ok(result)
 }
 
-/// URL helpers so the platform runner never builds URLs itself.
+/// URL helpers so the platform runner never builds URLs itself. Each returns null for a
+/// chain the core does not support.
 #[no_mangle]
 pub extern "C" fn zkpassport_manifest_url(chain_id: u64, version: *const c_char) -> *mut c_char {
     let version = unsafe { CStr::from_ptr(version) }.to_str().unwrap_or("");
-    CString::new(zkpassport_core::plan::manifest_url_by_version(chain_id, version))
-        .unwrap()
-        .into_raw()
+    url_or_null(zkpassport_core::plan::manifest_url_by_version(chain_id, version))
 }
 
 /// Packaged-certificates URL for a given registry root.
 #[no_mangle]
 pub extern "C" fn zkpassport_certificates_url(chain_id: u64, root: *const c_char) -> *mut c_char {
     let root = unsafe { CStr::from_ptr(root) }.to_str().unwrap_or("");
-    CString::new(zkpassport_core::plan::certificates_url(chain_id, root))
-        .unwrap()
-        .into_raw()
+    url_or_null(zkpassport_core::plan::certificates_url(chain_id, root))
+}
+
+fn url_or_null(url: Result<String, String>) -> *mut c_char {
+    match url {
+        Ok(url) => CString::new(url).unwrap().into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
 }
 
 /// The request for a chain's latest certificate, circuit and sanctions roots:
@@ -543,7 +547,7 @@ fn build_outer_request(request_json: &str) -> Result<serde_json::Value, String> 
         "circuit_name": circuit_name,
         "circuit_registry_root": req.manifest.root,
         "outer_circuit_hash": entry.hash,
-        "outer_circuit_url": zkpassport_core::plan::packaged_circuit_url(req.chain_id, &entry.hash),
+        "outer_circuit_url": zkpassport_core::plan::packaged_circuit_url(req.chain_id, &entry.hash)?,
         "inputs": inputs,
     }))
 }
