@@ -166,7 +166,7 @@ fn long_date(iso_date: &Value) -> Option<String> {
     Some(format!("{day} {} {year}", MONTHS.get(month.checked_sub(1)?)?))
 }
 
-/// "base_sepolia" as "Base Sepolia".
+/// "ethereum_sepolia" as "Ethereum Sepolia".
 fn chain_label(chain: &str) -> String {
     let capitalised = |word: &str| {
         let mut letters = word.chars();
@@ -197,7 +197,7 @@ mod tests {
             "document_type": { "disclose": true },
             "sanctions": { "strict": true },
             "facematch": { "mode": "strict" },
-            "bind": { "user_address": "0xabc", "chain": "base_sepolia", "custom_data": "nonce" },
+            "bind": { "user_address": "0xabc", "chain": "ethereum_sepolia", "custom_data": "nonce" },
         });
 
         let consent = consent("client.example", Some("Age check"), &wire_query);
@@ -221,7 +221,7 @@ mod tests {
         );
         let bound_to: Vec<(&str, &str)> =
             consent.bound_to.iter().map(|bound| (bound.label.as_str(), bound.value.as_str())).collect();
-        assert_eq!(bound_to, [("Wallet", "0xabc"), ("Network", "Base Sepolia"), ("Data", "nonce")]);
+        assert_eq!(bound_to, [("Wallet", "0xabc"), ("Network", "Ethereum Sepolia"), ("Data", "nonce")]);
     }
 
     #[test]

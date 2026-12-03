@@ -570,27 +570,11 @@ pub struct BoundData {
 }
 
 /// `CHAIN_IDS` in @zkpassport/utils. A cross-repo contract: keep both lists the same.
-const CHAINS: [(&str, u64); 21] = [
+const CHAINS: [(&str, u64); 5] = [
     ("ethereum", 1),
     ("base", 8453),
-    ("arbitrum", 42161),
-    ("optimism", 10),
-    ("polygon", 137),
-    ("celo", 42220),
-    ("gnosis", 100),
-    ("scroll", 534352),
-    ("linea", 59144),
-    ("world_chain", 480),
     ("robinhood", 4663),
     ("ethereum_sepolia", 11155111),
-    ("base_sepolia", 84532),
-    ("arbitrum_sepolia", 421614),
-    ("polygon_amoy", 80002),
-    ("celo_sepolia", 11142220),
-    ("gnosis_chiado", 10200),
-    ("scroll_sepolia", 534351),
-    ("linea_sepolia", 59141),
-    ("world_chain_sepolia", 4801),
     ("local", 31337),
 ];
 

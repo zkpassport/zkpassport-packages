@@ -9,6 +9,8 @@
     "account:mainnet": "tsx deployment/create-schnorr-account.ts mainnet",
     "deploy:testnet": "tsx deployment/deploy-testnet.ts",
     "deploy:mainnet": "tsx deployment/deploy-mainnet.ts",
+    "upgrade:testnet": "tsx deployment/upgrade.ts testnet",
+    "upgrade:mainnet": "tsx deployment/upgrade.ts mainnet",
     "seed:testnet": "tsx deployment/seed-registry.ts testnet",
     "seed:mainnet": "tsx deployment/seed-registry.ts mainnet"
   },

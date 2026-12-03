@@ -146,15 +146,14 @@ impl Request {
     }
 
     /// The chain whose registry the proofs are made against: the bound chain when it is Ethereum,
-    /// Base or one of their test networks, else Ethereum.
+    /// Base or Ethereum Sepolia, else Ethereum.
     pub(crate) fn registry_chain_id(&self, id: &IdData) -> u64 {
         const BASE: u64 = 8453;
-        const BASE_SEPOLIA: u64 = 84532;
         if matches!(id, IdData::Chip { is_test_document: true, .. }) {
             return SEPOLIA;
         }
         match self.bound_chain_id {
-            Some(chain_id @ (ETHEREUM | BASE | SEPOLIA | BASE_SEPOLIA)) => chain_id,
+            Some(chain_id @ (ETHEREUM | BASE | SEPOLIA)) => chain_id,
             _ if self.dev_mode => SEPOLIA,
             _ => ETHEREUM,
         }
