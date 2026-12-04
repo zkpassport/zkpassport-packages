@@ -16,6 +16,7 @@ npm install @zkpassport/aztec @aztec-labs/aztec.js@6.1 @aztec-labs/stdlib@6.1
 ## Features
 
 - **`ZKPassportRegistryArtifact` + `registerZKPassportRegistry(wallet, node, address)`**: utility to register the shared registry's artifact with the user's PXE (the verifier transitively `.view()`s it during local simulation/proving).
+- **`registerDefaultZKPassportRegistry(wallet, node)`**: the same for ZKPassport's registry on the node's network, found by its L1 chain id and rollup version, so an app on the Aztec testnet or mainnet needs no address. On TXE and a local network it throws: the app deploys its own registry there and passes its address to `registerZKPassportRegistry`. `defaultZKPassportRegistryAddress(chainId, rollupVersion)` gives the address. Both follow `REGISTRY_DEPLOYMENTS` in [`verify.nr`](../noir/verifier/src/verify.nr), and a test fails when the TS table differs from it.
 - **`toAztecCapsules(params, contract, sender)`**: a contract that verifies a proof reads it, and the data its query asks for, from capsules. The ZKPassport SDK's `getAztecVerifierParameters({ proof })` returns them as plain data for an `outer_count_N` proof, and this turns them into the aztec.js `Capsule`s to send with the call:
 
   ```ts

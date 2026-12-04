@@ -8,7 +8,8 @@ import { getContractClassFromArtifact } from "@aztec-labs/stdlib/contract"
 import type { ContractInstanceWithAddress } from "@aztec-labs/stdlib/contract"
 
 import { ZKPassportRegistryArtifact } from "../src/artifact.ts"
-import { registerZKPassportRegistry } from "../src/register.ts"
+import { registerDefaultZKPassportRegistry, registerZKPassportRegistry } from "../src/register.ts"
+import { noirAddress, noirGlobal, noirSource } from "./noir-source.ts"
 
 const ADDRESS = "0x2993422d9415492ab74a962d9884c7c5010edd30e05caaa6d2b98bfbc714c7f2"
 
@@ -96,4 +97,54 @@ test("rejects an address with no contract on the node", async () => {
     registerZKPassportRegistry(pxeWallet(), nodeWith(undefined), ADDRESS),
     /no contract at/,
   )
+})
+
+const VERIFY_NR = noirSource("verifier/src/verify.nr")
+const noirField = (name: string) => Number(noirGlobal(VERIFY_NR, name, "(\\d+);"))
+
+/** A node of the network with `chainId` and `rollupVersion`, with the registry deployed at `at`. */
+function networkNode(chainId: number, rollupVersion: number, at: string, classId: Fr) {
+  return {
+    getChainId: async () => chainId,
+    getVersion: async () => rollupVersion,
+    getContract: async (address: AztecAddress) =>
+      address.toString() === at
+        ? ({
+            address,
+            originalContractClassId: classId,
+            currentContractClassId: classId,
+          } as unknown as ContractInstanceWithAddress)
+        : undefined,
+  }
+}
+
+for (const network of ["TESTNET", "MAINNET"]) {
+  test(`registers ZKPassport's registry on the ${network.toLowerCase()} with no address`, async () => {
+    const cls = await getContractClassFromArtifact(ZKPassportRegistryArtifact)
+    const registry = noirAddress(VERIFY_NR, `${network}_REGISTRY_ADDRESS`)
+    const node = networkNode(
+      noirField(`${network}_CHAIN_ID`),
+      noirField(`${network}_VERSION`),
+      registry,
+      cls.id,
+    )
+    const wallet = pxeWallet()
+
+    const instance = await registerDefaultZKPassportRegistry(wallet, node)
+
+    assert.equal(instance.address.toString(), registry)
+    assert.equal((await wallet.getContractMetadata(instance.address)).instance, instance)
+  })
+}
+
+test("on a local network, registration with no address fails and asks for one", async () => {
+  const cls = await getContractClassFromArtifact(ZKPassportRegistryArtifact)
+  const node = networkNode(noirField("ANVIL_CHAIN_ID"), 1, ADDRESS, cls.id)
+
+  await assert.rejects(
+    registerDefaultZKPassportRegistry(pxeWallet(), node),
+    /local network has no default ZKPassport registry.*registerZKPassportRegistry/,
+  )
+  // The app passes the address of its own registry there
+  await registerZKPassportRegistry(pxeWallet(), node, ADDRESS)
 })

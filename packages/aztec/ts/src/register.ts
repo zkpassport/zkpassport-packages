@@ -5,9 +5,18 @@ import { getContractClassFromArtifact } from "@aztec-labs/stdlib/contract"
 import type { ContractInstanceWithAddress } from "@aztec-labs/stdlib/contract"
 
 import { ZKPassportRegistryArtifact } from "./artifact.ts"
+import { defaultZKPassportRegistryAddress } from "./deployments.ts"
 
 export interface RegistryNode {
   getContract(address: AztecAddress): Promise<ContractInstanceWithAddress | undefined>
+}
+
+/** A `RegistryNode` that also says which network it is on, as an aztec.js `AztecNode` does. */
+export interface NetworkRegistryNode extends RegistryNode {
+  /** The L1 chain id the network settles on. */
+  getChainId(): Promise<number>
+  /** The network's rollup version. */
+  getVersion(): Promise<number>
 }
 
 /** The slice of an aztec.js `Wallet` that registration uses. */
@@ -68,4 +77,21 @@ export async function registerZKPassportRegistry(
   if (known && isArtifactRegistered) return instance
   await wallet.registerContract(instance, artifact)
   return instance
+}
+
+/**
+ * `registerZKPassportRegistry` for ZKPassport's registry on the node's network, found by its L1
+ * chain id and rollup version as `defaultZKPassportRegistryAddress` finds it.
+ *
+ * On the Aztec testnet and mainnet the app needs no address. On TXE and a local network it throws:
+ * the app deploys its own registry there and passes its address to `registerZKPassportRegistry`.
+ */
+export async function registerDefaultZKPassportRegistry(
+  wallet: RegistryWallet,
+  node: NetworkRegistryNode,
+  artifact: ContractArtifact = ZKPassportRegistryArtifact,
+): Promise<ContractInstanceWithAddress> {
+  const [chainId, rollupVersion] = await Promise.all([node.getChainId(), node.getVersion()])
+  const address = defaultZKPassportRegistryAddress(chainId, rollupVersion)
+  return registerZKPassportRegistry(wallet, node, address, artifact)
 }
