@@ -76,6 +76,7 @@ function isDocument(v: unknown): boolean {
     isOptional(v.nationality, (n) => NATIONALITIES.includes(n as string)) &&
     isOptional(v.deprecated, isBoolean) &&
     isOptional(v.available, isBoolean) &&
+    isOptional(v.chipVerifiable, isBoolean) &&
     isOptional(v.regulaId, isNumber)
   )
 }
