@@ -1,5 +1,6 @@
-//! The ID data the disclosure proofs are built on, from a chip read or an Aadhaar QR code.
+//! The ID data the disclosure proofs are built on, from a chip read, an Aadhaar QR code or a camera read.
 
+use crate::attested_id;
 use crate::disclosure::DisclosureInput;
 use crate::input_gen::{expiry_from_mrz, mrz_from_dg1, processed_sod_signature};
 use crate::sod::{parse_sod, ParsedSod};
@@ -15,6 +16,9 @@ pub enum IdSource<'a> {
     },
     /// An Aadhaar Secure QR code: the decompressed data less its trailing 256-byte signature.
     Aadhaar { signed_data: &'a [u8], signature: &'a [u8] },
+    /// An ID without a chip, read by camera: the lines of its MRZ joined, and its photo in the bytes the
+    /// camera read gave.
+    CameraRead { mrz: &'a str, portrait: &'a [u8] },
 }
 
 pub struct Document {
@@ -42,6 +46,7 @@ impl Document {
         match id {
             IdSource::Chip { sod, dg1, dg2_hash } => Self::from_chip(sod, dg1, dg2_hash.clone()),
             IdSource::Aadhaar { signed_data, .. } => Self::from_aadhaar(signed_data),
+            IdSource::CameraRead { mrz, portrait } => Self::from_camera_read(mrz, portrait),
         }
     }
 
@@ -72,6 +77,20 @@ impl Document {
             private_nullifier: Some(parsed.private_nullifier()),
             dg1: parsed.dg1,
             dg2_hash: parsed.photo_hash,
+            e_content: vec![],
+            sod_signature_processed: vec![],
+        })
+    }
+
+    /// What the phone attests stands in the place of the photo hash a chip's SOD signs.
+    pub fn from_camera_read(mrz: &str, portrait: &[u8]) -> Result<Self, String> {
+        let dg1 = attested_id::dg1_from_mrz(mrz)?;
+        Ok(Document {
+            expiry: expiry_from_mrz(mrz)?,
+            mrz: mrz.to_string(),
+            private_nullifier: Some(attested_id::private_nullifier(&dg1)),
+            dg2_hash: attested_id::attested_digest(&dg1, &attested_id::portrait_hash(portrait)),
+            dg1,
             e_content: vec![],
             sod_signature_processed: vec![],
         })

@@ -3,7 +3,7 @@
 use crate::downloads::{post_json, Downloads};
 use crate::error::ZkPassportError;
 use crate::facematch::{self, FaceScan};
-use crate::id::IdData;
+use crate::id::{names_accepted_countries, IdData};
 use crate::platform::{CircuitToProve, ProgressListener, ProofProgress, Prover, ProverError};
 use crate::sdk::{ProofResult, Request};
 use base64::Engine;
@@ -14,13 +14,12 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zkpassport_core::disclosure::{get_facematch_circuit_inputs, get_sanctions_circuit_inputs};
+use zkpassport_core::disclosure::get_sanctions_circuit_inputs;
 use zkpassport_core::document::Document;
 use zkpassport_core::dsc::PackagedCertsMeta;
-use zkpassport_core::facematch::facematch_attestation_inputs;
 use zkpassport_core::input_gen::{generate_inputs, scope_hash, InputGenSalts, InputsRequest};
 use zkpassport_core::latest_roots::{latest_roots_request, parse_latest_roots, LatestRoots};
-use zkpassport_core::outer::{build_outer_request, Subproof};
+use zkpassport_core::outer::{build_attested_outer_request, build_outer_request, Subproof};
 use zkpassport_core::plan::{
     certificates_url, manifest_url_by_root, manifest_url_by_version, packaged_circuit_url, CircuitManifest,
 };
@@ -111,7 +110,7 @@ struct Proof {
     proof: String,
     vkey: Vec<u8>,
     vkey_hash: Option<String>,
-    /// What the proof shows, under the name the verifier reads. The base proofs have none.
+    /// What the proof shows, under the name the verifier reads. A chip's and an Aadhaar's base proofs have none.
     committed_inputs: Option<Value>,
 }
 
@@ -126,6 +125,9 @@ pub(crate) async fn prove(
         return Err(ZkPassportError::IdNotAccepted {
             reason: format!("the request accepts only {:?}", request.accepted_id_types),
         });
+    }
+    if matches!(id, IdData::CameraRead { mrz, .. } if !names_accepted_countries(mrz)) {
+        return Err(ZkPassportError::unsupported_id("an ID read by camera must name a listed issuer and nationality"));
     }
     let face_scan = match (request.needed_facematch(id), face_scan) {
         (Some(_), None) => return Err(ZkPassportError::invalid_request("this request needs a face scan for this ID")),
@@ -183,13 +185,24 @@ pub(crate) async fn prove(
     let disclosures = Vec::<Disclosure>::deserialize(&inputs["disclosures"]).map_err(ZkPassportError::registry)?;
 
     // The plan lists the base circuits first, then one per disclosure
-    let base_input_names: &[&str] = if id.is_aadhaar() { &["aadhaar_id"] } else { &["dsc", "id_data", "integrity"] };
-    let base_inputs = base_input_names.iter().map(|name| (inputs[*name].clone(), None));
+    let without_committed_inputs = |names: &[&str]| names.iter().map(|name| (inputs[*name].clone(), None)).collect();
+    let base_inputs: Vec<(Value, Option<Value>)> = match id {
+        IdData::Chip { .. } => without_committed_inputs(&["dsc", "id_data", "integrity"]),
+        IdData::Aadhaar { .. } => without_committed_inputs(&["aadhaar_id"]),
+        IdData::CameraRead { mrz, portrait } => {
+            let face_scan = face_scan.ok_or_else(|| ZkPassportError::invalid_request("this ID needs a face scan"))?;
+            let attested_id = facematch::attested_id_circuit(mrz, portrait, face_scan, &salts.disclosure)
+                .map_err(ZkPassportError::invalid_request)?;
+            let name = attested_id.name;
+            vec![(attested_id.inputs, Some(json!({ name: attested_id.committed_inputs })))]
+        }
+    };
+    let base_count = base_inputs.len();
     let disclosure_inputs = disclosures.into_iter().map(|disclosure| {
         let name = disclosure.name;
         (disclosure.inputs, Some(json!({ name: disclosure.committed_inputs })))
     });
-    let circuit_inputs: Vec<(Value, Option<Value>)> = base_inputs.chain(disclosure_inputs).collect();
+    let circuit_inputs: Vec<(Value, Option<Value>)> = base_inputs.into_iter().chain(disclosure_inputs).collect();
 
     progress.on_progress(ProofProgress::Downloading);
     try_join(
@@ -202,7 +215,8 @@ pub(crate) async fn prove(
     let total = plan.list.len() as u32;
     for ((circuit, (inputs, committed_inputs)), number) in plan.list.iter().zip(circuit_inputs).zip(1..) {
         progress.on_progress(ProofProgress::Proving { number, total });
-        proofs.push(prove_on_phone(platform, circuit, &inputs, committed_inputs).await?);
+        let rejection = if number as usize <= base_count { Rejection::OfTheId } else { Rejection::OfTheRequest };
+        proofs.push(prove_on_phone(platform, circuit, &inputs, committed_inputs, rejection).await?);
     }
 
     let document = Document::resolve(&id.source()).map_err(ZkPassportError::unsupported_id)?;
@@ -238,38 +252,40 @@ pub(crate) async fn prove(
         let circuit = manifest_circuit(circuit_variant("exclusion_check_sanctions"))?;
         let circuit_name = &circuit.name;
         let committed_inputs = json!({ circuit_name: { "rootHash": sanctions_inputs["root"], "isStrict": is_strict } });
-        proofs.push(prove_on_phone(platform, &circuit, &sanctions_inputs, Some(committed_inputs)).await?);
+        let proof =
+            prove_on_phone(platform, &circuit, &sanctions_inputs, Some(committed_inputs), Rejection::OfTheRequest)
+                .await?;
+        proofs.push(proof);
     }
 
-    if let Some(face_scan) = face_scan {
+    if let Some(face_scan) = face_scan.filter(|_| request.proves_facematch(id)) {
         progress.on_progress(ProofProgress::MatchingFace);
-        let facematch_inputs = get_facematch_circuit_inputs(
-            &document.disclosure_input(false),
-            &salts.disclosure,
-            &no_nullifier_secret,
-            &service_scope,
-            &service_subscope,
-            proof_time,
-            &face_scan.attestation,
-            &face_scan.client_data,
+        let facematch = facematch::circuit(
+            face_scan,
+            &facematch::ProofContext {
+                disclosure_input: &document.disclosure_input(false),
+                salts: &salts.disclosure,
+                nullifier_secret: &no_nullifier_secret,
+                service_scope: &service_scope,
+                service_subscope: &service_subscope,
+                proof_time,
+            },
         )
         .map_err(ZkPassportError::invalid_request)?;
-        let attestation = facematch_attestation_inputs(&face_scan.attestation, &face_scan.client_data)
-            .map_err(ZkPassportError::invalid_request)?;
         // The circuit is too big for a phone, so our cloud prover makes this proof
-        let circuit = manifest_circuit(circuit_variant("facematch_ios"))?;
+        let circuit = manifest_circuit(circuit_variant(&facematch.name))?;
         let job = CloudJob {
             circuit_name: &circuit.name,
             circuit_url: &circuit.url,
             circuit_registry_root: &manifest.root,
-            inputs: &facematch_inputs,
+            inputs: &facematch.inputs,
             recursive: request.mode.is_compressed(),
             evm: false,
         };
         let mut proof = prove_in_cloud(platform, job).await?;
         // The verifier reads these under a fixed name, not under the circuit's
         let committed_name = circuit_variant("facematch");
-        proof.committed_inputs = Some(json!({ committed_name: facematch::committed_inputs(&attestation) }));
+        proof.committed_inputs = Some(json!({ committed_name: facematch.committed_inputs }));
         proofs.push(proof);
     }
 
@@ -279,7 +295,13 @@ pub(crate) async fn prove(
             .iter()
             .map(|proof| Subproof { name: &proof.circuit_name, proof: &proof.proof, vkey: &proof.vkey })
             .collect();
-        let outer = build_outer_request(&subproofs, &manifest, evm, chain_id).map_err(ZkPassportError::registry)?;
+        let outer = match id {
+            IdData::CameraRead { .. } => {
+                build_attested_outer_request(&subproofs, &manifest, evm, chain_id, &roots.certificates)
+            }
+            IdData::Chip { .. } | IdData::Aadhaar { .. } => build_outer_request(&subproofs, &manifest, evm, chain_id),
+        }
+        .map_err(ZkPassportError::registry)?;
         let job = CloudJob {
             circuit_name: &outer.circuit_name,
             circuit_url: &outer.outer_circuit_url,
@@ -365,17 +387,26 @@ async fn circuit_manifest(
     read(&platform.downloads.registry_file(&manifest_url_by_version(chain_id, CIRCUIT_VERSION)).await?)
 }
 
+/// What it means when a circuit refuses its inputs.
+#[derive(Clone, Copy)]
+enum Rejection {
+    /// A base circuit: the ID's data does not hold.
+    OfTheId,
+    /// The ID does not meet what the request asks.
+    OfTheRequest,
+}
+
 async fn prove_on_phone(
     platform: &Platform,
     circuit: &PlannedCircuit,
     inputs: &Value,
     committed_inputs: Option<Value>,
+    rejection: Rejection,
 ) -> Result<Proof, ZkPassportError> {
     let packaged_circuit = platform.downloads.registry_file(&circuit.url).await?;
     let PackagedCircuit { vkey, vkey_hash } =
         serde_json::from_slice(&packaged_circuit).map_err(ZkPassportError::registry)?;
     let vkey = base64::engine::general_purpose::STANDARD.decode(vkey).map_err(ZkPassportError::registry)?;
-    let is_base_circuit = committed_inputs.is_none();
     let proof = platform
         .prover
         .prove(CircuitToProve {
@@ -386,12 +417,16 @@ async fn prove_on_phone(
             vkey: vkey.clone(),
         })
         .await
-        .map_err(|error| match error {
-            ProverError::InputsRejected { .. } if is_base_circuit => {
+        .map_err(|error| match (error, rejection) {
+            (ProverError::InputsRejected { .. }, Rejection::OfTheId) => {
                 ZkPassportError::unsupported_id(format!("{} rejected the ID's data", circuit.name))
             }
-            ProverError::InputsRejected { .. } => ZkPassportError::RequirementsNotMet { circuit: circuit.name.clone() },
-            ProverError::Failed { reason } => ZkPassportError::Prover { reason: format!("{}: {reason}", circuit.name) },
+            (ProverError::InputsRejected { .. }, Rejection::OfTheRequest) => {
+                ZkPassportError::RequirementsNotMet { circuit: circuit.name.clone() }
+            }
+            (ProverError::Failed { reason }, _) => {
+                ZkPassportError::Prover { reason: format!("{}: {reason}", circuit.name) }
+            }
         })?;
     // The first 4 bytes hold the number of public inputs, which the verifier does not read
     let proof = proof.get(4..).ok_or_else(|| ZkPassportError::Prover {

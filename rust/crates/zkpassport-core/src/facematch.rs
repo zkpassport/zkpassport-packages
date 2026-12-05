@@ -269,7 +269,7 @@ fn take_uint(data: &[u8], pos: usize, n: usize) -> Result<(u64, usize), String> 
 // ===== Certificate parsing (reuses der.rs) =====
 
 /// `getTbsBytes`: the exact TBSCertificate TLV (tag+len+content) from a cert DER.
-fn tbs_bytes(cert_der: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn tbs_bytes(cert_der: &[u8]) -> Result<Vec<u8>, String> {
     let cert = Reader::new(cert_der).read()?;
     cert.expect_tag(0x30, "certificate")?;
     let tbs = cert
@@ -294,7 +294,7 @@ fn p384_pubkey_coords(cert_der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
 }
 
 /// subjectPublicKey BIT STRING bytes (after the unused-bits octet).
-fn subject_public_key_bits(cert_der: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn subject_public_key_bits(cert_der: &[u8]) -> Result<Vec<u8>, String> {
     let cert = Reader::new(cert_der).read()?;
     let tbs = child(&cert, 0, "tbsCertificate")?;
     // TBS children: version?[0], serial, sigAlg, issuer, validity, subject, spki, ...
@@ -336,7 +336,7 @@ fn cert_signature_rs(cert_der: &[u8]) -> Result<Vec<u8>, String> {
 
 /// `getECDSASignatureBytes`: parse SEQUENCE{r,s}, strip one leading zero, left-pad
 /// to the curve byte size, then low-s canonicalize via `process_ecdsa_signature`.
-fn ecdsa_signature_bytes(sig_der: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn ecdsa_signature_bytes(sig_der: &[u8]) -> Result<Vec<u8>, String> {
     let seq = Reader::new(sig_der).read()?;
     seq.expect_tag(0x30, "ECDSA-Sig-Value")?;
     let parts = seq.children()?;
@@ -450,7 +450,7 @@ fn extract_app_id(ext_value: &[u8]) -> Result<String, String> {
 
 /// `parseAttestationClientData(...).attestationData.faceMatch.mode`.
 /// client_data = SEQUENCE { version, appVersion, attestationType, faceMatch [1] SEQ { mode ENUM, ... } }
-fn facematch_mode_from_client_data(client_data: &[u8]) -> Result<u8, String> {
+pub(crate) fn facematch_mode_from_client_data(client_data: &[u8]) -> Result<u8, String> {
     let outer = Reader::new(client_data).read()?;
     outer.expect_tag(0x30, "ZKPassportAppAttest")?;
     let face_match = outer
@@ -486,7 +486,7 @@ pub fn app_id_hash(app_id: &str) -> Vec<u8> {
     left_pad_with_zeros(&pack_and_hash_poseidon2(app_id.as_bytes()), 32)
 }
 
-fn child<'a>(tlv: &Tlv<'a>, idx: usize, what: &str) -> Result<Tlv<'a>, String> {
+pub(crate) fn child<'a>(tlv: &Tlv<'a>, idx: usize, what: &str) -> Result<Tlv<'a>, String> {
     tlv.children()?
         .into_iter()
         .nth(idx)
@@ -548,9 +548,20 @@ fn der_int_content(v: i64) -> Vec<u8> {
     bytes
 }
 
+/// What a phone's attestation is for: `attestationType` of the client data.
+#[derive(Clone, Copy)]
+pub enum AttestationType {
+    /// A face matched against the photo a chip signed.
+    FaceMatch = 1,
+    /// An ID read by camera, with a face matched against its photo. `dg2Hash` holds
+    /// `attested_id::attested_digest` in the place of the chip's photo hash.
+    AttestedId = 2,
+}
+
 /// Build the ZKPassportAppAttest DER `client_data`.
 /// `cosine`/`threshold` are the CosineScore integers (cosine × 10^8).
 pub fn build_facematch_client_data(
+    attestation_type: AttestationType,
     app_version: &str,
     mode: u8,
     dg2_hash_digest: &[u8],
@@ -576,10 +587,10 @@ pub fn build_facematch_client_data(
     }
     let att_data = tlv_bytes(0xa1, &tlv_bytes(0x30, &fm)); // attestationData [1] EXPLICIT FaceMatch
 
-    // ZKPassportAppAttest { version=1, appVersion, attestationType=faceMatch(1), attestationData }
+    // ZKPassportAppAttest { version=1, appVersion, attestationType, attestationData }
     let mut top = tlv_bytes(0x02, &der_int_content(1));
     top.extend_from_slice(&tlv_bytes(0x0c, app_version.as_bytes()));
-    top.extend_from_slice(&tlv_bytes(0x0a, &der_int_content(1)));
+    top.extend_from_slice(&tlv_bytes(0x0a, &der_int_content(attestation_type as i64)));
     top.extend_from_slice(&att_data);
     Ok(tlv_bytes(0x30, &top))
 }
@@ -595,6 +606,7 @@ pub struct FacematchClientData {
 /// The `client_data` of a face match and the hash of it that App Attest signs.
 /// `cosine`/`threshold` are the scores × 10^8.
 pub fn facematch_client_data(
+    attestation_type: AttestationType,
     app_version: &str,
     mode: u8,
     dg2_hash: &[u8],
@@ -603,8 +615,15 @@ pub fn facematch_client_data(
     threshold: Option<i64>,
 ) -> Result<FacematchClientData, String> {
     let dg2_faceprint_hash = hash_faceprint_poseidon2(dg2_faceprint)?;
-    let client_data =
-        build_facematch_client_data(app_version, mode, dg2_hash, &dg2_faceprint_hash, cosine, threshold)?;
+    let client_data = build_facematch_client_data(
+        attestation_type,
+        app_version,
+        mode,
+        dg2_hash,
+        &dg2_faceprint_hash,
+        cosine,
+        threshold,
+    )?;
     // App Attest signs this hash and the circuit rebuilds it with 32 bytes, so a leading zero byte must stay
     let client_data_hash = left_pad_with_zeros(&pack_and_hash_poseidon2(&client_data), 32);
     Ok(FacematchClientData { client_data, client_data_hash, dg2_faceprint_hash })
@@ -634,7 +653,12 @@ mod tests {
 
     #[test]
     fn app_id_hash_matches_the_hashes_verifiers_pin() {
-        // ZKPASSPORT_IOS_APP_ID_HASH and ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH in @zkpassport/sdk
+        // ZKPASSPORT_IOS_APP_ID_HASH, ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH and ZKPASSPORT_ANDROID_APP_ID_HASH in
+        // @zkpassport/sdk
+        assert_eq!(
+            hex::encode(app_id_hash("app.zkpassport.zkpassport")),
+            "24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d"
+        );
         assert_eq!(
             hex::encode(app_id_hash("YL5MS3Z639.app.zkpassport.zkpassport")),
             "1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b"
@@ -724,6 +748,7 @@ mod tests {
         let faceprint =
             hex::decode("2a3c2e746feb933a346bc4ee749830524d4ae5e952ef6a5d0a78f0fe28300a16").unwrap();
         let cd = build_facematch_client_data(
+            AttestationType::FaceMatch,
             "1.2.3",
             1,
             &digest,
@@ -733,6 +758,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hex::encode(&cd), CLIENT_DATA, "serialized client_data");
+
+        let for_camera_read = build_facematch_client_data(
+            AttestationType::AttestedId,
+            "1.2.3",
+            1,
+            &digest,
+            &faceprint,
+            87321021,
+            Some(75000000),
+        )
+        .unwrap();
+        // Only the type differs: it follows the 5-character app version
+        let mut expected = cd.clone();
+        expected[14] = 2;
+        assert_eq!(for_camera_read, expected);
     }
 
     #[test]

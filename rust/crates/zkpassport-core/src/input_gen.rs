@@ -4,11 +4,12 @@
 //! Composes the ported builders exactly as the TS ProofService pipeline does.
 
 use crate::aadhaar;
+use crate::attested_id;
 use crate::bytes::right_pad_with_zeros;
 use crate::commitments::IntegrityToDisclosureSalts;
 use crate::curves;
 use crate::disclosure::DisclosureInput;
-use crate::document::{sod_dg2_hash, IdSource};
+use crate::document::{sod_dg2_hash, Document, IdSource};
 use crate::dsc::{get_dsc_circuit_inputs, DscInput, PackagedCertsMeta};
 use crate::id_data::{get_id_data_circuit_inputs, DscPublicKey, IdDataInput};
 use crate::integrity::{get_integrity_check_circuit_inputs, IntegrityInputData, DG1_INPUT_SIZE};
@@ -440,6 +441,7 @@ pub fn generate_inputs(request: &InputsRequest, salts: &InputGenSalts) -> Result
     match &request.id {
         IdSource::Chip { sod, dg1, dg2_hash } => chip_inputs(request, salts, sod, dg1, dg2_hash.as_deref()),
         IdSource::Aadhaar { signed_data, signature } => aadhaar_inputs(request, salts, signed_data, signature),
+        IdSource::CameraRead { mrz, portrait } => camera_read_inputs(request, salts, mrz, portrait),
     }
 }
 
@@ -546,5 +548,33 @@ fn aadhaar_inputs(
     };
     result["circuits"] = circuits;
     result["base_circuits"] = json!({ AADHAAR_CIRCUIT_NAME: AADHAAR_CIRCUIT_NAME });
+    Ok(result)
+}
+
+/// The inputs of an ID read by camera: the disclosure circuits on the commitment of one `attested_id`
+/// base proof. That proof's own inputs need the phone's attestation (`attested_id::attested_id_inputs`).
+fn camera_read_inputs(request: &InputsRequest, salts: &InputGenSalts, mrz: &str, portrait: &[u8]) -> Result<Value, String> {
+    let document = Document::from_camera_read(mrz, portrait)?;
+    let mut result = disclosure_outputs(
+        request.query,
+        &document.disclosure_input(request.hide_nullifier),
+        &salts.disclosure,
+        &request.nullifier_secret,
+        &scope_hash(request.service_scope),
+        &scope_hash(request.service_subscope),
+        request.current_date_timestamp,
+        request.evm,
+    )?;
+    let base_circuit = attested_id::circuit_name(request.evm);
+    let mut circuit_names = vec![base_circuit.as_str()];
+    if let Some(disclosures) = result["disclosures"].as_array() {
+        circuit_names.extend(disclosures.iter().filter_map(|d| d["name"].as_str()));
+    }
+    let circuits = match request.manifest {
+        Some(manifest) => plan_for_names(manifest, &circuit_names, request.chain_id)?,
+        None => json!({ "list": circuit_names }),
+    };
+    result["circuits"] = circuits;
+    result["base_circuits"] = json!({ "attested_id": base_circuit });
     Ok(result)
 }

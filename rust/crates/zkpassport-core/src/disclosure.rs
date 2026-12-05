@@ -14,7 +14,7 @@ use crate::commitments::{
 };
 use crate::integrity::{DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE};
 use num_bigint::BigUint;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// Seconds between 1900-01-01 and the Unix epoch (birthdate circuit offset).
 pub const SECONDS_1900_TO_1970: i64 = 2_208_988_800;
@@ -678,6 +678,45 @@ pub fn get_facematch_circuit_inputs(
     attestation: &[u8],
     client_data: &[u8],
 ) -> Result<Value, String> {
+    let mut obj = facematch_id_inputs(
+        input, salts, nullifier_secret, service_scope, service_subscope, current_date_timestamp,
+    )?;
+    let att = crate::facematch::facematch_attestation_inputs(attestation, client_data)?;
+    if let Value::Object(m) = &mut obj {
+        m.extend(app_attest_inputs(&att));
+    }
+    insert(&mut obj, "facematch_mode", json!(att.facematch_mode));
+    Ok(obj)
+}
+
+/// The App Attest part of a circuit's inputs, zero-padded to the circuits' sizes: the same for
+/// `facematch_ios` and `attested_id_ios`. Mirrors `parseAppleAttestationInputs` (TS).
+pub(crate) fn app_attest_inputs(att: &crate::facematch::FacematchAttestationInputs) -> Map<String, Value> {
+    let environment: u8 = if att.environment == "production" { 1 } else { 0 };
+    let mut inputs = Map::new();
+    inputs.insert("root_key".into(), json!(att.root_key));
+    inputs.insert("intermediate_key".into(), json!(att.intermediate_key));
+    inputs.insert("intermediate_tbs".into(), json!(right_pad_with_zeros(&att.intermediate_tbs, FM_INTERMEDIATE_TBS_LEN)));
+    inputs.insert("intermediate_sig".into(), json!(att.intermediate_sig));
+    inputs.insert("credential_tbs".into(), json!(right_pad_with_zeros(&att.credential_tbs, FM_CREDENTIAL_TBS_MAX_LEN)));
+    inputs.insert("credential_sig".into(), json!(att.credential_sig));
+    inputs.insert("auth_data".into(), json!(right_pad_with_zeros(&att.auth_data, FM_AUTH_DATA_MAX_LEN)));
+    inputs.insert("client_data".into(), json!(right_pad_with_zeros(&att.client_data, FM_CLIENT_DATA_MAX_LEN)));
+    inputs.insert("environment".into(), json!(environment));
+    inputs.insert("app_id".into(), json!(right_pad_with_zeros(att.app_id.as_bytes(), FM_APP_ID_MAX_LEN)));
+    inputs
+}
+
+/// The part of the face match circuit inputs that comes from the ID, the same on iPhone and
+/// Android. Mirrors `getFacematchCircuitInputs` (TS).
+pub fn facematch_id_inputs(
+    input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    nullifier_secret: &BigUint,
+    service_scope: &BigUint,
+    service_subscope: &BigUint,
+    current_date_timestamp: u64,
+) -> Result<Value, String> {
     let base = DisclosureBase::compute(input, salts)?;
     let mut obj = base_object(
         &base, input, salts, nullifier_secret, service_scope, service_subscope,
@@ -700,18 +739,5 @@ pub fn get_facematch_circuit_inputs(
         json!("0x0"),
         salted_value_hash_scalar(&salts.private_nullifier_salt, &base.private_nullifier),
     ));
-    let att = crate::facematch::facematch_attestation_inputs(attestation, client_data)?;
-    let environment: u8 = if att.environment == "production" { 1 } else { 0 };
-    insert(&mut obj, "root_key", json!(att.root_key));
-    insert(&mut obj, "intermediate_key", json!(att.intermediate_key));
-    insert(&mut obj, "intermediate_tbs", json!(right_pad_with_zeros(&att.intermediate_tbs, FM_INTERMEDIATE_TBS_LEN)));
-    insert(&mut obj, "intermediate_sig", json!(att.intermediate_sig));
-    insert(&mut obj, "credential_tbs", json!(right_pad_with_zeros(&att.credential_tbs, FM_CREDENTIAL_TBS_MAX_LEN)));
-    insert(&mut obj, "credential_sig", json!(att.credential_sig));
-    insert(&mut obj, "auth_data", json!(right_pad_with_zeros(&att.auth_data, FM_AUTH_DATA_MAX_LEN)));
-    insert(&mut obj, "client_data", json!(right_pad_with_zeros(&att.client_data, FM_CLIENT_DATA_MAX_LEN)));
-    insert(&mut obj, "environment", json!(environment));
-    insert(&mut obj, "app_id", json!(right_pad_with_zeros(att.app_id.as_bytes(), FM_APP_ID_MAX_LEN)));
-    insert(&mut obj, "facematch_mode", json!(att.facematch_mode));
     Ok(obj)
 }

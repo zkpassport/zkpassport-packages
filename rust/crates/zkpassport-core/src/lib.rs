@@ -13,6 +13,7 @@
 //! module is fully ported and proof-tested end-to-end.
 
 pub mod aadhaar;
+pub mod attested_id;
 pub mod barrett;
 pub mod bytes;
 pub mod commitments;
@@ -22,6 +23,7 @@ pub mod der;
 pub mod disclosure;
 pub mod document;
 pub mod facematch;
+pub mod facematch_android;
 pub mod dsc;
 pub mod id_data;
 pub mod input_gen;

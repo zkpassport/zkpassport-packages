@@ -15,6 +15,7 @@ mod flow;
 mod id;
 mod mrz;
 mod platform;
+mod policy;
 mod query;
 mod sdk;
 
@@ -22,7 +23,7 @@ pub use aadhaar_qr::{parse_aadhaar_qr, AadhaarQr};
 pub use consent::{BoundValue, Consent, ConsentCheck};
 pub use error::ZkPassportError;
 pub use facematch::{facematch_client_data, FaceScan, FacematchClientData, FacematchResult};
-pub use id::{IdData, IdType};
+pub use id::{camera_read_names_accepted_countries, IdData, IdType};
 pub use mrz::{
     alternative_document_numbers, chip_access_key, document_number_shape, scan_from_typed_details, typed_details,
     MrzReader, MrzScan, TypedDetails,

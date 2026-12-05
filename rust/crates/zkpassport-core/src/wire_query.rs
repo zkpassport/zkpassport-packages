@@ -63,10 +63,41 @@ pub fn to_wire_query(query: &Value, bind: Option<&Value>) -> Result<Value, Strin
         }
         _ => {}
     }
+    with_bind_and_document_type(wire, bind)
+}
+
+/// A dashboard policy's query with a request's bind. A policy stores its query in the wire form already. A
+/// `bind` of its own is dropped, as in the JavaScript SDK. A condition the SDKs cannot prove or show on their
+/// consent screen is refused.
+pub fn policy_wire_query(policy_query: &Value, bind: Option<&Value>) -> Result<Value, String> {
+    let conditions = policy_query.as_object().ok_or("the policy has no query")?;
+    let mut wire = Map::new();
+    for (key, value) in conditions {
+        let known_operators: &[&str] = match key.as_str() {
+            "bind" => continue,
+            _ if value.is_null() => continue,
+            "sanctions" => &["countries", "lists", "strict"],
+            "facematch" => &["mode"],
+            "age" => &["gte", "lte"],
+            key if DATE_BOUNDS.contains(&key) => &["gte", "lte", "disclose"],
+            key if COUNTRY_SETS.contains(&key) => &["in", "out", "disclose"],
+            key if DISCLOSE_ONLY.contains(&key) => &["disclose"],
+            _ => return Err(format!("the policy checks \"{key}\", which this SDK cannot prove")),
+        };
+        let operators = value.as_object().ok_or_else(|| format!("the policy's \"{key}\" is not an object"))?;
+        if let Some(operator) = operators.keys().find(|operator| !known_operators.contains(&operator.as_str())) {
+            return Err(format!("the policy uses \"{key}.{operator}\", which this SDK cannot prove"));
+        }
+        wire.insert(key.clone(), value.clone());
+    }
+    with_bind_and_document_type(wire, bind)
+}
+
+/// The last steps of `withDocumentType` and the bind, shared by both kinds of request.
+fn with_bind_and_document_type(mut wire: Map<String, Value>, bind: Option<&Value>) -> Result<Value, String> {
     if let Some(bind) = bind.filter(|b| !b.is_null()) {
         insert_if_any(&mut wire, "bind", wire_bind(bind)?);
     }
-
     let needs_document_type = NEEDS_DOCUMENT_TYPE.iter().any(|key| wire.get(*key).is_some_and(discloses));
     if needs_document_type && !wire.get("document_type").is_some_and(discloses) {
         wire.insert("document_type".into(), json!({ "disclose": true }));
@@ -177,6 +208,35 @@ mod tests {
             wire(json!({ "document_type": { "disclose": true } })),
             json!({ "document_type": { "disclose": true } })
         );
+    }
+
+    #[test]
+    fn a_policy_query_keeps_its_conditions_and_takes_the_request_bind() {
+        let policy = json!({
+            "age": { "gte": 18 },
+            "nationality": { "in": ["CZE", "SVK"] },
+            "sanctions": { "countries": "all", "lists": "all", "strict": true },
+            "bind": { "custom_data": "from the policy" },
+        });
+        let bind = json!({ "data": "nonce" });
+
+        assert_eq!(
+            policy_wire_query(&policy, Some(&bind)).unwrap(),
+            json!({
+                "age": { "gte": 18 },
+                "nationality": { "in": ["CZE", "SVK"] },
+                "sanctions": { "countries": "all", "lists": "all", "strict": true },
+                "bind": { "custom_data": "nonce" },
+            })
+        );
+    }
+
+    #[test]
+    fn a_policy_condition_the_consent_screen_cannot_show_is_refused() {
+        // One accepted country (`eq`) needs the field disclosed, which the core does not do yet
+        let error = policy_wire_query(&json!({ "nationality": { "eq": "CZE" } }), None).unwrap_err();
+
+        assert!(error.contains("nationality.eq"), "{error}");
     }
 
     #[test]

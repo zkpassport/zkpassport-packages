@@ -56,7 +56,10 @@ fn test_aadhaar() -> (IdData, Value) {
 
 fn app_attest_face_scan() -> FaceScan {
     let recorded = fixture("../zkpassport-core/tests/fixtures/facematch-attestation.json");
-    FaceScan { attestation: from_base64(&recorded["attestation"]), client_data: from_base64(&recorded["client_data"]) }
+    FaceScan::AppAttest {
+        attestation: from_base64(&recorded["attestation"]),
+        client_data: from_base64(&recorded["client_data"]),
+    }
 }
 
 fn age_18_or_older() -> Query {
@@ -104,6 +107,11 @@ impl FakeServers {
             return Some(vec![0; last_byte + 1]);
         } else if url.contains("sanctions.zkpassport.id") {
             sanctions_tree()["serialized_tree"].clone()
+        } else if url.contains("dashboard-api.zkpassport.id") {
+            json!({
+                "project": { "domain": "client.example" },
+                "policies": [{ "id": "signup", "purpose": "Open an account", "query": { "age": { "gte": 18 } } }],
+            })
         } else if url.contains("cloud-prover.zkpassport.id") {
             json!({ "proof": format!("0x{}", "ab".repeat(64)), "public_inputs": format!("0x{}", "cd".repeat(256)) })
         } else {
@@ -362,6 +370,33 @@ fn an_aadhaar_is_proved_with_one_base_proof_and_always_a_face_match() {
 }
 
 #[test]
+fn a_policy_request_proves_the_dashboard_policy_under_its_id() {
+    let phone = Phone::new(Setup::default());
+    let service = || Service {
+        scope: String::new(),
+        dev_mode: false,
+        unique_identifier_type: UniqueIdentifierType::NonSalted,
+        allowed_verification_methods: vec![],
+        validity: None,
+    };
+    let policy_request =
+        |id: &str| futures_executor::block_on(phone.zk_passport.create_policy_request(id.into(), service(), None, None, None));
+
+    let by_policy = policy_request("signup").unwrap();
+    phone.prove(&by_policy, test_passport(), None).unwrap();
+    // The same query with the scope "signup", built in the app
+    phone.prove(&phone.request(age_18_or_older(), None), test_passport(), None).unwrap();
+
+    assert_eq!(by_policy.consent().purpose.as_deref(), Some("Open an account"));
+    let proved = phone.prover.proved.lock().unwrap();
+    let scopes: Vec<&Value> =
+        proved.iter().filter(|(name, _)| name == "compare_age").map(|(_, inputs)| &inputs["service_scope"]).collect();
+    assert_eq!(scopes.len(), 2);
+    assert_eq!(scopes[0], scopes[1]);
+    assert!(matches!(policy_request("no-such-policy"), Err(ZkPassportError::InvalidRequest { .. })));
+}
+
+#[test]
 fn a_patch_release_of_the_circuits_is_used_and_a_bigger_release_is_not() {
     let version_proved_with = |newest_circuit_version| {
         let phone = Phone::new(Setup { newest_circuit_version: Some(newest_circuit_version), ..Default::default() });
@@ -406,9 +441,69 @@ fn only_the_id_types_the_service_accepts_are_offered_and_proved() {
         Err(ZkPassportError::IdNotAccepted { .. })
     ));
     assert!(matches!(
-        create(vec![AllowedVerificationMethod::DeviceAttested]),
+        create(vec![AllowedVerificationMethod::Jpki]),
         Err(ZkPassportError::InvalidRequest { .. })
     ));
+}
+
+#[test]
+fn an_id_read_by_camera_is_proved_with_the_phones_attestation_as_its_base_proof() {
+    let phone = Phone::new(Setup::default());
+    let create = |query| {
+        let service = Service {
+            scope: "signup".into(),
+            dev_mode: false,
+            unique_identifier_type: UniqueIdentifierType::NonSalted,
+            allowed_verification_methods: vec![AllowedVerificationMethod::DeviceAttested],
+            validity: None,
+        };
+        phone.zk_passport.create_request(query, service, None, None, None)
+    };
+    let request = create(age_18_or_older()).unwrap();
+    let id = IdData::CameraRead {
+        mrz: "P<FRADOE<<JANE<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<X12345678<FRA9002016F3004035<<<<<<<<<<<<<<04".into(),
+        portrait: b"portrait".to_vec(),
+    };
+
+    assert_eq!(request.accepted_id_types(), [IdType::CameraRead]);
+    assert_eq!(request.facematch_mode(id.clone()), Some(FacematchMode::Strict));
+    assert!(matches!(
+        create(Query { facematch: Some(FacematchMode::Regular), ..age_18_or_older() }),
+        Err(ZkPassportError::InvalidRequest { .. })
+    ));
+
+    let result = phone.prove(&request, id, Some(app_attest_face_scan())).unwrap();
+
+    assert_eq!(phone.circuits_proved_on_phone(), ["attested_id_ios", "compare_age"]);
+    assert_eq!(names(&result["proofs"]), ["attested_id_ios", "compare_age"]);
+    let attestation = &result["proofs"][0]["committedInputs"]["attested_id_ios"];
+    assert_eq!(attestation["appIdHash"].as_str().unwrap().len(), 66);
+    assert_eq!(attestation["integrityPubkeyHash"], "0x0");
+    // The parameters of the published attested_id_ios circuit (0.23.0), with the length of each byte array
+    let circuit_parameters = [
+        ("salted_dg1", None),
+        ("expiry_date_salt", None),
+        ("dg2_hash_salt", None),
+        ("private_nullifier_salt", None),
+        ("portrait_hash", Some(32)),
+        ("root_key", Some(96)),
+        ("intermediate_key", Some(96)),
+        ("intermediate_tbs", Some(500)),
+        ("intermediate_sig", Some(96)),
+        ("credential_tbs", Some(1000)),
+        ("credential_sig", Some(96)),
+        ("auth_data", Some(384)),
+        ("client_data", Some(169)),
+        ("environment", None),
+        ("app_id", Some(100)),
+    ];
+    let (_, base_inputs) = &phone.prover.proved.lock().unwrap()[0];
+    let base_inputs = base_inputs.as_object().unwrap();
+    assert_eq!(base_inputs.len(), circuit_parameters.len());
+    for (name, byte_count) in circuit_parameters {
+        assert_eq!(base_inputs[name].as_array().map(Vec::len), byte_count, "{name}");
+    }
+    assert_eq!(base_inputs["salted_dg1"]["value"].as_array().unwrap().len(), 95);
 }
 
 #[test]

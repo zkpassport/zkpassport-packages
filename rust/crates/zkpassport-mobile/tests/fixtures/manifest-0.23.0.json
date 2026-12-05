@@ -38,6 +38,10 @@
       "hash": "0x2755c9c56272f8fb6bb9bf86a418be3679deb75f79d6e0f9f262a2e0800889dd",
       "size": 412979
     },
+    "attested_id_ios": {
+      "hash": "0x20add99f7aadc81000336e6e26c75dbc4f790b3e0ad9a61956696bed3c5db72b",
+      "size": 729894
+    },
     "outer_evm_count_4": {
       "hash": "0x0345a25899029830ed562e47667bb6da8c07e5355e5a4d18d7b4a0507dd1b890",
       "size": 3014439

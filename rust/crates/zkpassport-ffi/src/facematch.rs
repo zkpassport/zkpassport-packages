@@ -3,7 +3,7 @@
 use base64::Engine;
 use serde::Deserialize;
 use zkpassport_core::document::sod_dg2_hash;
-use zkpassport_core::facematch::{app_id_hash, facematch_attestation_inputs, facematch_client_data};
+use zkpassport_core::facematch::{app_id_hash, facematch_attestation_inputs, facematch_client_data, AttestationType};
 use zkpassport_core::input_gen::hash_data_group;
 use zkpassport_core::sod::parse_sod;
 
@@ -58,8 +58,15 @@ struct ClientDataReq {
 pub fn facematch_client_data_json(req: &str) -> Result<serde_json::Value, String> {
     let r: ClientDataReq = serde_json::from_str(req).map_err(|e| e.to_string())?;
     let dg2_hash = resolve_dg2_hash(&r.dg2_hash, &r.sod, &r.dg2)?;
-    let data =
-        facematch_client_data(&r.app_version, r.mode, &dg2_hash, &r.dg2_faceprint, r.cosine, r.threshold)?;
+    let data = facematch_client_data(
+        AttestationType::FaceMatch,
+        &r.app_version,
+        r.mode,
+        &dg2_hash,
+        &r.dg2_faceprint,
+        r.cosine,
+        r.threshold,
+    )?;
     Ok(serde_json::json!({
         "clientData": hex::encode(&data.client_data),
         "clientDataHashB64": base64::engine::general_purpose::STANDARD.encode(&data.client_data_hash),

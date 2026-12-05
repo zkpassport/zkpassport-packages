@@ -213,11 +213,15 @@ impl TryFrom<u16> for AllowedVerificationMethod {
 }
 
 /// A whole request as JSON, with the field names of the JavaScript SDK's `createRequest`:
-/// `{ "query": {...}, "service": {...}, "bind": {...}, "purpose": "...", "mode": "fast" }`.
+/// `{ "query": {...}, "service": {...}, "bind": {...}, "purpose": "...", "mode": "fast" }`, or with
+/// `"policyId": "..."` in place of the query.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RequestJson {
-    pub query: Query,
+    pub query: Option<Query>,
+    /// A policy of the client's dashboard project, in place of the query.
+    #[serde(rename = "policyId")]
+    pub policy_id: Option<String>,
     pub service: Service,
     pub bind: Option<Bind>,
     pub purpose: Option<String>,
@@ -268,10 +272,22 @@ impl TryFrom<String> for CalendarDate {
 }
 
 impl FacematchMode {
-    fn wire_name(self) -> &'static str {
+    pub(crate) fn wire_name(self) -> &'static str {
         match self {
             FacematchMode::Strict => "strict",
             FacematchMode::Regular => "regular",
+        }
+    }
+
+    /// The face match a query in the wire form asks for.
+    pub(crate) fn of_wire_query(wire_query: &Value) -> Result<Option<Self>, ZkPassportError> {
+        match &wire_query["facematch"] {
+            Value::Null => Ok(None),
+            facematch => [Self::Strict, Self::Regular]
+                .into_iter()
+                .find(|mode| facematch["mode"] == mode.wire_name())
+                .map(Some)
+                .ok_or_else(|| ZkPassportError::invalid_request("facematch: the mode is not strict or regular")),
         }
     }
 
@@ -357,9 +373,17 @@ pub(crate) fn wire_query(query: &Query, bind: Option<&Bind>) -> Result<Value, Zk
         "sanctions": query.sanctions,
         "facematch": query.facematch.map(|mode| json!({ "mode": mode.wire_name() })),
     });
-    let public_bind =
-        bind.map(|bind| json!({ "account": bind.account, "chainId": bind.chain_id, "data": bind.data }));
-    to_wire_query(&public_query, public_bind.as_ref()).map_err(ZkPassportError::invalid_request)
+    to_wire_query(&public_query, public_bind(bind).as_ref()).map_err(ZkPassportError::invalid_request)
+}
+
+/// A dashboard policy's query with this request's bind, in the form the circuits are planned from.
+pub(crate) fn policy_wire_query(policy_query: &Value, bind: Option<&Bind>) -> Result<Value, ZkPassportError> {
+    zkpassport_core::wire_query::policy_wire_query(policy_query, public_bind(bind).as_ref())
+        .map_err(ZkPassportError::invalid_request)
+}
+
+fn public_bind(bind: Option<&Bind>) -> Option<Value> {
+    bind.map(|bind| json!({ "account": bind.account, "chainId": bind.chain_id, "data": bind.data }))
 }
 
 #[cfg(test)]
@@ -422,7 +446,7 @@ mod tests {
         }))
         .unwrap();
 
-        let wire = wire_query(&request.query, request.bind.as_ref()).unwrap();
+        let wire = wire_query(&request.query.unwrap(), request.bind.as_ref()).unwrap();
 
         assert_eq!(
             wire,
