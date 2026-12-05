@@ -10,6 +10,7 @@ mod consent;
 mod countries_gen;
 mod downloads;
 mod error;
+mod face_capture;
 mod facematch;
 mod flow;
 mod id;
@@ -22,6 +23,9 @@ mod sdk;
 pub use aadhaar_qr::{parse_aadhaar_qr, AadhaarQr};
 pub use consent::{BoundValue, Consent, ConsentCheck};
 pub use error::ZkPassportError;
+pub use face_capture::{
+    face_is_centered, face_is_close_enough, head_circle_part_count, FaceInFrame, HeadCircle, HeadCircleProgress, HeadPose,
+};
 pub use facematch::{facematch_client_data, FaceScan, FacematchClientData, FacematchResult};
 pub use id::{camera_read_names_accepted_countries, IdData, IdType};
 pub use mrz::{
