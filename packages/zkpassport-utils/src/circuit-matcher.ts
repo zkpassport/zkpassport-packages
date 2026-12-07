@@ -1651,13 +1651,13 @@ export async function getOprfAuthCircuitInputs(
   return {
     inputs: {
       ...(await getSaltedValuesForDisclosureCircuit(
-      passport,
-      idData,
-      privateNullifier,
-      salts,
-      false,
-      true,
-    )),
+        passport,
+        idData,
+        privateNullifier,
+        salts,
+        false,
+        true,
+      )),
       comm_in: commIn.toHex(),
       beta: `0x${beta.toString(16)}`,
     },
