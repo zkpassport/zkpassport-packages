@@ -463,8 +463,7 @@ fn roots_json(roots: zkpassport_core::latest_roots::LatestRoots) -> serde_json::
 }
 
 /// The request for an EVM chain's latest certificate, circuit and sanctions roots:
-/// `{url, body}` to POST as JSON, or `{error}`. Pass the reply to
-/// `zkpassport_parse_latest_roots`. Free with `zkpassport_free_string`.
+/// `{url, body}` to POST as JSON, or `{error}`. Free with `zkpassport_free_string`.
 #[no_mangle]
 pub extern "C" fn zkpassport_latest_roots_request(chain_id: u64) -> *mut c_char {
     let json = match zkpassport_core::latest_roots::latest_roots_request(chain_id) {
@@ -472,19 +471,6 @@ pub extern "C" fn zkpassport_latest_roots_request(chain_id: u64) -> *mut c_char 
         Err(e) => serde_json::json!({ "error": e }),
     };
     CString::new(json.to_string()).unwrap().into_raw()
-}
-
-/// Check the registry's reply to `zkpassport_latest_roots_request`.
-/// Response: `{certificates_root, circuits_root, sanctions_root}` or `{error}`.
-/// Free with `zkpassport_free_string`.
-///
-/// # Safety
-/// `reply_json` must be a valid NUL-terminated UTF-8 C string.
-#[no_mangle]
-pub unsafe extern "C" fn zkpassport_parse_latest_roots(reply_json: *const c_char) -> *mut c_char {
-    ffi_json(reply_json, |reply| {
-        Ok(roots_json(zkpassport_core::latest_roots::parse_latest_roots(reply)?))
-    })
 }
 
 /// Safe Rust entry point (same JSON contract as the C ABI).
@@ -920,26 +906,31 @@ mod tests {
     }
 
     #[test]
-    fn latest_roots_request_and_reply() {
+    fn latest_roots_steps_for_an_evm_chain() {
         let read_json = |out: *mut c_char| -> serde_json::Value {
             let json = unsafe { CStr::from_ptr(out) }.to_str().unwrap().to_string();
             unsafe { zkpassport_free_string(out) };
             serde_json::from_str(&json).unwrap()
         };
+        let step = |replies: &[String]| -> serde_json::Value {
+            let replies = CString::new(serde_json::json!(replies).to_string()).unwrap();
+            read_json(unsafe { zkpassport_latest_roots_step(1, replies.as_ptr()) })
+        };
         let certificates_root = format!("0x{}", "1".repeat(64));
         let circuits_root = format!("0x{}", "2".repeat(64));
         let sanctions_root = format!("0x{}", "3".repeat(64));
-
-        let request = read_json(zkpassport_latest_roots_request(1));
-        assert!(request["url"].is_string() && request["body"].is_string(), "{request}");
-
         let reply = serde_json::json!([
             { "id": 1, "result": certificates_root },
             { "id": 2, "result": circuits_root },
             { "id": 3, "result": sanctions_root },
         ]);
-        let reply = CString::new(reply.to_string()).unwrap();
-        let roots = read_json(unsafe { zkpassport_parse_latest_roots(reply.as_ptr()) });
+
+        let request = read_json(zkpassport_latest_roots_request(1));
+        let first = step(&[]);
+        let roots = step(&[reply.to_string()]);
+
+        assert!(request["url"].is_string() && request["body"].is_string(), "{request}");
+        assert_eq!(first, request);
         assert_eq!(roots["certificates_root"], certificates_root);
         assert_eq!(roots["circuits_root"], circuits_root);
         assert_eq!(roots["sanctions_root"], sanctions_root);
