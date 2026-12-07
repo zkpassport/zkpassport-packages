@@ -1584,14 +1584,14 @@ export async function getFacematchCircuitInputs(
 /**
  * The inputs of an address circuit that come from the ID and the request, for a document address
  * (tier 2): the ID's salted values and commitment, the address and the request. The device's
- * attestation over the address supplies the rest.
+ * attestation over the address supplies the rest. The private nullifier is hidden, so the proof
+ * carries no nullifier: the circuit cannot salt one, and another proof in the bundle carries it.
  */
 export async function getAddressCircuitInputs(
   passport: PassportViewModel,
   query: Query,
   salts: IntegrityToDisclosureSalts,
   address: CanonicalAddress,
-  nullifierSecret: bigint,
   serviceScope: bigint,
   serviceSubscope: bigint,
   currentDateTimestamp: number,
@@ -1610,7 +1610,14 @@ export async function getAddressCircuitInputs(
   const addressBytes = canonicalAddressBytes(address)
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      true,
+    )),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
     service_scope: `0x${serviceScope.toString(16)}`,
@@ -1620,7 +1627,7 @@ export async function getAddressCircuitInputs(
     country: [0, 0, 0],
     location: new Array(21).fill(0),
     request: getAddressRequestInput(query),
-    nullifier_secret: `0x${nullifierSecret.toString(16)}`,
+    nullifier_secret: "0x0",
   }
 }
 
@@ -1643,7 +1650,14 @@ export async function getOprfAuthCircuitInputs(
 
   return {
     inputs: {
-      ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+      ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      true,
+    )),
       comm_in: commIn.toHex(),
       beta: `0x${beta.toString(16)}`,
     },
