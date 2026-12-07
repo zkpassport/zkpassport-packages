@@ -1,12 +1,14 @@
 import type { VerificationMethod } from "../types/verification-method"
 
 /**
- * The address fields read from a document, before encoding. `regula` is the `Address` field of a
- * Regula document read; `aamva` is the address elements of a US or Canadian licence barcode.
+ * The address fields, before encoding. `regula` is the `Address` field of a Regula document read;
+ * `aamva` is the address elements of a US or Canadian licence barcode; `typed` is the lines the
+ * user entered for a self-declared address.
  */
 export type AddressEvidence =
   | { source: "regula"; address: string }
   | { source: "aamva"; dag: string; dah?: string; dai: string; daj: string; dak: string }
+  | { source: "typed"; lines: string[] }
 
 /** An address in the one form a proof commits to: NFC lines joined by "\n" */
 export interface CanonicalAddress {

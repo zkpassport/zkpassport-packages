@@ -38,6 +38,7 @@ import {
   getRSAPSSParams,
 } from "./cms/utils"
 import { getAddressRequestInput } from "./circuits/proof-of-address"
+import { type AddressLocation, getAddressLocationBytes } from "./proof-of-address/attestation"
 import { canonicalAddressBytes } from "./proof-of-address/encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./proof-of-address/types"
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
@@ -1582,10 +1583,11 @@ export async function getFacematchCircuitInputs(
  * This circuit proves the blinded OPRF query was derived from the committed DG2 hash.
  */
 /**
- * The inputs of an address circuit that come from the ID and the request, for a document address
- * (tier 2): the ID's salted values and commitment, the address and the request. The device's
- * attestation over the address supplies the rest. The private nullifier is hidden, so the proof
- * carries no nullifier: the circuit cannot salt one, and another proof in the bundle carries it.
+ * The inputs of an address circuit that come from the ID and the request: the ID's salted values
+ * and commitment, the address and the request, and for a self-declared address (tier 3) its country
+ * and location reading, which a document address leaves zero. The device's attestation over the
+ * address supplies the rest. The private nullifier is hidden, so the proof carries no nullifier:
+ * the circuit cannot salt one, and another proof in the bundle carries it.
  */
 export async function getAddressCircuitInputs(
   passport: PassportViewModel,
@@ -1595,6 +1597,7 @@ export async function getAddressCircuitInputs(
   serviceScope: bigint,
   serviceSubscope: bigint,
   currentDateTimestamp: number,
+  selfDeclared?: { country: Alpha3Code; location: AddressLocation },
 ) {
   const idData = await getIDDataInputs(passport)
   if (!idData) throw new Error("Error getting ID data inputs")
@@ -1624,8 +1627,8 @@ export async function getAddressCircuitInputs(
     service_subscope: `0x${serviceSubscope.toString(16)}`,
     address: Binary.from(addressBytes).padEnd(MAX_CANONICAL_ADDRESS_BYTES).toNumberArray(),
     address_len: addressBytes.length,
-    country: [0, 0, 0],
-    location: new Array(21).fill(0),
+    country: selfDeclared ? Array.from(new TextEncoder().encode(selfDeclared.country)) : [0, 0, 0],
+    location: Array.from(getAddressLocationBytes(selfDeclared?.location)),
     request: getAddressRequestInput(query),
     nullifier_secret: "0x0",
   }
