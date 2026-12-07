@@ -5,7 +5,7 @@
 //! @zkpassport/sdk (`src/public-input-checker.ts`). A cross-repo contract: keep them the same.
 //! Unlike `toWireQuery`, countries must be alpha-3 codes, not English names.
 
-use crate::disclosure::chain_name;
+use crate::network::chain_name;
 use serde_json::{json, Map, Value};
 
 const DATE_BOUNDS: [&str; 2] = ["birthdate", "expiry_date"];

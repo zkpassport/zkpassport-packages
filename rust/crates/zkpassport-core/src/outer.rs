@@ -432,7 +432,7 @@ fn outer_request(
     Ok(OuterRequest {
         circuit_registry_root: manifest.root.clone(),
         outer_circuit_hash: entry.hash.clone(),
-        outer_circuit_url: crate::plan::packaged_circuit_url(chain_id, &entry.hash),
+        outer_circuit_url: crate::plan::packaged_circuit_url(chain_id, &entry.hash)?,
         circuit_name,
         inputs,
     })

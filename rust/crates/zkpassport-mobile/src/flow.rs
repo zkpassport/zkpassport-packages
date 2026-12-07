@@ -139,7 +139,7 @@ pub(crate) async fn prove(
 
     progress.on_progress(ProofProgress::GettingReady);
     let roots = latest_roots(platform, chain_id).await?;
-    let certificates_url = certificates_url(chain_id, &roots.certificates);
+    let certificates_url = certificates_url(chain_id, &roots.certificates).map_err(ZkPassportError::registry)?;
     let (certificates_file, manifest) = try_join(
         platform.downloads.registry_file(&certificates_url),
         circuit_manifest(platform, chain_id, &roots.circuits),
@@ -236,7 +236,7 @@ pub(crate) async fn prove(
             .circuits
             .get(&name)
             .ok_or_else(|| ZkPassportError::registry(format!("the manifest has no {name}")))?;
-        Ok(PlannedCircuit { url: packaged_circuit_url(chain_id, &entry.hash), size: entry.size as u32, name })
+        Ok(PlannedCircuit { url: packaged_circuit_url(chain_id, &entry.hash).map_err(ZkPassportError::registry)?, size: entry.size as u32, name })
     };
     let circuit_variant = |name: &str| if evm { format!("{name}_evm") } else { name.to_string() };
 
@@ -386,14 +386,16 @@ async fn circuit_manifest(
 ) -> Result<CircuitManifest, ZkPassportError> {
     let read = |file: &[u8]| serde_json::from_slice::<CircuitManifest>(file).map_err(ZkPassportError::registry);
     let built_for_minor = CIRCUIT_VERSION.rsplit_once('.').map_or(CIRCUIT_VERSION, |(minor, _)| minor);
-    let newest = platform.downloads.registry_file(&manifest_url_by_root(chain_id, newest_circuits_root)).await;
+    let newest_url = manifest_url_by_root(chain_id, newest_circuits_root).map_err(ZkPassportError::registry)?;
+    let newest = platform.downloads.registry_file(&newest_url).await;
     if let Ok(newest) = newest.and_then(|file| read(&file)) {
         let is_patch_release = newest.version.strip_prefix(built_for_minor).is_some_and(|patch| patch.starts_with('.'));
         if is_patch_release {
             return Ok(newest);
         }
     }
-    read(&platform.downloads.registry_file(&manifest_url_by_version(chain_id, CIRCUIT_VERSION)).await?)
+    let built_for_url = manifest_url_by_version(chain_id, CIRCUIT_VERSION).map_err(ZkPassportError::registry)?;
+    read(&platform.downloads.registry_file(&built_for_url).await?)
 }
 
 /// What it means when a circuit refuses its inputs.

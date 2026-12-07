@@ -64,7 +64,7 @@ impl Downloads {
         if let Ok(tree) = fs::read(&path) {
             return Ok(tree);
         }
-        let tree = self.body(get(sanctions_tree_url(chain_id, root))).await?;
+        let tree = self.body(get(sanctions_tree_url(chain_id, root).map_err(ZkPassportError::registry)?)).await?;
         // A tree is about 36 MB and every registry root has its own, so only the newest is kept
         for file in fs::read_dir(&self.cache_folder).into_iter().flatten().flatten() {
             if file.file_name().to_string_lossy().starts_with(SANCTIONS_TREE_FILE_PREFIX) {

@@ -1,6 +1,7 @@
 {
   "name": "@zkpassport/utils",
   "version": "0.43.0-beta.0",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/zkpassport/zkpassport-packages",
