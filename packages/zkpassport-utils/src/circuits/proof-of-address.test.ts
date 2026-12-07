@@ -12,6 +12,7 @@ import {
   formatAddressCommittedInputs,
   getAddressEvmParameterCommitment,
   getAddressParameterCommitment,
+  getAddressRequestInput,
   parseAddressCommittedInputs,
   ProofType,
   ProofTypeLength,
@@ -181,6 +182,38 @@ describe("decoding address committed inputs", () => {
     const unknownLink = bytes.slice()
     unknownLink[5] = 3
     expect(() => decodeAddressCommittedInputs(unknownLink)).toThrow("Unknown address holder link")
+  })
+})
+
+describe("address request input", () => {
+  test("carries the country lists as the committed inputs do, the exclusion list sorted", () => {
+    const input = getAddressRequestInput({
+      address: { disclose: true },
+      address_country: { in: ["FRA", "DEU"], out: ["PRK", "IRN", "CUB"] },
+    })
+    const records = parseAddressCommittedInputs(formatAddressCommittedInputs(everything))
+
+    expect(input.disclose).toBe(true)
+    expect(input.include_countries).toBe(true)
+    expect(input.exclude_countries).toBe(true)
+    expect(input.country_inclusion).toEqual(
+      Array.from(records.get(AddressRecord.ADDRESS_COUNTRY_INCLUSION)!),
+    )
+    expect(input.country_exclusion).toEqual(
+      Array.from(records.get(AddressRecord.ADDRESS_COUNTRY_EXCLUSION)!),
+    )
+  })
+
+  test("leaves the flags off and the lists zero when the request asks for neither", () => {
+    const input = getAddressRequestInput({ address: {} })
+
+    expect(input).toEqual({
+      disclose: false,
+      include_countries: false,
+      country_inclusion: new Array(600).fill(0),
+      exclude_countries: false,
+      country_exclusion: new Array(600).fill(0),
+    })
   })
 })
 

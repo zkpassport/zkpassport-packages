@@ -37,6 +37,9 @@ import {
   getRSAInfo,
   getRSAPSSParams,
 } from "./cms/utils"
+import { getAddressRequestInput } from "./circuits/proof-of-address"
+import { canonicalAddressBytes } from "./proof-of-address/encode"
+import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./proof-of-address/types"
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
 import { countryCodeAlpha2ToAlpha3, normalizeCountryCode } from "./country/country"
 import { computeMerkleProof } from "./merkle-tree"
@@ -1578,6 +1581,49 @@ export async function getFacematchCircuitInputs(
  * Generate circuit inputs for the oprf_auth circuit.
  * This circuit proves the blinded OPRF query was derived from the committed DG2 hash.
  */
+/**
+ * The inputs of an address circuit that come from the ID and the request, for a document address
+ * (tier 2): the ID's salted values and commitment, the address and the request. The device's
+ * attestation over the address supplies the rest.
+ */
+export async function getAddressCircuitInputs(
+  passport: PassportViewModel,
+  query: Query,
+  salts: IntegrityToDisclosureSalts,
+  address: CanonicalAddress,
+  nullifierSecret: bigint,
+  serviceScope: bigint,
+  serviceSubscope: bigint,
+  currentDateTimestamp: number,
+) {
+  const idData = await getIDDataInputs(passport)
+  if (!idData) throw new Error("Error getting ID data inputs")
+  const privateNullifier = await getPrivateNullifier(passport, idData)
+  const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
+    salts,
+    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
+    passport.passportExpiry,
+    idData.dg2_hash_normalized,
+    idData.dg2_hash_type,
+    privateNullifier.toBigInt(),
+  )
+  const addressBytes = canonicalAddressBytes(address)
+
+  return {
+    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    current_date: currentDateTimestamp,
+    comm_in: commIn.toHex(),
+    service_scope: `0x${serviceScope.toString(16)}`,
+    service_subscope: `0x${serviceSubscope.toString(16)}`,
+    address: Binary.from(addressBytes).padEnd(MAX_CANONICAL_ADDRESS_BYTES).toNumberArray(),
+    address_len: addressBytes.length,
+    country: [0, 0, 0],
+    location: new Array(21).fill(0),
+    request: getAddressRequestInput(query),
+    nullifier_secret: `0x${nullifierSecret.toString(16)}`,
+  }
+}
+
 export async function getOprfAuthCircuitInputs(
   passport: PassportViewModel,
   salts: IntegrityToDisclosureSalts,

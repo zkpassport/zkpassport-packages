@@ -15,6 +15,7 @@ import {
   VerificationMethod,
   VerificationTier,
 } from "../types/verification-method"
+import type { Query } from "../types"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
 /**
@@ -87,8 +88,9 @@ export function formatAddressCommittedInputs(params: AddressParameters): Uint8Ar
     )
   }
   if (params.countryExclusion) {
-    const sorted = [...params.countryExclusion].sort()
-    records.push(record(AddressRecord.ADDRESS_COUNTRY_EXCLUSION, countryListBytes(sorted)))
+    records.push(
+      record(AddressRecord.ADDRESS_COUNTRY_EXCLUSION, exclusionListBytes(params.countryExclusion)),
+    )
   }
   const selfDeclared =
     getTierForVerificationMethod(params.verificationMethod) === VerificationTier.SELF_DECLARED
@@ -172,6 +174,31 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   }
 }
 
+/**
+ * The request as an address circuit takes it: whether to disclose, and each country list as a
+ * flag and its zero-padded bytes, the exclusion list sorted as the committed inputs carry it.
+ */
+export function getAddressRequestInput(query: Query): AddressRequestInput {
+  const inclusion = query.address_country?.in
+  const exclusion = query.address_country?.out
+  const empty = new Uint8Array(ADDRESS_COUNTRY_LIST_LENGTH * 3)
+  return {
+    disclose: query.address?.disclose === true,
+    include_countries: inclusion !== undefined,
+    country_inclusion: Array.from(inclusion ? countryListBytes(inclusion) : empty),
+    exclude_countries: exclusion !== undefined,
+    country_exclusion: Array.from(exclusion ? exclusionListBytes(exclusion) : empty),
+  }
+}
+
+export type AddressRequestInput = {
+  disclose: boolean
+  include_countries: boolean
+  country_inclusion: number[]
+  exclude_countries: boolean
+  country_exclusion: number[]
+}
+
 /** The parameter commitment of an address proof: Poseidon2 over the committed inputs, packed */
 export async function getAddressParameterCommitment(params: AddressParameters): Promise<bigint> {
   return poseidon2HashAsync([
@@ -250,6 +277,10 @@ function countryListBytes(countries: Alpha3Code[]): Uint8Array {
     bytes.set(new TextEncoder().encode(country), i * 3)
   })
   return bytes
+}
+
+function exclusionListBytes(countries: Alpha3Code[]): Uint8Array {
+  return countryListBytes([...countries].sort())
 }
 
 function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAnchors {
