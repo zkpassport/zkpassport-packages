@@ -155,6 +155,16 @@ pub(crate) async fn prove(
     let block_time = if evm { ethereum_block_time(platform).await } else { None };
     let proof_time = block_time.unwrap_or_else(phone_time);
     let no_nullifier_secret = BigUint::from(0u8);
+    // An ID read by camera has one base proof, of the phone's attestation, whose circuit depends on the phone
+    let attested_id = match id {
+        IdData::CameraRead { mrz, portrait } => {
+            let face_scan = face_scan.ok_or_else(|| ZkPassportError::invalid_request("this ID needs a face scan"))?;
+            let circuit = facematch::attested_id_circuit(mrz, portrait, face_scan, &salts.disclosure)
+                .map_err(ZkPassportError::invalid_request)?;
+            Some(circuit)
+        }
+        IdData::Chip { .. } | IdData::Aadhaar { .. } => None,
+    };
     let inputs = generate_inputs(
         &InputsRequest {
             id: id.source(),
@@ -170,6 +180,7 @@ pub(crate) async fn prove(
             cert_leaves: None,
             query: &request.wire_query,
             evm,
+            attested_id_circuit: attested_id.as_ref().map(|circuit| circuit.name.as_str()),
             nullifier_secret: no_nullifier_secret.clone(),
             hide_nullifier: request.hide_unique_identifier,
             service_scope: &request.domain,
@@ -189,11 +200,9 @@ pub(crate) async fn prove(
     let base_inputs: Vec<(Value, Option<Value>)> = match id {
         IdData::Chip { .. } => without_committed_inputs(&["dsc", "id_data", "integrity"]),
         IdData::Aadhaar { .. } => without_committed_inputs(&["aadhaar_id"]),
-        IdData::CameraRead { mrz, portrait } => {
-            let face_scan = face_scan.ok_or_else(|| ZkPassportError::invalid_request("this ID needs a face scan"))?;
-            let attested_id = facematch::attested_id_circuit(mrz, portrait, face_scan, &salts.disclosure)
-                .map_err(ZkPassportError::invalid_request)?;
-            let name = attested_id.name;
+        IdData::CameraRead { .. } => {
+            let attested_id = attested_id.expect("built above for an ID read by camera");
+            let name = attested_id.committed_name;
             vec![(attested_id.inputs, Some(json!({ name: attested_id.committed_inputs })))]
         }
     };
@@ -284,7 +293,7 @@ pub(crate) async fn prove(
         };
         let mut proof = prove_in_cloud(platform, job).await?;
         // The verifier reads these under a fixed name, not under the circuit's
-        let committed_name = circuit_variant("facematch");
+        let committed_name = circuit_variant(facematch.committed_name);
         proof.committed_inputs = Some(json!({ committed_name: facematch.committed_inputs }));
         proofs.push(proof);
     }

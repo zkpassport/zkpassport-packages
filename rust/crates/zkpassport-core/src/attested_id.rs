@@ -8,20 +8,26 @@ use crate::bytes::{pack_be_bytes_into_field_elems, right_pad_with_zeros};
 use crate::commitments::IntegrityToDisclosureSalts;
 use crate::disclosure::app_attest_inputs;
 use crate::facematch::FacematchAttestationInputs;
+use crate::facematch_android::AndroidAttestationInputs;
 use crate::integrity::DG1_INPUT_SIZE;
 use crate::poseidon2::poseidon2_hash;
 use ark_bn254::Fr;
 use ark_ff::PrimeField;
 use num_bigint::BigUint;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// The circuit of an iPhone's base proof.
-pub const CIRCUIT_NAME: &str = "attested_id_ios";
+pub const IOS_CIRCUIT_NAME: &str = "attested_id_ios";
+
+/// The circuit of an Android phone's base proof, which depends on the phone's chain of certificates.
+pub fn android_circuit_name(chain_name: &str) -> String {
+    format!("attested_id_android_{chain_name}")
+}
 
 /// The EVM one commits to the attestation in the way a contract can check.
-pub fn circuit_name(evm: bool) -> String {
-    format!("{CIRCUIT_NAME}{}", if evm { "_evm" } else { "" })
+pub fn circuit_variant(name: &str, evm: bool) -> String {
+    format!("{name}{}", if evm { "_evm" } else { "" })
 }
 
 const TD3_DG1_HEADER: [u8; 5] = [0x61, 0x5b, 0x5f, 0x1f, 0x58];
@@ -76,26 +82,49 @@ pub fn private_nullifier(dg1: &[u8]) -> BigUint {
 
 /// The inputs of the `attested_id_ios` circuit: the one base proof of a camera-read ID.
 /// `attestation` is App Attest's, over client data that names `attested_digest`.
-pub fn attested_id_inputs(
+pub fn ios_inputs(
     mrz: &str,
     portrait: &[u8],
     salts: &IntegrityToDisclosureSalts,
     attestation: &FacematchAttestationInputs,
 ) -> Result<Value, String> {
+    let mut inputs = id_inputs(mrz, portrait, salts)?;
+    inputs.extend(app_attest_inputs(attestation));
+    Ok(Value::Object(inputs))
+}
+
+/// The inputs of an `attested_id_android_*` circuit: the one base proof of a camera-read ID.
+/// `attestation` is the hardware key's, over client data that names `attested_digest`.
+pub fn android_inputs(
+    mrz: &str,
+    portrait: &[u8],
+    salts: &IntegrityToDisclosureSalts,
+    attestation: &AndroidAttestationInputs,
+) -> Result<Value, String> {
+    let mut inputs = id_inputs(mrz, portrait, salts)?;
+    inputs.extend(attestation.inputs.clone());
+    // The proof is dated by Google's verdict, so verifiers measure the age of the face scan
+    inputs.insert("current_date".into(), json!(attestation.verdict_time));
+    Ok(Value::Object(inputs))
+}
+
+/// The inputs about the ID, the same for both phones.
+fn id_inputs(mrz: &str, portrait: &[u8], salts: &IntegrityToDisclosureSalts) -> Result<Map<String, Value>, String> {
     let dg1 = dg1_from_mrz(mrz)?;
-    let mut inputs = json!({
-        "salted_dg1": {
-            "salt": field_hex(&salts.dg1_salt),
-            "value": right_pad_with_zeros(&dg1, DG1_INPUT_SIZE),
-            "hash": "0x0",
-        },
-        "expiry_date_salt": field_hex(&salts.expiry_date_salt),
-        "dg2_hash_salt": field_hex(&salts.dg2_hash_salt),
-        "private_nullifier_salt": field_hex(&salts.private_nullifier_salt),
-        "portrait_hash": portrait_hash(portrait),
-    });
-    inputs.as_object_mut().expect("built as an object above").extend(app_attest_inputs(attestation));
-    Ok(inputs)
+    Ok(Map::from_iter([
+        (
+            "salted_dg1".into(),
+            json!({
+                "salt": field_hex(&salts.dg1_salt),
+                "value": right_pad_with_zeros(&dg1, DG1_INPUT_SIZE),
+                "hash": "0x0",
+            }),
+        ),
+        ("expiry_date_salt".into(), json!(field_hex(&salts.expiry_date_salt))),
+        ("dg2_hash_salt".into(), json!(field_hex(&salts.dg2_hash_salt))),
+        ("private_nullifier_salt".into(), json!(field_hex(&salts.private_nullifier_salt))),
+        ("portrait_hash".into(), json!(portrait_hash(portrait))),
+    ]))
 }
 
 /// A salt as the field element the commitments hash. The public salt is a SHA-256 and can be above
@@ -144,6 +173,7 @@ mod tests {
             cert_leaves: None,
             query: &json!({ "age": { "gte": 18 } }),
             evm: false,
+            attested_id_circuit: Some(IOS_CIRCUIT_NAME),
             nullifier_secret: unused(),
             hide_nullifier: false,
             service_scope: "client.example",

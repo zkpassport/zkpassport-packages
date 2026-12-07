@@ -240,6 +240,7 @@ fn run(request_json: &str) -> Result<serde_json::Value, String> {
         cert_leaves,
         query: &req.query,
         evm: req.evm,
+        attested_id_circuit: None,
         nullifier_secret: match &req.nullifier_secret {
             Some(s) => dec(s)?,
             None => BigUint::from(0u8),

@@ -425,6 +425,9 @@ pub struct InputsRequest<'a> {
     pub cert_leaves: Option<Vec<BigUint>>,
     pub query: &'a Value,
     pub evm: bool,
+    /// An ID read by camera: the circuit that checks the phone's attestation, without `_evm`. It
+    /// depends on the phone and, on Android, on its chain of certificates.
+    pub attested_id_circuit: Option<&'a str>,
     pub nullifier_secret: BigUint,
     pub hide_nullifier: bool,
     pub service_scope: &'a str,
@@ -552,7 +555,8 @@ fn aadhaar_inputs(
 }
 
 /// The inputs of an ID read by camera: the disclosure circuits on the commitment of one `attested_id`
-/// base proof. That proof's own inputs need the phone's attestation (`attested_id::attested_id_inputs`).
+/// base proof. That proof's own inputs need the phone's attestation (`attested_id::ios_inputs` or
+/// `attested_id::android_inputs`).
 fn camera_read_inputs(request: &InputsRequest, salts: &InputGenSalts, mrz: &str, portrait: &[u8]) -> Result<Value, String> {
     let document = Document::from_camera_read(mrz, portrait)?;
     let mut result = disclosure_outputs(
@@ -565,7 +569,9 @@ fn camera_read_inputs(request: &InputsRequest, salts: &InputGenSalts, mrz: &str,
         request.current_date_timestamp,
         request.evm,
     )?;
-    let base_circuit = attested_id::circuit_name(request.evm);
+    let attested_id_circuit =
+        request.attested_id_circuit.ok_or("an ID read by camera needs the circuit of its attestation")?;
+    let base_circuit = attested_id::circuit_variant(attested_id_circuit, request.evm);
     let mut circuit_names = vec![base_circuit.as_str()];
     if let Some(disclosures) = result["disclosures"].as_array() {
         circuit_names.extend(disclosures.iter().filter_map(|d| d["name"].as_str()));

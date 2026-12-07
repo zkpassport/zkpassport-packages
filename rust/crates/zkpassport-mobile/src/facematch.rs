@@ -14,7 +14,7 @@ use zkpassport_core::facematch::{
     app_id_hash, facematch_attestation_inputs, AttestationType, FacematchAttestationInputs,
 };
 use zkpassport_core::facematch_android::{
-    android_facematch_inputs, play_integrity_public_key_hash, AndroidAttestation,
+    android_attestation_inputs, play_integrity_public_key_hash, AndroidAttestation, AndroidAttestationInputs,
 };
 
 /// How well the live face matched the ID's photo, as the phone measured it.
@@ -95,6 +95,8 @@ pub fn facematch_client_data(result: FacematchResult) -> Result<FacematchClientD
 pub(crate) struct AttestationCircuit {
     pub name: String,
     pub inputs: Value,
+    /// The name the SDK's `verify()` reads `committed_inputs` under. The EVM proof of a face match adds `_evm`.
+    pub committed_name: &'static str,
     /// The public parameters of the proof, in the form the SDK's `verify()` reads.
     pub committed_inputs: Value,
 }
@@ -118,50 +120,46 @@ fn mode_name(circuit_value: u8) -> &'static str {
     if is_regular { FacematchMode::Regular } else { FacematchMode::Strict }.wire_name()
 }
 
+fn to_hex(hash: Vec<u8>) -> String {
+    format!("0x{}", hex::encode(hash))
+}
+
 fn app_attest_committed_inputs(attestation: &FacematchAttestationInputs) -> Value {
     json!({
         "rootKeyLeaf": APPLE_ROOT_KEY_LEAF,
         "environment": attestation.environment,
-        "appIdHash": format!("0x{}", hex::encode(app_id_hash(&attestation.app_id))),
+        "appIdHash": to_hex(app_id_hash(&attestation.app_id)),
         "integrityPubkeyHash": "0x0",
         "mode": mode_name(attestation.facematch_mode),
     })
 }
 
+fn play_integrity_committed_inputs(attestation: &AndroidAttestationInputs) -> Value {
+    json!({
+        "rootKeyLeaf": if attestation.is_rsa_root { GOOGLE_RSA_ROOT_KEY_LEAF } else { GOOGLE_ECDSA_ROOT_KEY_LEAF },
+        "environment": if attestation.is_production { "production" } else { "development" },
+        "appIdHash": to_hex(app_id_hash(&attestation.app_id)),
+        "integrityPubkeyHash": to_hex(play_integrity_public_key_hash()),
+        "mode": mode_name(attestation.facematch_mode),
+        "revocationRoot": attestation.revocation_root,
+    })
+}
+
 /// The base proof of an ID read by camera: the phone's attestation of the MRZ it read and of the photo the
-/// face was matched against.
+/// face was matched against. Its name has no `_evm`.
 pub(crate) fn attested_id_circuit(
     mrz: &str,
     portrait: &[u8],
     face_scan: &FaceScan,
     salts: &IntegrityToDisclosureSalts,
 ) -> Result<AttestationCircuit, String> {
-    let FaceScan::AppAttest { attestation, client_data } = face_scan else {
-        return Err("the SDK proves an ID read by camera on an iPhone only".into());
-    };
-    let attestation = facematch_attestation_inputs(attestation, client_data)?;
-    Ok(AttestationCircuit {
-        name: attested_id::CIRCUIT_NAME.into(),
-        inputs: attested_id::attested_id_inputs(mrz, portrait, salts, &attestation)?,
-        committed_inputs: app_attest_committed_inputs(&attestation),
-    })
-}
-
-pub(crate) fn circuit(face_scan: &FaceScan, context: &ProofContext) -> Result<AttestationCircuit, String> {
-    let ProofContext { disclosure_input, salts, nullifier_secret, service_scope, service_subscope, proof_time } =
-        *context;
-    let environment = |is_production: bool| if is_production { "production" } else { "development" };
-    let to_hex = |hash: Vec<u8>| format!("0x{}", hex::encode(hash));
     match face_scan {
         FaceScan::AppAttest { attestation, client_data } => {
-            let inputs = get_facematch_circuit_inputs(
-                disclosure_input, salts, nullifier_secret, service_scope, service_subscope, proof_time, attestation,
-                client_data,
-            )?;
             let attestation = facematch_attestation_inputs(attestation, client_data)?;
             Ok(AttestationCircuit {
-                name: "facematch_ios".into(),
-                inputs,
+                name: attested_id::IOS_CIRCUIT_NAME.into(),
+                inputs: attested_id::ios_inputs(mrz, portrait, salts, &attestation)?,
+                committed_name: "attested_id_ios",
                 committed_inputs: app_attest_committed_inputs(&attestation),
             })
         }
@@ -172,25 +170,59 @@ pub(crate) fn circuit(face_scan: &FaceScan, context: &ProofContext) -> Result<At
             integrity_token,
             integrity_token_signature,
         } => {
-            let attestation = android_facematch_inputs(
+            let attestation = android_attestation_inputs(
+                &AndroidAttestation { key_certificates, signature, integrity_token, integrity_token_signature },
+                client_data,
+            )?;
+            Ok(AttestationCircuit {
+                name: attested_id::android_circuit_name(&attestation.chain_name),
+                inputs: attested_id::android_inputs(mrz, portrait, salts, &attestation)?,
+                committed_name: "attested_id_android",
+                committed_inputs: play_integrity_committed_inputs(&attestation),
+            })
+        }
+    }
+}
+
+pub(crate) fn circuit(face_scan: &FaceScan, context: &ProofContext) -> Result<AttestationCircuit, String> {
+    let ProofContext { disclosure_input, salts, nullifier_secret, service_scope, service_subscope, proof_time } =
+        *context;
+    match face_scan {
+        FaceScan::AppAttest { attestation, client_data } => {
+            let inputs = get_facematch_circuit_inputs(
+                disclosure_input, salts, nullifier_secret, service_scope, service_subscope, proof_time, attestation,
+                client_data,
+            )?;
+            let attestation = facematch_attestation_inputs(attestation, client_data)?;
+            Ok(AttestationCircuit {
+                name: "facematch_ios".into(),
+                inputs,
+                committed_name: "facematch",
+                committed_inputs: app_attest_committed_inputs(&attestation),
+            })
+        }
+        FaceScan::PlayIntegrity {
+            client_data,
+            key_certificates,
+            signature,
+            integrity_token,
+            integrity_token_signature,
+        } => {
+            let attestation = android_attestation_inputs(
                 &AndroidAttestation { key_certificates, signature, integrity_token, integrity_token_signature },
                 client_data,
             )?;
             let mut inputs = facematch_id_inputs(
                 disclosure_input, salts, nullifier_secret, service_scope, service_subscope, proof_time,
             )?;
-            inputs.as_object_mut().ok_or("the face match inputs are not an object")?.extend(attestation.inputs);
+            let object = inputs.as_object_mut().ok_or("the face match inputs are not an object")?;
+            object.extend(attestation.inputs.clone());
+            object.insert("facematch_mode".into(), json!(attestation.facematch_mode));
             Ok(AttestationCircuit {
-                name: attestation.circuit_name,
+                name: format!("facematch_android_{}", attestation.chain_name),
                 inputs,
-                committed_inputs: json!({
-                    "rootKeyLeaf": if attestation.is_rsa_root { GOOGLE_RSA_ROOT_KEY_LEAF } else { GOOGLE_ECDSA_ROOT_KEY_LEAF },
-                    "environment": environment(attestation.is_production),
-                    "appIdHash": to_hex(app_id_hash(&attestation.app_id)),
-                    "integrityPubkeyHash": to_hex(play_integrity_public_key_hash()),
-                    "mode": mode_name(attestation.facematch_mode),
-                    "revocationRoot": attestation.revocation_root,
-                }),
+                committed_name: "facematch",
+                committed_inputs: play_integrity_committed_inputs(&attestation),
             })
         }
     }

@@ -507,6 +507,86 @@ fn an_id_read_by_camera_is_proved_with_the_phones_attestation_as_its_base_proof(
 }
 
 #[test]
+fn an_id_read_by_camera_on_android_is_proved_with_the_circuit_of_the_phones_certificates() {
+    // Made with the test keys of the circuits' own tests (`src/ts/tests/attested-id.ts`), not on a phone. The
+    // circuit accepts these inputs and outputs the commitment the disclosure proofs start from.
+    let recorded = fixture("tests/fixtures/android-camera-read-attestation.json");
+    let phone = Phone::new(Setup::default());
+    let android_circuit = "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256";
+    let srs_file = std::fs::File::create(phone.cache_folder.path().join("srs_g1_1048577.dat")).unwrap();
+    srs_file.set_len(1_048_577 * 64).unwrap();
+    let service = Service {
+        scope: "signup".into(),
+        dev_mode: false,
+        unique_identifier_type: UniqueIdentifierType::NonSalted,
+        allowed_verification_methods: vec![AllowedVerificationMethod::DeviceAttested],
+        validity: None,
+    };
+    let request = phone.zk_passport.create_request(age_18_or_older(), service, None, None, None).unwrap();
+    let id = IdData::CameraRead {
+        mrz: recorded["mrz"].as_str().unwrap().into(),
+        portrait: from_base64(&recorded["portrait"]),
+    };
+    let face_scan = FaceScan::PlayIntegrity {
+        client_data: from_base64(&recorded["client_data"]),
+        key_certificates: recorded["key_certificates"].as_array().unwrap().iter().map(from_base64).collect(),
+        signature: from_base64(&recorded["signature"]),
+        integrity_token: from_base64(&recorded["integrity_token"]),
+        integrity_token_signature: from_base64(&recorded["integrity_token_signature"]),
+    };
+
+    let result = phone.prove(&request, id, Some(face_scan)).unwrap();
+
+    assert_eq!(phone.circuits_proved_on_phone(), [android_circuit, "compare_age"]);
+    assert_eq!(phone.prover.set_ups.lock().unwrap().last().unwrap().1, 958_690);
+    // The values `verify()` expects of the ZKPassport app, with the empty revocation tree
+    assert_eq!(
+        result["proofs"][0]["committedInputs"]["attested_id_android"],
+        json!({
+            "rootKeyLeaf": "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
+            "environment": "production",
+            "appIdHash": "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
+            "integrityPubkeyHash": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
+            "mode": "strict",
+            "revocationRoot": "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525",
+        })
+    );
+    // The parameters of the published circuit (0.23.0), with the length of each byte array
+    let circuit_parameters = [
+        ("current_date", None),
+        ("salted_dg1", None),
+        ("expiry_date_salt", None),
+        ("dg2_hash_salt", None),
+        ("private_nullifier_salt", None),
+        ("portrait_hash", Some(32)),
+        ("root_key", Some(96)),
+        ("intermediate_1_key", Some(64)),
+        ("intermediate_1_tbs", Some(700)),
+        ("intermediate_1_sig", Some(96)),
+        ("intermediate_1_revocation_proof", None),
+        ("revocation_root", None),
+        ("credential_key", Some(64)),
+        ("credential_tbs", Some(1000)),
+        ("credential_sig", Some(64)),
+        ("client_data", Some(169)),
+        ("client_data_sig", Some(64)),
+        ("environment", None),
+        ("app_id", Some(100)),
+        ("integrity_token", Some(1024)),
+        ("integrity_token_signature", Some(64)),
+        ("play_integrity_public_key", Some(64)),
+    ];
+    let (_, base_inputs) = &phone.prover.proved.lock().unwrap()[0];
+    let base_inputs = base_inputs.as_object().unwrap();
+    assert_eq!(base_inputs.len(), circuit_parameters.len());
+    for (name, byte_count) in circuit_parameters {
+        assert_eq!(base_inputs[name].as_array().map(Vec::len), byte_count, "{name}");
+    }
+    // The verdict's time, in whole seconds
+    assert_eq!(base_inputs["current_date"], recorded["verdict_time"]);
+}
+
+#[test]
 fn an_id_that_fails_a_check_of_the_request_is_reported_as_such() {
     let phone = Phone::new(Setup { prover_rejects_inputs_of: Some("compare_age"), ..Default::default() });
 

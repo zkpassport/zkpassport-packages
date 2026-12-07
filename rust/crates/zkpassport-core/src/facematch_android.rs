@@ -1,5 +1,5 @@
-//! The Android side of a face match: the proof inputs made from a hardware key's certificates and
-//! Play Integrity's verdict.
+//! The Android side of a face match and of an ID read by camera: the proof inputs made from a hardware
+//! key's certificates and Play Integrity's verdict.
 //!
 //! A port of `parseAndroidAttestationInputs` and `getFaceMatchCircuit` in the mobile app
 //! (`src/services/facematch/circuit-input-generator.ts`, `src/lib/circuit-matcher.ts`) and of
@@ -49,16 +49,21 @@ pub struct AndroidAttestation<'a> {
     pub integrity_token_signature: &'a [u8],
 }
 
-/// What the face match circuit needs of an Android attestation, and what the proof shows of it.
-pub struct AndroidFacematchInputs {
-    /// The circuit that checks this chain of certificates, as the registry names it.
-    pub circuit_name: String,
+/// What the face match and camera-read ID circuits need of an Android attestation, and what the proof
+/// shows of it.
+pub struct AndroidAttestationInputs {
+    /// The part of the circuits' names for this chain of certificates, as in
+    /// `rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256`.
+    pub chain_name: String,
+    /// The inputs both circuits take.
     pub inputs: Map<String, Value>,
     pub is_rsa_root: bool,
     pub is_production: bool,
     pub app_id: String,
     pub facematch_mode: u8,
     pub revocation_root: String,
+    /// When Google made the verdict, in seconds, as the circuits read it.
+    pub verdict_time: u64,
 }
 
 enum PublicKey {
@@ -160,10 +165,18 @@ fn padded(bytes: &[u8], max_len: usize, what: &str) -> Result<Vec<u8>, String> {
 /// Play Integrity's verdict, as far as the proof inputs need it.
 #[derive(Deserialize)]
 struct IntegrityVerdict {
+    #[serde(rename = "requestDetails")]
+    request: RequestDetails,
     #[serde(rename = "appIntegrity")]
     app: AppIntegrity,
     #[serde(rename = "deviceIntegrity")]
     device: DeviceIntegrity,
+}
+
+#[derive(Deserialize)]
+struct RequestDetails {
+    #[serde(rename = "timestampMillis")]
+    timestamp_millis: String,
 }
 
 #[derive(Deserialize)]
@@ -192,10 +205,10 @@ impl IntegrityVerdict {
     }
 }
 
-pub fn android_facematch_inputs(
+pub fn android_attestation_inputs(
     attestation: &AndroidAttestation,
     client_data: &[u8],
-) -> Result<AndroidFacematchInputs, String> {
+) -> Result<AndroidAttestationInputs, String> {
     let certificates: Vec<Certificate> =
         attestation.key_certificates.iter().map(|der| Certificate::read(der)).collect::<Result<_, _>>()?;
     let [credential, below_root @ .., root] = certificates.as_slice() else {
@@ -245,11 +258,15 @@ pub fn android_facematch_inputs(
 
     let verdict: IntegrityVerdict = serde_json::from_slice(attestation.integrity_token)
         .map_err(|error| format!("Play Integrity's verdict could not be read: {error}"))?;
+    let verdict_time = verdict
+        .request
+        .timestamp_millis
+        .parse::<u64>()
+        .map_err(|_| "Play Integrity's verdict has no valid time")?
+        / 1000;
     let app_id = verdict.app.package_name.clone();
-    let facematch_mode = facematch_mode_from_client_data(client_data)?;
     inputs.insert("environment".into(), json!(u8::from(verdict.is_production())));
     inputs.insert("app_id".into(), json!(padded(app_id.as_bytes(), APP_ID_MAX_LEN, "the app id")?));
-    inputs.insert("facematch_mode".into(), json!(facematch_mode));
     inputs.insert(
         "integrity_token".into(),
         json!(padded(attestation.integrity_token, INTEGRITY_TOKEN_MAX_LEN, "Play Integrity's verdict")?),
@@ -258,18 +275,15 @@ pub fn android_facematch_inputs(
     inputs.insert("play_integrity_public_key".into(), json!(PLAY_INTEGRITY_PUBLIC_KEY.as_slice()));
 
     let root_type = if root.key.is_rsa() { "rsa" } else { "ecdsa" };
-    Ok(AndroidFacematchInputs {
-        circuit_name: format!(
-            "facematch_android_rk_{root_type}_ik_count_{}_{}",
-            intermediates.len(),
-            intermediate_names.join("_")
-        ),
+    Ok(AndroidAttestationInputs {
+        chain_name: format!("rk_{root_type}_ik_count_{}_{}", intermediates.len(), intermediate_names.join("_")),
         inputs,
         is_rsa_root: root.key.is_rsa(),
         is_production: verdict.is_production(),
         app_id,
-        facematch_mode,
+        facematch_mode: facematch_mode_from_client_data(client_data)?,
         revocation_root: revocation.root,
+        verdict_time,
     })
 }
 

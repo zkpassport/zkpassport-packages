@@ -45,6 +45,10 @@
     "outer_evm_count_4": {
       "hash": "0x0345a25899029830ed562e47667bb6da8c07e5355e5a4d18d7b4a0507dd1b890",
       "size": 3014439
+    },
+    "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256": {
+      "hash": "0x155b5b8ee22baf4adb904d297e7ac2d59b35911f23c320802ca19798ff8613b4",
+      "size": 958690
     }
   }
 }
