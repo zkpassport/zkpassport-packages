@@ -10,7 +10,8 @@ use crate::disclosure::app_attest_inputs;
 use crate::facematch::FacematchAttestationInputs;
 use crate::integrity::DG1_INPUT_SIZE;
 use crate::poseidon2::poseidon2_hash;
-use crate::sanctions::bn254_modulus_minus_one;
+use ark_bn254::Fr;
+use ark_ff::PrimeField;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -82,21 +83,25 @@ pub fn attested_id_inputs(
     attestation: &FacematchAttestationInputs,
 ) -> Result<Value, String> {
     let dg1 = dg1_from_mrz(mrz)?;
-    // The public salt is a SHA-256 and can be above the field's size
-    let field = |salt: &BigUint| format!("0x{:x}", salt % (bn254_modulus_minus_one() + 1u8));
     let mut inputs = json!({
         "salted_dg1": {
-            "salt": field(&salts.dg1_salt),
+            "salt": field_hex(&salts.dg1_salt),
             "value": right_pad_with_zeros(&dg1, DG1_INPUT_SIZE),
             "hash": "0x0",
         },
-        "expiry_date_salt": field(&salts.expiry_date_salt),
-        "dg2_hash_salt": field(&salts.dg2_hash_salt),
-        "private_nullifier_salt": field(&salts.private_nullifier_salt),
+        "expiry_date_salt": field_hex(&salts.expiry_date_salt),
+        "dg2_hash_salt": field_hex(&salts.dg2_hash_salt),
+        "private_nullifier_salt": field_hex(&salts.private_nullifier_salt),
         "portrait_hash": portrait_hash(portrait),
     });
     inputs.as_object_mut().expect("built as an object above").extend(app_attest_inputs(attestation));
     Ok(inputs)
+}
+
+/// A salt as the field element the commitments hash. The public salt is a SHA-256 and can be above
+/// the field's size.
+fn field_hex(salt: &BigUint) -> String {
+    format!("0x{:x}", salt % BigUint::from(Fr::MODULUS))
 }
 
 #[cfg(test)]
@@ -155,6 +160,13 @@ mod tests {
             inputs["disclosures"][0]["inputs"]["comm_in"],
             "0x2835c00a0035ee2e89cceb33c9f4d08020df39f910b3bb36a1d27bcebc258410"
         );
+    }
+
+    #[test]
+    fn a_salt_above_the_field_size_reaches_the_circuit_as_the_value_the_commitment_hashes() {
+        let field_size =
+            BigUint::parse_bytes(b"30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001", 16).unwrap();
+        assert_eq!(field_hex(&(field_size * 3u8 + 5u8)), "0x5");
     }
 
     #[test]
