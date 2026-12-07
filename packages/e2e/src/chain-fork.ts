@@ -55,8 +55,8 @@ const ROOT_VERIFIER_ABI = RootVerifier.abi as Abi
 const SUB_VERIFIER_ABI = SubVerifier.abi as Abi
 
 /**
- * Start Anvil with a fork of the chain at `forkUrl`, at its latest block, mining a block every
- * second so that block.timestamp keeps up with the proofs' dates.
+ * Start Anvil with a fork of the chain at `forkUrl`, at its latest block, with its clock set to
+ * now and mining a block every second so that block.timestamp keeps up with the proofs' dates.
  */
 export async function startChainFork(forkUrl: string): Promise<ChainFork> {
   const port = await freePort()
@@ -69,6 +69,11 @@ export async function startChainFork(forkUrl: string): Promise<ChainFork> {
 
   try {
     await waitForRpc(rpcUrl)
+    // Anvil's clock starts at the forked block's timestamp, some seconds in the past, while a
+    // verifier contract rejects a proof dated after block.timestamp
+    await createAnvilClient(rpcUrl).setNextBlockTimestamp({
+      timestamp: BigInt(Math.ceil(Date.now() / 1000)),
+    })
   } catch (error) {
     anvil.kill()
     throw error
