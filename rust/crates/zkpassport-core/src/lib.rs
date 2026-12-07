@@ -13,6 +13,7 @@
 //! module is fully ported and proof-tested end-to-end.
 
 pub mod aadhaar;
+pub mod aztec_registry;
 pub mod barrett;
 pub mod bytes;
 pub mod commitments;
@@ -28,6 +29,7 @@ pub mod integrity;
 pub mod latest_roots;
 pub mod merkle;
 pub mod network;
+mod networks_gen;
 mod oids_gen;
 pub mod outer;
 pub mod plan;
