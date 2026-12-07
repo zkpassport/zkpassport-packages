@@ -95,13 +95,15 @@ impl HeadCircle {
     }
 
     /// Lights a part. The phone calls this once the frame that pointed at the part shows the same
-    /// person as the matched face.
+    /// person as the matched face. The arrow stays on the part it asks for until that part is lit:
+    /// a quick head movement can light another part, and an arrow that followed it would jump.
     pub fn light(&self, part: u32) -> HeadCircleProgress {
         let mut state = self.state.lock().unwrap();
         let part = part as usize;
         state.lit_parts[part] = true;
-        state.next_part = (1..=PART_COUNT)
-            .map(|step| (part + step) % PART_COUNT)
+        let asked = state.next_part;
+        state.next_part = (0..PART_COUNT)
+            .map(|step| (asked + step) % PART_COUNT)
             .find(|&candidate| !state.lit_parts[candidate])
             .unwrap_or(part);
         progress(&state)
@@ -154,21 +156,22 @@ mod tests {
         assert_eq!(circle.progress().next_part, 0);
         assert_eq!(circle.progress().next_direction, "up");
 
+        // Another part than the one asked for leaves the arrow where it is
         let after_part_2 = circle.light(2);
-        assert_eq!(after_part_2.next_part, 3);
-        assert_eq!(after_part_2.next_direction, "down");
+        assert_eq!(after_part_2.next_part, 0);
+        assert_eq!(after_part_2.next_direction, "up");
         assert_eq!(circle.unlit_part_pointed_at(moved(0.3, 0.1)), None);
+        assert_eq!(circle.light(3).next_part, 0);
 
-        // The next part is the first unlit one after the part just lit
-        assert_eq!(circle.light(3).next_part, 4);
+        // Once the asked part is lit, the arrow moves on to the first unlit part after it
+        assert_eq!(circle.light(0).next_part, 1);
         assert_eq!(circle.light(1).next_part, 4);
 
-        for part in [4, 5, 6] {
+        for part in [4, 5] {
             assert!(!circle.light(part).is_complete);
         }
-        let complete = circle.light(7);
+        let complete = circle.light(6);
         assert!(complete.is_complete);
-        assert_eq!(complete.lit_parts, [false, true, true, true, true, true, true, true]);
-        assert_eq!(complete.next_part, 0);
+        assert_eq!(complete.lit_parts, [true, true, true, true, true, true, true, false]);
     }
 }
