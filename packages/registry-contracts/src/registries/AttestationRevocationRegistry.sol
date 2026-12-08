@@ -16,10 +16,11 @@ import {RootValidationMode} from "../IRegistryInstance.sol";
  * @title AttestationRevocationRegistry
  * @dev Roots of the ordered Merkle tree of revoked Android attestation certificate serial numbers,
  * built from Google's attestation status list, that the Android face match circuits prove each
- * intermediate certificate of the attestation chain is absent from
+ * intermediate certificate of the attestation chain is absent from. A root stays valid until it is
+ * revoked, since a device proves against the list it fetched when it attested and reuses that proof.
  */
 contract AttestationRevocationRegistry is RegistryInstance {
     constructor(address _admin, address _oracle, address _guardian)
-        RegistryInstance(_admin, _oracle, _guardian, 20, RootValidationMode.VALID_WITHIN_WINDOW, 86400)
+        RegistryInstance(_admin, _oracle, _guardian, 20, RootValidationMode.VALID_UNTIL_REVOKED, 0)
     {}
 }

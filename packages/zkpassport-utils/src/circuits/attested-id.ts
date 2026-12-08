@@ -151,6 +151,35 @@ export async function getAttestationRevocationProofs(
   return { root: toHex(layers[ANDROID_REVOCATION_TREE_DEPTH][0]), proofs }
 }
 
+export const ANDROID_ATTESTATION_STATUS_URL = "https://android.googleapis.com/attestation/status"
+
+export type AndroidAttestationStatusList = {
+  entries: Record<string, { status: string; reason?: string }>
+}
+
+/**
+ * The revoked certificate serials of Google's attestation status list, as the leaves of the
+ * revocation tree. The list keys a serial in hex or in decimal without saying which, so a key
+ * of digits alone is taken both ways: revoking one serial too many only ever refuses a device.
+ */
+export function getRevokedAttestationSerials(statusList: AndroidAttestationStatusList): bigint[] {
+  const serials = new Set<bigint>()
+  for (const key of Object.keys(statusList.entries)) {
+    const serial = key.trim().toLowerCase()
+    if (!/^[0-9a-f]+$/.test(serial)) {
+      throw new Error(`Unreadable serial in the attestation status list: ${key}`)
+    }
+    serials.add(BigInt(`0x${serial}`))
+    if (/^[0-9]+$/.test(serial)) serials.add(BigInt(serial))
+  }
+  return Array.from(serials).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+/** Root of the revocation tree over a list of revoked serials */
+export async function getAttestationRevocationRoot(revokedSerials: bigint[]): Promise<string> {
+  return (await getAttestationRevocationProofs(revokedSerials, [])).root
+}
+
 /** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
 export function getCertificateSerialNumber(serialBytes: Uint8Array): bigint {
   return serialBytes.reduce((acc, byte) => acc * 256n + BigInt(byte), 0n)
