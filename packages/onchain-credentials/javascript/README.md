@@ -6,7 +6,7 @@ live in [`packages/onchain-credentials/contracts`](../contracts).
 
 A credential is an ERC-1155 token a wallet holds for a *policy*. The policy declares what a
 holder must prove — a minimum age, allowed or excluded nationalities, sanctions screening,
-FaceMatch mode — and whether each document may back only one credential, and `issue()` mints
+FaceMatch mode, an address (never disclosed) — and whether each document may back only one credential, and `issue()` mints
 only against a ZKPassport proof that satisfies them. For such uniqueness policies the proof must
 carry the nullifier type the policy's evaluator was deployed with.
 

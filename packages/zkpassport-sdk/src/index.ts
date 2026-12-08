@@ -603,6 +603,11 @@ export class ZKPassport {
         }
         return this.getZkPassportRequest(topic)
       },
+      address: () => {
+        this.assertNotPolicyLocked(topic, "address")
+        this.topicToConfig[topic].address = { ...this.topicToConfig[topic].address }
+        return this.getZkPassportRequest(topic)
+      },
       raw: (query: Query) => {
         this.assertNotPolicyLocked(topic, "raw")
         const { policy, bind, ...conditions } = query

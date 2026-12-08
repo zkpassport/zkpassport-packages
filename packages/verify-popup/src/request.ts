@@ -112,6 +112,7 @@ export function useRequest(config: RequestConfig, callbacks: RequestCallbacks): 
         uniqueIdentifierType: options.uniqueIdentifierType,
         oprfKeyId: options.oprfKeyId,
         allowedVerificationMethods: options.allowedVerificationMethods,
+        allowedAddressVerificationMethods: options.allowedAddressVerificationMethods,
         bridgeUrl: options.bridgeUrl,
         cloudProverUrl: options.cloudProverUrl,
         verifierMode: options.verifierMode ?? (LOCAL_CIRCUITS_URL ? "local" : "api"),
