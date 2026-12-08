@@ -24,6 +24,9 @@ pub enum ZkPassportError {
     Prover { reason: String },
     #[error("The cloud prover failed: {reason}")]
     CloudProver { reason: String },
+    /// `cancel` stopped `prove`.
+    #[error("The proofs were cancelled")]
+    Cancelled,
 }
 
 #[uniffi::export]
@@ -39,6 +42,7 @@ impl ZkPassportError {
             Self::RequirementsNotMet { .. } => "Your ID does not meet what this request asks for.",
             Self::FaceDoesNotMatch => "Your face did not match the photo on your ID.",
             Self::Prover { .. } | Self::CloudProver { .. } => "The proof could not be made. Please try again.",
+            Self::Cancelled => "The check was cancelled.",
         }
         .into()
     }
@@ -56,6 +60,7 @@ impl ZkPassportError {
             Self::FaceDoesNotMatch => "face-does-not-match",
             Self::Prover { .. } => "prover",
             Self::CloudProver { .. } => "cloud-prover",
+            Self::Cancelled => "cancelled",
         }
         .into()
     }

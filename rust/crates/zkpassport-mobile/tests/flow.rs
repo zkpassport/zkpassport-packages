@@ -259,6 +259,7 @@ impl WebSocketConnection for FakeOprfNode {
 #[derive(Default)]
 struct FakeProver {
     rejects_inputs_of: Option<&'static str>,
+    never_finishes: Option<&'static str>,
     set_ups: Mutex<Vec<(String, u32)>>,
     proved: Mutex<Vec<(String, Value)>>,
 }
@@ -273,6 +274,9 @@ impl Prover for FakeProver {
     async fn prove(&self, circuit: CircuitToProve) -> Result<Vec<u8>, ProverError> {
         if self.rejects_inputs_of == Some(circuit.name.as_str()) {
             return Err(ProverError::InputsRejected { reason: "cannot satisfy constraint".into() });
+        }
+        if self.never_finishes == Some(circuit.name.as_str()) {
+            std::future::pending::<()>().await;
         }
         assert_eq!(circuit.vkey, CIRCUIT_VKEY);
         self.proved.lock().unwrap().push((circuit.name, serde_json::from_str(&circuit.inputs_json).unwrap()));
@@ -298,6 +302,7 @@ struct Setup {
     newest_circuit_version: Option<&'static str>,
     loses_every_connection: bool,
     prover_rejects_inputs_of: Option<&'static str>,
+    prover_never_finishes: Option<&'static str>,
     oprf_nodes_refuse_the_proofs: bool,
     oprf_nodes_never_answer: bool,
 }
@@ -325,8 +330,11 @@ impl Phone {
                 ..FakeOprfNodes::default()
             }),
         });
-        let prover =
-            Arc::new(FakeProver { rejects_inputs_of: setup.prover_rejects_inputs_of, ..Default::default() });
+        let prover = Arc::new(FakeProver {
+            rejects_inputs_of: setup.prover_rejects_inputs_of,
+            never_finishes: setup.prover_never_finishes,
+            ..Default::default()
+        });
         let cache_folder = tempfile::tempdir().unwrap();
         if !setup.first_run {
             let srs_file = std::fs::File::create(cache_folder.path().join(SRS_FILE_NAME)).unwrap();
@@ -724,6 +732,19 @@ fn an_id_that_fails_a_check_of_the_request_is_reported_as_such() {
         matches!(&outcome, Err(ZkPassportError::RequirementsNotMet { circuit }) if circuit == "compare_age"),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn cancel_stops_the_running_proof() {
+    let phone = Phone::new(Setup { prover_never_finishes: Some("compare_age"), ..Default::default() });
+    let request = phone.request(age_18_or_older(), None);
+    let mut proof = Box::pin(request.prove(test_passport(), None, phone.steps.clone()));
+    assert!((&mut proof).now_or_never().is_none());
+
+    request.cancel();
+
+    let outcome = futures_executor::block_on(proof);
+    assert!(matches!(outcome, Err(ZkPassportError::Cancelled)));
 }
 
 #[test]

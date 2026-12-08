@@ -10,8 +10,9 @@ use crate::query::{
     policy_wire_query, wire_query, AllowedVerificationMethod, Bind, FacematchMode, ProofMode, Query, RequestJson,
     Service, UniqueIdentifierType,
 };
+use futures_util::future::{AbortHandle, Abortable};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use zkpassport_core::aadhaar::is_nationality_condition_allowed;
 
 /// Entry point of the SDK: one for the client's domain.
@@ -121,6 +122,7 @@ impl ZkPassport {
             purpose,
             mode: mode.unwrap_or(ProofMode::Fast),
             bound_chain_id: bind.and_then(|bind| bind.chain_id),
+            running_proof: Mutex::default(),
         }))
     }
 }
@@ -139,6 +141,8 @@ pub struct Request {
     pub(crate) mode: ProofMode,
     facematch: Option<FacematchMode>,
     bound_chain_id: Option<u64>,
+    /// Stops the `prove` that is running, for `cancel`.
+    running_proof: Mutex<Option<AbortHandle>>,
 }
 
 /// The proofs and the query result: `{ "proofs": [...], "queryResult": {...} }`, as the server
@@ -172,7 +176,17 @@ impl Request {
         face_scan: Option<FaceScan>,
         progress: Arc<dyn ProgressListener>,
     ) -> Result<ProofResult, ZkPassportError> {
-        flow::prove(self, &id, face_scan.as_ref(), progress.as_ref()).await
+        let (stopper, registration) = AbortHandle::new_pair();
+        *self.running_proof.lock().unwrap() = Some(stopper);
+        let proof = flow::prove(self, &id, face_scan.as_ref(), progress.as_ref());
+        Abortable::new(proof, registration).await.unwrap_or(Err(ZkPassportError::Cancelled))
+    }
+
+    /// Stops `prove`, which then fails with `Cancelled`. A proof the phone is making finishes first.
+    pub fn cancel(&self) {
+        if let Some(running_proof) = self.running_proof.lock().unwrap().take() {
+            running_proof.abort();
+        }
     }
 }
 
