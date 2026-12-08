@@ -13,11 +13,42 @@ import {
     MRZIndex,
     MRZLength,
     CommittedInputLen,
+    AddressRecord,
     COUNTRY_LIST_LENGTH,
     BOUND_DATA_LENGTH,
     TIMESTAMP_LENGTH
 } from "./Constants.sol";
-import {DisclosedData, ProofType, FaceMatchMode, Environment, BoundDataIdentifier} from "./Types.sol";
+import {
+    DisclosedData,
+    ProofType,
+    FaceMatchMode,
+    Environment,
+    BoundDataIdentifier,
+    AddressHolderLink,
+    AddressLocation
+} from "./Types.sol";
+
+// What an address proof commits to, read from its committed inputs' sub-records
+struct AddressInputs {
+    uint256 verificationMethod;
+    AddressHolderLink holderLink;
+    // A device attestation's root key hash for methods 200-399, the certificate registry root for an
+    // Aadhaar QR (101), zero for a chip (100)
+    bytes32 anchor;
+    // The rest of a device attestation's anchors, zero for any other method
+    Environment environment;
+    bytes32 appIdHash;
+    bytes32 integrityPublicKeyHash;
+    bytes32 revocationRoot;
+    bool isDisclosed;
+    string text;
+    bool hasCountryInclusion;
+    string[] countryInclusion;
+    bool hasCountryExclusion;
+    string[] countryExclusion;
+    bool hasLocation;
+    AddressLocation location;
+}
 
 /**
  * @title InputsExtractor
@@ -419,5 +450,125 @@ library InputsExtractor {
             offset += 3 + uint16(bytes2(committedInputs[offset + 1:offset + 3]));
         }
         return false;
+    }
+
+    /**
+     * @notice Reads the address proof's committed inputs. Refuses an unknown or repeated sub-record, a
+     *         sub-record of the wrong length, a missing core or anything but zeros after the last
+     *         sub-record, so inputs carrying a sub-record this version does not know fail closed.
+     */
+    function getAddressInputs(bytes calldata committedInputs) internal pure returns (AddressInputs memory inputs) {
+        uint256 start = _findAddressEntry(committedInputs);
+        uint256 end = start + CommittedInputLen.ADDRESS;
+        bool[6] memory seen;
+
+        uint256 offset = start;
+        while (offset < end && committedInputs[offset] != 0) {
+            uint8 tag = uint8(committedInputs[offset]);
+            require(tag >= AddressRecord.CORE && tag <= AddressRecord.LOCATION && !seen[tag], "Invalid address record");
+            seen[tag] = true;
+            uint256 length = uint16(bytes2(committedInputs[offset + 1:offset + 3]));
+            require(length == _addressRecordLength(tag) && offset + 3 + length <= end, "Invalid address record length");
+            bytes calldata value = committedInputs[offset + 3:offset + 3 + length];
+            if (tag == AddressRecord.CORE) {
+                _readAddressCore(value, inputs);
+            } else if (tag == AddressRecord.DISCLOSE) {
+                inputs.isDisclosed = true;
+                inputs.text = _readCanonicalAddress(value);
+            } else if (tag == AddressRecord.COUNTRY_INCLUSION) {
+                inputs.hasCountryInclusion = true;
+                inputs.countryInclusion = _readCountryList(value);
+            } else if (tag == AddressRecord.COUNTRY_EXCLUSION) {
+                inputs.hasCountryExclusion = true;
+                inputs.countryExclusion = _readCountryList(value);
+            } else {
+                inputs.hasLocation = true;
+                inputs.location = _readLocation(value);
+            }
+            offset += 3 + length;
+        }
+        require(seen[AddressRecord.CORE], "Address core not found");
+        require(_isZero(committedInputs[offset:end]), "Unexpected bytes after the address records");
+    }
+
+    function _findAddressEntry(bytes calldata committedInputs) private pure returns (uint256 start) {
+        uint256 offset = 0;
+        uint256 foundCount = 0;
+        while (offset < committedInputs.length) {
+            uint256 length = uint16(bytes2(committedInputs[offset + 1:offset + 3]));
+            if (uint8(committedInputs[offset]) == uint8(ProofType.ADDRESS) && length == CommittedInputLen.ADDRESS) {
+                start = offset + 3;
+                foundCount++;
+            }
+            offset += 3 + length;
+        }
+        require(foundCount > 0, "Address proof inputs not found");
+        require(foundCount == 1, "Found multiple address proofs, the proof should only have one");
+    }
+
+    function _addressRecordLength(uint8 tag) private pure returns (uint256) {
+        if (tag == AddressRecord.CORE) return AddressRecord.CORE_LENGTH;
+        if (tag == AddressRecord.DISCLOSE) return AddressRecord.DISCLOSE_LENGTH;
+        if (tag == AddressRecord.LOCATION) return AddressRecord.LOCATION_LENGTH;
+        return AddressRecord.COUNTRIES_LENGTH;
+    }
+
+    function _readAddressCore(bytes calldata value, AddressInputs memory inputs) private pure {
+        inputs.verificationMethod = uint16(bytes2(value[0:2]));
+        uint8 holderLink = uint8(value[2]);
+        require(
+            holderLink == uint8(AddressHolderLink.SAME_DOCUMENT) || holderLink == uint8(AddressHolderLink.FACE_MATCH),
+            "Invalid address holder link"
+        );
+        inputs.holderLink = AddressHolderLink(holderLink);
+        inputs.anchor = bytes32(value[3:35]);
+        require(uint8(value[35]) <= uint8(Environment.PRODUCTION), "Invalid address environment");
+        inputs.environment = Environment(uint8(value[35]));
+        inputs.appIdHash = bytes32(value[36:68]);
+        inputs.integrityPublicKeyHash = bytes32(value[68:100]);
+        inputs.revocationRoot = bytes32(value[100:132]);
+    }
+
+    // The text of a canonical address: its version byte, then UTF-8 text up to the zero padding
+    function _readCanonicalAddress(bytes calldata value) private pure returns (string memory) {
+        require(uint8(value[0]) == AddressRecord.CANONICAL_ADDRESS_VERSION, "Unknown canonical address version");
+        uint256 end = value.length;
+        while (end > 1 && value[end - 1] == 0) {
+            end--;
+        }
+        return string(value[1:end]);
+    }
+
+    // Alpha-3 codes up to the first zero, which the circuit follows with zeros only
+    function _readCountryList(bytes calldata value) private pure returns (string[] memory countries) {
+        uint256 count = 0;
+        while (count < COUNTRY_LIST_LENGTH && value[count * 3] != 0) {
+            count++;
+        }
+        countries = new string[](count);
+        for (uint256 i = 0; i < count; i++) {
+            countries[i] = string(value[i * 3:i * 3 + 3]);
+        }
+    }
+
+    function _readLocation(bytes calldata value) private pure returns (AddressLocation memory) {
+        require(uint8(value[0]) == 1, "Invalid address location");
+        return AddressLocation({
+            latitude: int32(uint32(bytes4(value[1:5]))),
+            longitude: int32(uint32(bytes4(value[5:9]))),
+            accuracyMeters: uint32(bytes4(value[9:13])),
+            timestamp: uint64(bytes8(value[13:21]))
+        });
+    }
+
+    function _isZero(bytes calldata value) private pure returns (bool) {
+        uint256 i = 0;
+        for (; i + 32 <= value.length; i += 32) {
+            if (bytes32(value[i:i + 32]) != 0) return false;
+        }
+        for (; i < value.length; i++) {
+            if (value[i] != 0) return false;
+        }
+        return true;
     }
 }

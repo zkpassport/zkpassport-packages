@@ -38,6 +38,24 @@ library CommittedInputLen {
     uint256 constant SANCTIONS = 33;
     uint256 constant FACEMATCH = 130;
     uint256 constant ATTESTED_ID = 130;
+    uint256 constant ADDRESS = 2048;
+}
+
+// The sub-records of an address proof's committed inputs: a tag, a 2-byte length and the value
+library AddressRecord {
+    uint8 constant CORE = 1;
+    uint8 constant DISCLOSE = 2;
+    uint8 constant COUNTRY_INCLUSION = 3;
+    uint8 constant COUNTRY_EXCLUSION = 4;
+    uint8 constant LOCATION = 5;
+    // Method (2), holder link (1), then the anchors: 32, 1, 32, 32 and 32 bytes, as a face match's
+    uint256 constant CORE_LENGTH = 132;
+    // The canonical address: a version byte, then UTF-8 text, zero-padded
+    uint256 constant DISCLOSE_LENGTH = 256;
+    uint256 constant COUNTRIES_LENGTH = 600;
+    // A present flag, latitude, longitude, accuracy and time
+    uint256 constant LOCATION_LENGTH = 21;
+    uint8 constant CANONICAL_ADDRESS_VERSION = 1;
 }
 
 // Gather all the public input indices in one place
