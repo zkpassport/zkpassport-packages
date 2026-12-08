@@ -15,6 +15,7 @@ import {
   getIssuingCountryExclusionCircuitInputs,
   getIssuingCountryInclusionCircuitInputs,
   getMrzDisclosedNames,
+  getSignedAddressParameters,
   getNationalityExclusionCircuitInputs,
   getNationalityInclusionCircuitInputs,
   isCscaSupported,
@@ -23,6 +24,8 @@ import {
 } from "../src/circuit-matcher"
 import { getCountryWeightedSum } from "../src/circuits/country"
 import { aadhaarToPassportViewModel, buildAadhaarSignedData } from "../src/circuits/aadhaar"
+import { AddressHolderLink } from "../src/circuits/proof-of-address"
+import { VerificationMethod } from "../src/types"
 import { createPackagedCertificatesFile, PACKAGED_CERT_TYPE_UIDAI } from "../src/registry"
 import { createSign, generateKeyPairSync } from "crypto"
 import { PackagedCertificate, PackagedCertificatesFile, Query, SaltedValue } from "../src/types"
@@ -1381,6 +1384,12 @@ describe("Circuit Matcher - Address", () => {
     expect(inputs.dg11).toEqual(rightPadArrayWithZeros(DG11, 1024))
     expect(inputs.dg11_len).toBe(DG11.length)
     expect(inputs.salted_private_nullifier).toEqual(disclose!.salted_private_nullifier)
+    expect(getSignedAddressParameters(inputs)).toEqual({
+      verificationMethod: VerificationMethod.ICAO_CHIP,
+      holderLink: AddressHolderLink.SAME_DOCUMENT,
+      anchors: { kind: "chip" },
+      disclosed: { version: 1, text: "A\nB C" },
+    })
   })
 
   it("refuses a chip address from an ID without DG11 or with one larger than the circuit takes", async () => {
@@ -1424,6 +1433,19 @@ describe("Circuit Matcher - Address", () => {
         name: "Rahul Kumar Sharma",
         dateOfBirth: "15-08-1990",
         gender: "M",
+        address: {
+          careOf: "",
+          district: "",
+          landmark: "",
+          house: "12",
+          location: "",
+          pinCode: "560038",
+          postOffice: "",
+          state: "",
+          street: "100 Feet Road",
+          subDistrict: "",
+          vtc: "",
+        },
       },
       new Uint8Array([0xff, 0x4f, 0xff, 0x51]),
     )
@@ -1444,5 +1466,13 @@ describe("Circuit Matcher - Address", () => {
     expect(inputs.comm_in).toEqual(disclose!.comm_in)
     expect(inputs.certificate_registry_root).toBe(certs.root)
     expect(inputs.qr_data_length).toBe(signedData.length)
+    expect(
+      getSignedAddressParameters({ ...inputs, request: { ...inputs.request, disclose: false } }),
+    ).toEqual({
+      verificationMethod: VerificationMethod.UIDAI_AADHAAR,
+      holderLink: AddressHolderLink.SAME_DOCUMENT,
+      anchors: { kind: "aadhaar", certificateRegistryRoot: BigInt(certs.root) },
+    })
+    expect(getSignedAddressParameters(inputs).disclosed?.text).toBe("12\n560038\n100 Feet Road")
   })
 })

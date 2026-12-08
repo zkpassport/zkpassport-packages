@@ -38,10 +38,18 @@ import {
   getRSAInfo,
   getRSAPSSParams,
 } from "./cms/utils"
-import { getAddressRequestInput } from "./circuits/proof-of-address"
+import {
+  AddressHolderLink,
+  type AddressParameters,
+  getAddressRequestInput,
+} from "./circuits/proof-of-address"
 import { type AddressLocation, getAddressLocationBytes } from "./proof-of-address/attestation"
-import { canonicalAddressBytes } from "./proof-of-address/encode"
-import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./proof-of-address/types"
+import { canonicalAddressBytes, encodeAddress } from "./proof-of-address/encode"
+import {
+  type AddressEvidence,
+  type CanonicalAddress,
+  MAX_CANONICAL_ADDRESS_BYTES,
+} from "./proof-of-address/types"
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
 import { countryCodeAlpha2ToAlpha3, normalizeCountryCode } from "./country/country"
 import { computeMerkleProof } from "./merkle-tree"
@@ -75,6 +83,7 @@ import {
   Query,
   RSADSCDataInputs,
   SaltedValue,
+  VerificationMethod,
 } from "./types"
 import {
   bigintToBytes,
@@ -1716,6 +1725,37 @@ export async function getAadhaarAddressCircuitInputs(
     service_subscope: `0x${serviceSubscope.toString(16)}`,
     request: getAddressRequestInput(query),
     nullifier_secret: "0x0",
+  }
+}
+
+/**
+ * What a chip or Aadhaar address proof commits to, from the inputs its circuit took: the
+ * document's method, the same document, no anchor for a chip and the certificate registry root
+ * for an Aadhaar QR, and the address the signed bytes carry when the request discloses it. These
+ * circuits take no country list.
+ */
+export function getSignedAddressParameters(
+  inputs:
+    | Pick<Awaited<ReturnType<typeof getChipAddressCircuitInputs>>, "dg11" | "dg11_len" | "request">
+    | Pick<
+        Awaited<ReturnType<typeof getAadhaarAddressCircuitInputs>>,
+        "qr_data" | "qr_data_length" | "certificate_registry_root" | "request"
+      >,
+): AddressParameters {
+  const chip = "dg11" in inputs
+  const evidence: AddressEvidence = chip
+    ? { source: "dg11", dg11: Uint8Array.from(inputs.dg11.slice(0, inputs.dg11_len)) }
+    : {
+        source: "aadhaar",
+        signedData: Uint8Array.from(inputs.qr_data.slice(0, inputs.qr_data_length)),
+      }
+  return {
+    verificationMethod: chip ? VerificationMethod.ICAO_CHIP : VerificationMethod.UIDAI_AADHAAR,
+    holderLink: AddressHolderLink.SAME_DOCUMENT,
+    anchors: chip
+      ? { kind: "chip" }
+      : { kind: "aadhaar", certificateRegistryRoot: BigInt(inputs.certificate_registry_root) },
+    ...(inputs.request.disclose && { disclosed: encodeAddress(evidence) }),
   }
 }
 
