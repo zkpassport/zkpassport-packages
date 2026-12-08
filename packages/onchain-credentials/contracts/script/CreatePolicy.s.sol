@@ -3,7 +3,7 @@ pragma solidity ^0.8.30;
 
 import {Script, console} from "forge-std/Script.sol";
 import {ZKPassportCredentials} from "../src/ZKPassportCredentials.sol";
-import {PolicyEvaluatorV2} from "../src/PolicyEvaluatorV2.sol";
+import {PolicyEvaluatorV3} from "../src/PolicyEvaluatorV3.sol";
 import {IPolicyEvaluator} from "../src/IPolicyEvaluator.sol";
 import {FaceMatchMode} from "@registry/lib/Types.sol";
 
@@ -25,6 +25,10 @@ import {FaceMatchMode} from "@registry/lib/Types.sol";
  *   POLICY_EXCLUDED_NATIONALITIES    required, comma separated ISO 3166-1 alpha-3, any order
  *   POLICY_ALLOWED_VERIFICATION_METHODS required, comma separated tiers (1, 2) or exact methods
  *                                    (100, 200, 201); empty accepts tier 1 only
+ *   POLICY_ADDRESS_REQUIRED          default false; true asks for an address proof
+ *   POLICY_ALLOWED_ADDRESS_VERIFICATION_METHODS required when an address is, comma separated
+ *                                    tiers (1, 2) or exact methods (100, 101, 200, 201); empty
+ *                                    accepts tier 1 only
  *   POLICY_DURATION_DAYS             default 90; also bounds how stale a sanctions check may be
  *   POLICY_OWNER_ISSUABLE            default false; ownerIssue() bypasses nullifier bookkeeping
  *   POLICY_OWNER_BANNABLE            default false; true lets the owner ban a wallet, removing any
@@ -65,18 +69,24 @@ contract CreatePolicyScript is Script {
     }
 
     function _requirements() internal view returns (bytes memory) {
-        PolicyEvaluatorV2.PolicyRequirements memory r = PolicyEvaluatorV2.PolicyRequirements({
+        PolicyEvaluatorV3.PolicyRequirements memory r = PolicyEvaluatorV3.PolicyRequirements({
             minAge: uint8(vm.envUint("POLICY_MIN_AGE")),
             sanctionsMode: _sanctionsMode(vm.envString("POLICY_SANCTIONS_MODE")),
             faceMatchMode: _faceMatchMode(vm.envString("POLICY_FACEMATCH_MODE")),
             includedNationalities: _countries("POLICY_INCLUDED_NATIONALITIES"),
             excludedNationalities: _countries("POLICY_EXCLUDED_NATIONALITIES"),
-            allowedVerificationMethods: _uints("POLICY_ALLOWED_VERIFICATION_METHODS")
+            allowedVerificationMethods: _uints("POLICY_ALLOWED_VERIFICATION_METHODS"),
+            addressRequired: vm.envOr("POLICY_ADDRESS_REQUIRED", false),
+            allowedAddressVerificationMethods: new uint256[](0)
         });
+        if (r.addressRequired) {
+            r.allowedAddressVerificationMethods = _uints("POLICY_ALLOWED_ADDRESS_VERIFICATION_METHODS");
+        }
         console.log("minAge      ", r.minAge);
         console.log("included    ", r.includedNationalities.length);
         console.log("excluded    ", r.excludedNationalities.length);
         console.log("methods     ", r.allowedVerificationMethods.length);
+        console.log("address     ", r.addressRequired);
         return abi.encode(r);
     }
 
@@ -101,11 +111,11 @@ contract CreatePolicyScript is Script {
         );
     }
 
-    function _sanctionsMode(string memory value) private pure returns (PolicyEvaluatorV2.SanctionsMode) {
+    function _sanctionsMode(string memory value) private pure returns (PolicyEvaluatorV3.SanctionsMode) {
         bytes32 h = keccak256(bytes(value));
-        if (h == keccak256("none")) return PolicyEvaluatorV2.SanctionsMode.NONE;
-        if (h == keccak256("normal")) return PolicyEvaluatorV2.SanctionsMode.NORMAL;
-        if (h == keccak256("strict")) return PolicyEvaluatorV2.SanctionsMode.STRICT;
+        if (h == keccak256("none")) return PolicyEvaluatorV3.SanctionsMode.NONE;
+        if (h == keccak256("normal")) return PolicyEvaluatorV3.SanctionsMode.NORMAL;
+        if (h == keccak256("strict")) return PolicyEvaluatorV3.SanctionsMode.STRICT;
         revert("POLICY_SANCTIONS_MODE must be none, normal or strict");
     }
 
