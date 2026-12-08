@@ -6,7 +6,7 @@ import {
   UserRejectedRequestError,
   encodeErrorResult,
 } from "viem"
-import { PolicyEvaluatorV2Abi, ZKPassportCredentialsAbi } from "@zkpassport/onchain-credentials"
+import { PolicyEvaluatorV3Abi, ZKPassportCredentialsAbi } from "@zkpassport/onchain-credentials"
 import { describeMintError } from "../src/mint/errors"
 
 describe("describeMintError", () => {
@@ -36,15 +36,18 @@ describe("describeMintError", () => {
   test("a revert forwarded from the policy evaluator is named too", () => {
     // issue() bubbles the evaluator's reverts, whose errors are not in the credentials ABI
     const data = encodeErrorResult({
-      abi: PolicyEvaluatorV2Abi,
-      errorName: "PolicyEvaluator__InvalidProof",
+      abi: PolicyEvaluatorV3Abi,
+      errorName: "PolicyEvaluator__AddressVerificationMethodNotAllowed",
     })
     const revert = new ContractFunctionRevertedError({
       abi: ZKPassportCredentialsAbi,
       data,
       functionName: "issue",
     })
-    expect(describeMintError(revert)).toEqual({ kind: "reverted", detail: "Invalid proof" })
+    expect(describeMintError(revert)).toEqual({
+      kind: "reverted",
+      detail: "Address verification method not allowed",
+    })
   })
 
   test("anything else is a plain failure carrying its message", () => {

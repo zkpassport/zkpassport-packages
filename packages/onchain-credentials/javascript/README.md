@@ -1,7 +1,7 @@
 # ZKPassport Onchain Credentials
 
 Typed [viem](https://viem.sh) bindings for the ZKPassport onchain credentials contract
-(`ZKPassportCredentials`, `PolicyEvaluatorV1` and `PolicyEvaluatorV2`), whose Solidity sources
+(`ZKPassportCredentials`, `PolicyEvaluatorV1`, `PolicyEvaluatorV2` and `PolicyEvaluatorV3`), whose Solidity sources
 live in [`packages/onchain-credentials/contracts`](../contracts).
 
 A credential is an ERC-1155 token a wallet holds for a *policy*. The policy declares what a
