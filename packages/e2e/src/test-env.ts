@@ -36,7 +36,15 @@ const SEPOLIA_FILE_HOSTS = [
 const CIRCUIT_VERSION = process.env.CIRCUIT_VERSION || "0.23.0"
 const DOMAIN = "localhost"
 
+type RequestOptions = Parameters<ZKPassport["request"]>[0]
+
 export type TestEnv = {
+  /** The fork of Sepolia the tests run on */
+  fork: ChainFork
+  /** The domain every request is made for */
+  domain: string
+  /** The RootVerifier that verifies outer EVM proofs on the fork */
+  rootVerifier: `0x${string}`
   /** A registry client for Sepolia that reads the fork */
   registry: RegistryClient
   /** URLs the fetch proxy blocked */
@@ -50,7 +58,13 @@ export type TestEnv = {
     query: (query: QueryBuilder) => QueryBuilder
     mode?: ProofMode
     overrides?: ProvingOverrides
+    request?: Pick<RequestOptions, "scope" | "allowedAddressVerificationMethods">
   }) => Promise<HeadlessApp>
+  /** The parameters a contract passes to the RootVerifier for a dev-mode outer EVM proof */
+  getSolidityVerifierParameters: (options: {
+    proof: ProofResult
+    scope?: string
+  }) => ReturnType<ZKPassport["getSolidityVerifierParameters"]>
   /** verify() in dev mode with the local verifier, reading the fork's registries */
   verify: (options: {
     proofs: ProofResult[]
@@ -91,9 +105,12 @@ export async function startTestEnv(): Promise<TestEnv> {
   const apps: HeadlessApp[] = []
 
   return {
+    fork,
+    domain: DOMAIN,
+    rootVerifier: zkPassport.getSolidityVerifierDetails().address,
     registry,
     blockedFetches: fetchProxy.blocked,
-    runHeadlessApp: async ({ passport, query, mode = "fast", overrides }) => {
+    runHeadlessApp: async ({ passport, query, mode = "fast", overrides, request }) => {
       const queryBuilder = await zkPassport.request({
         name: "ZKPassport e2e",
         logo: "https://zkpassport.id/favicon.png",
@@ -101,6 +118,7 @@ export async function startTestEnv(): Promise<TestEnv> {
         mode,
         devMode: true,
         bridgeUrl: bridgeRelay.url,
+        ...request,
       })
       const app = await runHeadlessApp({
         query: query(queryBuilder).done(),
@@ -112,6 +130,8 @@ export async function startTestEnv(): Promise<TestEnv> {
       apps.push(app)
       return app
     },
+    getSolidityVerifierParameters: ({ proof, scope }) =>
+      zkPassport.getSolidityVerifierParameters({ proof, scope, devMode: true }),
     verify: async ({ proofs, queryResult, originalQuery, circuitManifest }) => {
       manifestOverride = circuitManifest
 

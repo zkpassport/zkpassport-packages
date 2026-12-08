@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { CircuitManifest, PackagedCircuit } from "@zkpassport/utils"
@@ -27,6 +27,16 @@ export function loadPackagedCircuits(dir: string): PackagedCircuits {
       .filter((file) => file.endsWith(".json"))
       .map((file) => readJson(join(circuitsDir, file))),
   }
+}
+
+/** Whether LOCAL_CIRCUITS_DIR holds packaged circuits whose manifest lists `circuit` */
+export function localCircuitsHave(circuit: string): boolean {
+  const dir = process.env.LOCAL_CIRCUITS_DIR
+  const manifest = dir && join(dir, "manifest.json")
+  if (!manifest || !existsSync(manifest)) {
+    return false
+  }
+  return circuit in readJson<CircuitManifest>(manifest).circuits
 }
 
 /** Answer requests to the circuits CDN at `circuitUrl` with the given manifest and circuits */
