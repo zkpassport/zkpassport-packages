@@ -12,6 +12,11 @@ import {MockRegistry} from "./MockRegistry.sol";
 import {VerificationMethod} from "../src/lib/VerificationMethods.sol";
 import {ProofType, Environment, FaceMatchMode, OS} from "../src/lib/Types.sol";
 
+// The anchor of a build signed with the debug keystore: the circuit commits whichever environment
+// the prover gives, so production must only ever pass with the production build's anchor
+bytes32 constant ANDROID_DEVELOPMENT_INTEGRITY_ANCHOR =
+    0x0621b31c7656538ef85da23172d39f6b541901280c51c2b3d5990fb0812deb8a;
+
 contract AttestedIdHarness {
     function getAttestedIdProofInputs(bytes calldata committedInputs)
         external
@@ -235,6 +240,19 @@ contract AttestedIdTest is Test {
         // Non strict mode
         assertFalse(harness.isValid(s, root, prod, app, 0, FaceMatchMode.REGULAR));
         assertFalse(harness.isValid(s, root, prod, app, 0, FaceMatchMode.NONE));
+    }
+
+    function testIsValidAndroidRejectsProductionUnderADevelopmentBuildAnchor() public view {
+        assertFalse(
+            harness.isValid(
+                VerificationMethod.ATTESTED_CAPTURE_ANDROID,
+                AppAttest.GOOGLE_RSA_ROOT_KEY_HASH,
+                Environment.PRODUCTION,
+                AppAttest.ANDROID_APP_ID_HASH,
+                ANDROID_DEVELOPMENT_INTEGRITY_ANCHOR,
+                FaceMatchMode.STRICT
+            )
+        );
     }
 
     function testIsValidAndroidRejectsWrongFields() public view {

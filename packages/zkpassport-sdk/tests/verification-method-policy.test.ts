@@ -6,6 +6,9 @@ import {
   ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR,
   ANDROID_HARDWARE_INTEGRITY_ANCHOR,
   GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
+  EMPTY_ATTESTATION_REVOCATION_ROOT,
+  getAndroidIntegrityAnchor,
+  getFacematchParameterCommitment,
   getAttestedIdEvmParameterCommitment,
   type AttestedIdCommittedInputs,
   getAttestedIdParameterCommitment,
@@ -183,6 +186,30 @@ describe("android attested ID parameters", () => {
         "0.24.0",
       ).isCorrect,
     ).toBe(false)
+  })
+
+  test("a production claim under a development build's anchor is not the commitment expected", async () => {
+    const commit = (environment: "production" | "development", anchor: bigint) =>
+      getFacematchParameterCommitment(
+        BigInt(android.rootKeyLeaf),
+        environment === "production" ? 1n : 0n,
+        BigInt(android.appIdHash),
+        2n,
+        anchor,
+        BigInt(EMPTY_ATTESTATION_REVOCATION_ROOT),
+      )
+    const expected = (environment: "production" | "development") =>
+      commit(environment, getAndroidIntegrityAnchor("0.24.0", environment))
+
+    expect(await commit("production", ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR)).not.toEqual(
+      await expected("production"),
+    )
+    expect(await commit("development", ANDROID_HARDWARE_INTEGRITY_ANCHOR)).not.toEqual(
+      await expected("development"),
+    )
+    expect(await commit("production", ANDROID_HARDWARE_INTEGRITY_ANCHOR)).toEqual(
+      await expected("production"),
+    )
   })
 
   test("before circuits 0.24.0, refuses the hardware integrity anchor", () => {

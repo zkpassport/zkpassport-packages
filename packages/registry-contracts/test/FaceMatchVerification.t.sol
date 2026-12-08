@@ -68,6 +68,17 @@ contract FaceMatchVerificationTest is Test {
         assertTrue(helper.isFaceMatchVerified(FaceMatchMode.STRICT, OS.ANY, androidInputs(REVOCATION_ROOT)));
     }
 
+    function testRejectsAndroidProofClaimingProductionUnderADevelopmentBuildAnchor() public view {
+        bytes memory inputs = facematchInputs(
+            AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH,
+            AppAttest.ANDROID_APP_ID_HASH,
+            0x0621b31c7656538ef85da23172d39f6b541901280c51c2b3d5990fb0812deb8a,
+            REVOCATION_ROOT
+        );
+        assertFalse(helper.isFaceMatchVerified(FaceMatchMode.STRICT, OS.ANDROID, inputs));
+        assertFalse(helper.isFaceMatchVerified(FaceMatchMode.STRICT, OS.ANY, inputs));
+    }
+
     function testRejectsAndroidProofWithStaleRevocationRoot() public {
         revocationRegistry.setShouldReturnValid(false);
         assertFalse(helper.isFaceMatchVerified(FaceMatchMode.STRICT, OS.ANDROID, androidInputs(REVOCATION_ROOT)));
