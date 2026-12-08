@@ -123,7 +123,7 @@ pub(crate) global BIND_LONGEST_CUSTOM_DATA_COMMITMENT: Field =
 /// check against a synthetic certificate registry and the release's circuit registry, current_date
 /// 2050-01-01), in the K=4 layout parse.nr decodes.
 pub(crate) global FIXTURE_PUBLIC_INPUTS: [Field; 10] = [
-    0x1b8e5d87ccfbc9a6bc78d462cef815afa7f1ad749bb9b00141a1bcc3b776cb5c, // cert root
+    0x1af9fc6d8a42247192980854367ef9538d076332502c0319aae83fd034d6d8cd, // cert root
     0x002ec7a7f7faa8aa6507eec1920a6b775114de2c5a9d9c608fce9223d5cc6321, // circuit root
     0x00000000000000000000000000000000000000000000000000000000967a7600, // current_date
     0x0000000000000000000000000000000000000000000000000000000000000000, // domain

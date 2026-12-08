@@ -12,11 +12,11 @@ pub fn generate_inputs(request_json: &str) -> String {
 }
 
 #[wasm_bindgen]
-pub fn manifest_url(chain_id: u64, version: &str) -> String {
-    zkpassport_core::plan::manifest_url_by_version(chain_id, version)
+pub fn manifest_url(chain_id: u64, version: &str) -> Result<String, JsError> {
+    zkpassport_core::plan::manifest_url_by_version(chain_id, version).map_err(|e| JsError::new(&e))
 }
 
 #[wasm_bindgen]
-pub fn certificates_url(chain_id: u64, root: &str) -> String {
-    zkpassport_core::plan::certificates_url(chain_id, root)
+pub fn certificates_url(chain_id: u64, root: &str) -> Result<String, JsError> {
+    zkpassport_core::plan::certificates_url(chain_id, root).map_err(|e| JsError::new(&e))
 }

@@ -112,10 +112,16 @@ impl Session {
                 let chain = self.chain_id();
                 let ver = self.config.get("circuit_version").and_then(|v| v.as_str()).unwrap_or("");
                 let root = self.config.get("certificates_root").and_then(|v| v.as_str()).unwrap_or("");
-                json!({ "action": "fetch", "requests": [
-                    { "id": "certs", "url": zkpassport_core::plan::certificates_url(chain, root) },
-                    { "id": "manifest", "url": zkpassport_core::plan::manifest_url_by_version(chain, ver) },
-                ]})
+                let urls = zkpassport_core::plan::certificates_url(chain, root).and_then(|certs| {
+                    Ok((certs, zkpassport_core::plan::manifest_url_by_version(chain, ver)?))
+                });
+                match urls {
+                    Ok((certs, manifest)) => json!({ "action": "fetch", "requests": [
+                        { "id": "certs", "url": certs },
+                        { "id": "manifest", "url": manifest },
+                    ]}),
+                    Err(e) => self.fail(e),
+                }
             }
             Phase::FetchCircuits => {
                 self.phase = Phase::AwaitCircuits;
