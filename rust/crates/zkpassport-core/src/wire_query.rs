@@ -5,6 +5,7 @@
 //! @zkpassport/sdk (`src/public-input-checker.ts`). A cross-repo contract: keep them the same.
 //! Unlike `toWireQuery`, countries must be alpha-3 codes, not English names.
 
+use crate::disclosure::{format_bound_data, BoundData, COUNTRY_LIST_LENGTH};
 use crate::network::chain_name;
 use serde_json::{json, Map, Value};
 
@@ -134,12 +135,22 @@ fn countries(key: &str, list: &Value) -> Result<Value, String> {
             return Err(format!("{key}: use alpha-3 country codes such as \"FRA\", got {code}"));
         }
     }
+    if codes.len() > COUNTRY_LIST_LENGTH {
+        return Err(format!("{key}: at most {COUNTRY_LIST_LENGTH} countries"));
+    }
     Ok(list.clone())
 }
 
 fn wire_bind(bind: &Value) -> Result<Map<String, Value>, String> {
     let mut wire = Map::new();
     if let Some(account) = field(bind, "account") {
+        // The Rust and TypeScript encoders give the same bytes only for these
+        let is_hex = account.as_str().and_then(|a| a.strip_prefix("0x")).is_some_and(|digits| {
+            !digits.is_empty() && digits.len() % 2 == 0 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+        if !is_hex {
+            return Err(format!("bind.account: expected 0x and an even number of hex digits, got {account}"));
+        }
         wire.insert("user_address".into(), account.clone());
     }
     if let Some(chain_id) = field(bind, "chainId") {
@@ -147,8 +158,20 @@ fn wire_bind(bind: &Value) -> Result<Map<String, Value>, String> {
         wire.insert("chain".into(), json!(chain_name(id)?));
     }
     if let Some(data) = field(bind, "data") {
+        if data.as_str().is_none_or(str::is_empty) {
+            return Err(format!("bind.data: expected text, got {data}"));
+        }
         wire.insert("custom_data".into(), data.clone());
     }
+    let wire_text = |key: &str| wire.get(key).and_then(Value::as_str).map(String::from);
+    // Too long for the bind circuit: refused here rather than after the user scanned their ID
+    let bound = BoundData {
+        user_address: wire_text("user_address"),
+        chain: wire_text("chain"),
+        custom_data: wire_text("custom_data"),
+    };
+    format_bound_data(&bound)
+        .map_err(|reason| format!("bind: {reason}"))?;
     Ok(wire)
 }
 
@@ -258,12 +281,22 @@ mod tests {
 
     #[test]
     fn bind_maps_to_the_keys_the_circuits_read() {
-        let bind = json!({ "account": "0xabc", "chainId": 8453, "data": "nonce" });
+        let bind = json!({ "account": "0xabcd", "chainId": 8453, "data": "nonce" });
 
         assert_eq!(
             to_wire_query(&json!({}), Some(&bind)).unwrap(),
-            json!({ "bind": { "user_address": "0xabc", "chain": "base", "custom_data": "nonce" } })
+            json!({ "bind": { "user_address": "0xabcd", "chain": "base", "custom_data": "nonce" } })
         );
+    }
+
+    #[test]
+    fn a_request_the_circuits_cannot_prove_is_rejected() {
+        let bind = |bind: Value| to_wire_query(&json!({}), Some(&bind));
+        assert!(bind(json!({ "account": "0xabc" })).is_err());
+        assert!(bind(json!({ "account": "abcd" })).is_err());
+        assert!(bind(json!({ "data": "x".repeat(507) })).is_err());
+        let countries = vec!["FRA"; COUNTRY_LIST_LENGTH + 1];
+        assert!(to_wire_query(&json!({ "nationality": { "excluded": countries } }), None).is_err());
     }
 
     #[test]

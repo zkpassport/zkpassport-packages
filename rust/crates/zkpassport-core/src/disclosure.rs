@@ -321,10 +321,13 @@ pub fn country_from_weighted_sum(w: u64) -> String {
     String::from_utf8_lossy(&[a, b, c]).to_string()
 }
 
+/// The number of countries a country circuit's list holds.
+pub const COUNTRY_LIST_LENGTH: usize = 200;
+
 /// Inclusion: `country_list` = 200 raw alpha-3 strings, zero-triple padded.
 fn country_list_strings(countries: &[String]) -> Vec<String> {
     let zero = "\u{0}\u{0}\u{0}".to_string();
-    let mut list = vec![zero; 200];
+    let mut list = vec![zero; COUNTRY_LIST_LENGTH];
     for (i, c) in countries.iter().enumerate() {
         list[i] = c.clone();
     }
@@ -335,7 +338,7 @@ fn country_list_strings(countries: &[String]) -> Vec<String> {
 fn country_list_sums(countries: &[String]) -> Vec<u64> {
     let mut sums: Vec<u64> = countries.iter().map(|c| country_weighted_sum(c)).collect();
     sums.sort_unstable();
-    sums.resize(200, 0);
+    sums.resize(COUNTRY_LIST_LENGTH, 0);
     sums
 }
 

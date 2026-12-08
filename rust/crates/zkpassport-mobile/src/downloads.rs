@@ -121,6 +121,10 @@ pub(crate) fn host(url: &str) -> &str {
 
 /// Writes the whole file or nothing, so a stopped app leaves no half-written file behind.
 fn save(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    // The app's cache can be cleared while it runs
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
     let unfinished = path.with_extension("unfinished");
     fs::write(&unfinished, content)?;
     fs::rename(unfinished, path)

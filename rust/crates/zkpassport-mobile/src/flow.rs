@@ -27,6 +27,7 @@ use zkpassport_core::plan::{
     certificates_url, manifest_url_by_root, manifest_url_by_version, packaged_circuit_url, CircuitManifest,
 };
 use zkpassport_core::registry::{PackagedCertificate, Revocation};
+use zkpassport_core::sanctions::HOLDER_IS_LISTED;
 
 /// The circuit release this SDK is built for.
 const CIRCUIT_VERSION: &str = "0.23.0";
@@ -277,22 +278,29 @@ pub(crate) async fn prove(
     if let Some(sanctions) = request.wire_query.get("sanctions") {
         progress.on_progress(ProofProgress::CheckingSanctions);
         let is_strict = sanctions["strict"] == true;
-        let tree_file = platform.downloads.sanctions_tree(chain_id, &roots.sanctions).await?;
-        let tree: Vec<Vec<String>> = serde_json::from_slice(&tree_file).map_err(ZkPassportError::registry)?;
-        let sanctions_inputs = get_sanctions_circuit_inputs(
-            &document.disclosure_input(hide_unique_identifier),
-            &tree,
-            is_strict,
-            &salts.disclosure,
-            &nullifier_secret,
-            &service_scope,
-            &service_subscope,
-            proof_time,
-            oprf_proof,
-            Some(&roots.sanctions),
-        )
-        .map_err(ZkPassportError::registry)?;
         let circuit = manifest_circuit(&manifest, chain_id, circuit_variant("exclusion_check_sanctions"))?;
+        // The list (about 36 MB) is freed before the proof needs the memory
+        let sanctions_inputs = {
+            let tree: Vec<Vec<String>> =
+                serde_json::from_slice(&platform.downloads.sanctions_tree(chain_id, &roots.sanctions).await?)
+                    .map_err(ZkPassportError::registry)?;
+            get_sanctions_circuit_inputs(
+                &document.disclosure_input(hide_unique_identifier),
+                &tree,
+                is_strict,
+                &salts.disclosure,
+                &nullifier_secret,
+                &service_scope,
+                &service_subscope,
+                proof_time,
+                oprf_proof,
+                Some(&roots.sanctions),
+            )
+            .map_err(|reason| match reason.as_str() {
+                HOLDER_IS_LISTED => ZkPassportError::RequirementsNotMet { circuit: circuit.name.clone() },
+                _ => ZkPassportError::registry(reason),
+            })?
+        };
         let circuit_name = &circuit.name;
         let committed_inputs = json!({ circuit_name: { "rootHash": sanctions_inputs["root"], "isStrict": is_strict } });
         let proof =

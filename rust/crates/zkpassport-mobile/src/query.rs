@@ -165,6 +165,7 @@ pub enum ProofMode {
 #[derive(Clone, Default, uniffi::Record, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bind {
+    /// 0x and an even number of hex digits, such as a wallet address.
     #[uniffi(default = None)]
     pub account: Option<String>,
     #[uniffi(default = None)]
@@ -408,7 +409,7 @@ mod tests {
             facematch: Some(FacematchMode::Regular),
             ..Default::default()
         };
-        let bind = Bind { account: Some("0xabc".into()), chain_id: Some(8453), data: Some("nonce".into()) };
+        let bind = Bind { account: Some("0xabcd".into()), chain_id: Some(8453), data: Some("nonce".into()) };
 
         let wire = wire_query(&query, Some(&bind)).unwrap();
 
@@ -422,7 +423,7 @@ mod tests {
                 "document_type": { "disclose": true },
                 "sanctions": { "strict": true },
                 "facematch": { "mode": "regular" },
-                "bind": { "user_address": "0xabc", "chain": "base", "custom_data": "nonce" },
+                "bind": { "user_address": "0xabcd", "chain": "base", "custom_data": "nonce" },
             })
         );
     }
@@ -444,7 +445,7 @@ mod tests {
                 "allowedVerificationMethods": [1, 200],
                 "validity": 86400,
             },
-            "bind": { "account": "0xabc", "chainId": 8453, "data": "nonce" },
+            "bind": { "account": "0xabcd", "chainId": 8453, "data": "nonce" },
             "mode": "compressed-evm",
         }))
         .unwrap();
@@ -461,7 +462,7 @@ mod tests {
                 "document_type": { "disclose": true },
                 "sanctions": { "strict": true },
                 "facematch": { "mode": "regular" },
-                "bind": { "user_address": "0xabc", "chain": "base", "custom_data": "nonce" },
+                "bind": { "user_address": "0xabcd", "chain": "base", "custom_data": "nonce" },
             })
         );
         assert_eq!(request.service.scope, "signup");
