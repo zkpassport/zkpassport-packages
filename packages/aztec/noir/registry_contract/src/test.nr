@@ -596,7 +596,8 @@ unconstrained fn published_revocation_root_accepted() {
 }
 
 // The constructor gives the attestation revocation registry its mode and window: a superseded
-// root stays accepted for the window past its replacement, to the second
+// root stays accepted for the window past its replacement. A transaction expires after its anchor
+// block, so the last anchor that can use the root is one second before the window ends.
 #[test]
 unconstrained fn superseded_revocation_root_accepted_to_the_end_of_the_window() {
     let (env, registry_address, _, user, start) =
@@ -607,7 +608,7 @@ unconstrained fn superseded_revocation_root_accepted_to_the_end_of_the_window() 
         user,
         registry.assert_attestation_revocation_root_accepted(REVOCATION_ROOT),
     );
-    env.mine_block_at(start + 2 * DAY - 1);
+    env.mine_block_at(start + 2 * DAY - 2);
     let _ = env.view_private(
         user,
         registry.assert_attestation_revocation_root_accepted(REVOCATION_ROOT),

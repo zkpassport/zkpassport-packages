@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Regenerate the proof fixtures consumed by test-recursive-verification.sh (and by the TXE tests).
 #
-# Usage: ./generate-proof-fixtures.sh [disclose|age] ...   (default: both)
+# Usage: ./generate-proof-fixtures.sh [disclose|age|sanctions_facematch] ...   (default: disclose age)
+#
+# BIND_ADDRESS, BIND_CHAIN_ID, SERVICE_DOMAIN, SERVICE_SCOPE and FIXTURE_NOW change what a proof is
+# bound to, made for and dated; generate-proof-fixtures.ts has their defaults.
 #
 # The generator imports the circuits repo's TS sources and deps from the `circuits/` submodule
 # (pinned to the commit the committed fixtures were built from) and runs with cwd = the
@@ -34,9 +37,13 @@ fi
 mkdir -p "$HARNESS_DIR/fixtures"
 
 for KIND in "${KINDS[@]}"; do
-  # The age lane carries a bind subproof on top of the disclosure one, hence count_5.
-  COUNT=4
-  if [ "$KIND" = age ]; then COUNT=5; fi
+  # The outer circuit's subproof count: the three base subproofs and one per check
+  case $KIND in
+    disclose) COUNT=4 ;;
+    age) COUNT=5 ;;
+    sanctions_facematch) COUNT=7 ;;
+    *) echo "unknown fixture kind '$KIND'" >&2; exit 2 ;;
+  esac
   OUT=$HARNESS_DIR/fixtures/outer_count_${COUNT}_$KIND.json
   echo "== generating $KIND fixture -> $OUT"
   # tsx is run directly, not through npx: npx would put the submodule's node_modules/.bin, and

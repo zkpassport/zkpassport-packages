@@ -1,5 +1,5 @@
 // Run the `zkpassport` library against a REAL ZKPassport `outer_count_4`
-// proof under the Aztec v6.0.0 toolchain (nargo 1.0.0-rc.3, bb 6.0.0).
+// proof under the Aztec v6.1.0 toolchain (nargo 1.0.0-rc.3, bb 6.1.0).
 // The recursion constraint is a no-op during witness generation, so the
 // pass/fail signal is `bb prove` + `bb verify` on this circuit.
 //

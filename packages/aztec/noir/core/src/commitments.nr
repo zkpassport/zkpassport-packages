@@ -53,6 +53,28 @@ pub fn nationality_exclusion_commitment<let N: u32>(countries: [Alpha3CountryCod
     country_exclusion_commitment(PROOF_TYPE_NATIONALITY_EXCLUSION, countries)
 }
 
+/// nationality not in a list of alpha-3 codes packed as 24-bit numbers, `(b0 << 16) | (b1 << 8) |
+/// b2`, strictly ascending and zero-padded at the end: the form L1's PolicyEvaluatorV2 takes. The
+/// same commitment as `nationality_exclusion_commitment` of the same countries. A list in any other
+/// form fails.
+pub fn nationality_exclusion_commitment_sorted<let N: u32>(codes: [u32; N]) -> Field {
+    std::static_assert(N != 0, "empty country list");
+    std::static_assert(N <= COUNTRY_LIST_LENGTH, "too many countries");
+    let mut list = [0 as u32; COUNTRY_LIST_LENGTH];
+    for i in 0..N {
+        assert(
+            (codes[i] == 0) | is_country_code(codes[i]),
+            "country code not three letters A to Z",
+        );
+        list[i] = codes[i];
+    }
+
+    // The circuits' own check of the list also rejects a list with no country or with a zero
+    // before a country
+    assert(check_country_list_sorted(list), "countries not strictly ascending");
+    country_exclusion_param_commitment(PROOF_TYPE_NATIONALITY_EXCLUSION, list)
+}
+
 /// issuing country in a list, given in the order the proof request lists it
 pub fn issuing_country_inclusion_commitment<let N: u32>(
     countries: [Alpha3CountryCode; N],
@@ -288,12 +310,20 @@ fn country_weighted_sum(country: Alpha3CountryCode) -> u32 {
     (bytes[0] as u32) * 0x10000 + (bytes[1] as u32) * 0x100 + (bytes[2] as u32)
 }
 
+// Three letters A to Z, as L1's PolicyEvaluatorV2 requires. Such a code is also below 2^24, as the
+// circuits require.
+fn is_country_code(code: u32) -> bool {
+    let is_letter = |byte: u32| (byte >= 65) & (byte <= 90);
+    is_letter(code >> 16) & is_letter((code >> 8) & 0xff) & is_letter(code & 0xff)
+}
+
 mod test {
     use crate::app_attest::{APPLE_ROOT_KEY_HASH, IOS_APP_CLIP_APP_ID_HASH, IOS_APP_ID_HASH};
     use crate::commitments::{
-        age_commitment, bind_commitment, birthdate_commitment, disclose_commitment,
-        expiry_date_commitment, face_match_commitment, issuing_country_exclusion_commitment,
-        issuing_country_inclusion_commitment, nationality_exclusion_commitment,
+        age_commitment, bind_commitment, birthdate_commitment, country_weighted_sum,
+        disclose_commitment, expiry_date_commitment, face_match_commitment,
+        issuing_country_exclusion_commitment, issuing_country_inclusion_commitment,
+        nationality_exclusion_commitment, nationality_exclusion_commitment_sorted,
         nationality_inclusion_commitment, sanctions_commitment,
     };
     use crate::constants::CUSTOM_DATA_MAX_LENGTH;
@@ -484,6 +514,56 @@ mod test {
     #[test(should_fail_with = "repeated country in exclusion list")]
     fn repeated_excluded_country_rejected() {
         let _ = nationality_exclusion_commitment(["PRK", "IRN", "PRK"]);
+    }
+
+    #[test]
+    fn sorted_nationality_exclusion_matches_conformance_anchor() {
+        assert(
+            nationality_exclusion_commitment_sorted(["IRN", "PRK", "SYR"].map(country_weighted_sum))
+                == NATIONALITY_EXCLUSION_COMMITMENT,
+        );
+    }
+
+    #[test]
+    fn zero_padding_does_not_change_the_sorted_exclusion_commitment() {
+        let mut codes = [0 as u32; 16];
+        codes[0] = country_weighted_sum("IRN");
+        codes[1] = country_weighted_sum("PRK");
+        codes[2] = country_weighted_sum("SYR");
+        assert(nationality_exclusion_commitment_sorted(codes) == NATIONALITY_EXCLUSION_COMMITMENT);
+    }
+
+    #[test(should_fail_with = "Country list cannot start with 0")]
+    fn sorted_exclusion_without_a_country_rejected() {
+        let _ = nationality_exclusion_commitment_sorted([0 as u32; 16]);
+    }
+
+    #[test(should_fail_with = "Country list cannot contain 0s before the last non-0 element")]
+    fn sorted_exclusion_with_a_country_after_a_zero_rejected() {
+        let _ = nationality_exclusion_commitment_sorted([
+            country_weighted_sum("IRN"),
+            0,
+            country_weighted_sum("PRK"),
+        ]);
+    }
+
+    // Germany's code in the MRZ, which the circuits read as DEU
+    #[test(should_fail_with = "country code not three letters A to Z")]
+    fn sorted_exclusion_with_a_code_other_than_three_letters_rejected() {
+        let _ = nationality_exclusion_commitment_sorted([country_weighted_sum("D<<")]);
+    }
+
+    #[test(should_fail_with = "country code not three letters A to Z")]
+    fn sorted_exclusion_with_a_code_above_24_bits_rejected() {
+        let _ = nationality_exclusion_commitment_sorted([0x1000000 + country_weighted_sum("IRN")]);
+    }
+
+    #[test(should_fail_with = "countries not strictly ascending")]
+    fn sorted_exclusion_with_a_repeated_country_rejected() {
+        let _ = nationality_exclusion_commitment_sorted([
+            country_weighted_sum("IRN"),
+            country_weighted_sum("IRN"),
+        ]);
     }
 
     #[test]
