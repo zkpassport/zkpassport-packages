@@ -16,6 +16,7 @@ import {
   VerificationTier,
 } from "@zkpassport/utils"
 import { encodeAddress } from "@zkpassport/utils/proof-of-address"
+import type { RegistryClient } from "@zkpassport/registry"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
   GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH,
@@ -99,6 +100,7 @@ const selfDeclaredResult: QueryResult = {
 async function proofs(
   address: AddressParameters | undefined,
   committed: number[] | undefined = address && Array.from(formatAddressCommittedInputs(address)),
+  name = "address_attested_ios",
 ): Promise<ProofResult[]> {
   const comm = BigInt("0x" + ATTESTED_PUBLIC_INPUTS.slice(0, 64))
   const now = Math.floor(Date.now() / 1000)
@@ -126,7 +128,7 @@ async function proofs(
   return [
     attested,
     {
-      name: "address_attested_ios",
+      name,
       version: "0.23.0" as const,
       proof: publicInputs.map(field).join("") + body,
       committedInputs: { address: { bytes: committed } },
@@ -139,6 +141,7 @@ async function check(
   query: Query,
   result: QueryResult,
   allowedAddressVerificationMethods?: AllowedVerificationMethod[],
+  registryClient?: RegistryClient,
 ) {
   return PublicInputChecker.checkPublicInputs(
     DOMAIN,
@@ -149,7 +152,7 @@ async function check(
     SCOPE,
     undefined,
     true,
-    undefined,
+    registryClient,
     [VerificationTier.DEVICE_ATTESTED],
     allowedAddressVerificationMethods,
   )
@@ -270,17 +273,57 @@ describe("an address proof", () => {
     expect(malformed.queryResultErrors.address?.commitment).toBeDefined()
   })
 
-  test("refuses a chip address, which no circuit proves yet", async () => {
+  test("verifies an address a chip signs, which rests on no anchor", async () => {
     const chip: AddressParameters = {
       ...documentAddress,
       verificationMethod: VerificationMethod.ICAO_CHIP,
       anchors: { kind: "chip" },
     }
-    const checked = await check(await proofs(chip), documentQuery, {
-      address: { ...documentResult.address!, verificationMethod: VerificationMethod.ICAO_CHIP },
+    const checked = await check(
+      await proofs(chip, undefined, "address_chip_dg_sha256_sig_256"),
+      documentQuery,
+      { address: { ...documentResult.address!, verificationMethod: VerificationMethod.ICAO_CHIP } },
+      [VerificationTier.GOVERNMENT_SIGNED],
+    )
+    expect(checked.queryResultErrors).toEqual({})
+    expect(checked.isCorrect).toBe(true)
+    expect(checked.addressVerificationMethod).toBe(VerificationMethod.ICAO_CHIP)
+  })
+
+  test("verifies an Aadhaar address only under a certificate root the registry holds", async () => {
+    const registryRoot = 0x1f2e3d4c5b6a7988n
+    const registry = {
+      isCertificateRootValid: async (root: string) => BigInt(`0x${root}`) === registryRoot,
+      isCircuitRootValid: async () => true,
+    } as unknown as RegistryClient
+    const aadhaar = (certificateRegistryRoot: bigint): AddressParameters => ({
+      ...documentAddress,
+      verificationMethod: VerificationMethod.UIDAI_AADHAAR,
+      anchors: { kind: "aadhaar", certificateRegistryRoot },
     })
-    expect(checked.isCorrect).toBe(false)
-    expect(checked.queryResultErrors.address?.circuit?.message).toContain("No address circuit")
+    const result = {
+      address: { ...documentResult.address!, verificationMethod: VerificationMethod.UIDAI_AADHAAR },
+    }
+
+    const accepted = await check(
+      await proofs(aadhaar(registryRoot), undefined, "address_aadhaar"),
+      documentQuery,
+      result,
+      [VerificationTier.GOVERNMENT_SIGNED],
+      registry,
+    )
+    expect(accepted.queryResultErrors).toEqual({})
+    expect(accepted.isCorrect).toBe(true)
+
+    const refused = await check(
+      await proofs(aadhaar(0x0badn), undefined, "address_aadhaar"),
+      documentQuery,
+      result,
+      [VerificationTier.GOVERNMENT_SIGNED],
+      registry,
+    )
+    expect(refused.isCorrect).toBe(false)
+    expect(refused.queryResultErrors.address?.certificate?.message).toContain("unrecognized")
   })
 
   test("is required by a request about the address", async () => {
