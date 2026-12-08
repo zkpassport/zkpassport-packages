@@ -1,8 +1,10 @@
 import { Alpha3Code } from "i18n-iso-countries"
 import {
   calculateAge,
+  getAadhaarAddressCircuitInputs,
   getAgeCircuitInputs,
   getBirthdateCircuitInputs,
+  getChipAddressCircuitInputs,
   getCscaForPassportAsync,
   getDSCCircuitInputs,
   getDSCCountry,
@@ -20,6 +22,9 @@ import {
   isIDSupported,
 } from "../src/circuit-matcher"
 import { getCountryWeightedSum } from "../src/circuits/country"
+import { aadhaarToPassportViewModel, buildAadhaarSignedData } from "../src/circuits/aadhaar"
+import { createPackagedCertificatesFile, PACKAGED_CERT_TYPE_UIDAI } from "../src/registry"
+import { createSign, generateKeyPairSync } from "crypto"
 import { PackagedCertificate, PackagedCertificatesFile, Query, SaltedValue } from "../src/types"
 import {
   getNowTimestamp,
@@ -1350,4 +1355,94 @@ describe("Circuit Matcher - ECDSA", () => {
       oprf_proof: OPRF_ZERO_PROOF,
     })
   }, 30000)
+})
+
+describe("Circuit Matcher - Address", () => {
+  const SALTS = { dg1Salt: 11n, expiryDateSalt: 12n, dg2HashSalt: 13n, privateNullifierSalt: 14n }
+  const QUERY: Query = { address: { disclose: true } }
+  const CURRENT_DATE = 1796206947
+  const DG11 = [0x6b, 0x09, 0x5f, 0x42, 0x06, ...Array.from(new TextEncoder().encode("A<<B C"))]
+
+  const withDg11 = (dg11: number[]) => {
+    const passport = createMockPassport()
+    passport.dataGroups = [
+      ...passport.dataGroups,
+      { groupNumber: 11, name: "DG11", hash: [], value: dg11 },
+    ]
+    return passport
+  }
+
+  it("builds a chip address's inputs on the ID's commitment, with DG11 as read", async () => {
+    const passport = withDg11(DG11)
+    const inputs = await getChipAddressCircuitInputs(passport, QUERY, SALTS, 1n, 2n, CURRENT_DATE)
+    const disclose = await getDiscloseCircuitInputs(passport, {}, SALTS, 0n, 1n, 2n, CURRENT_DATE)
+
+    expect(inputs.comm_in).toEqual(disclose!.comm_in)
+    expect(inputs.dg11).toEqual(rightPadArrayWithZeros(DG11, 1024))
+    expect(inputs.dg11_len).toBe(DG11.length)
+    expect(inputs.salted_private_nullifier).toEqual(disclose!.salted_private_nullifier)
+  })
+
+  it("refuses a chip address from an ID without DG11 or with one larger than the circuit takes", async () => {
+    await expect(
+      getChipAddressCircuitInputs(createMockPassport(), QUERY, SALTS, 1n, 2n, CURRENT_DATE),
+    ).rejects.toThrow("The ID has no DG11")
+    await expect(
+      getChipAddressCircuitInputs(
+        withDg11(new Array(1025).fill(1)),
+        QUERY,
+        SALTS,
+        1n,
+        2n,
+        CURRENT_DATE,
+      ),
+    ).rejects.toThrow("larger than the circuit takes")
+  })
+
+  it("builds an Aadhaar address's inputs on the ID's commitment, with the QR's certificate", async () => {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const modulus = Buffer.from(publicKey.export({ format: "jwk" }).n!, "base64url").toString("hex")
+    const certs = await createPackagedCertificatesFile({
+      timestamp: 1777479919,
+      certificates: [
+        {
+          country: "IND",
+          signature_algorithm: "RSA",
+          public_key: { type: "RSA", modulus: `0x${modulus}`, exponent: 65537, key_size: 2048 },
+          validity: { not_before: 1770112572, not_after: 1864634916 },
+          fingerprint: `0x${"11".repeat(31)}`,
+          type: PACKAGED_CERT_TYPE_UIDAI,
+          tags: ["IN"],
+        },
+      ],
+      masterlists: [],
+    })
+    const signedData = buildAadhaarSignedData(
+      {
+        aadhaarLastDigits: "1234",
+        signedAt: "20260315123045678",
+        name: "Rahul Kumar Sharma",
+        dateOfBirth: "15-08-1990",
+        gender: "M",
+      },
+      new Uint8Array([0xff, 0x4f, 0xff, 0x51]),
+    )
+    const signature = new Uint8Array(createSign("SHA256").update(signedData).sign(privateKey))
+    const passport = aadhaarToPassportViewModel({ signedData, signature }, modulus)
+
+    const inputs = await getAadhaarAddressCircuitInputs(
+      passport,
+      QUERY,
+      SALTS,
+      certs,
+      1n,
+      2n,
+      CURRENT_DATE,
+    )
+    const disclose = await getDiscloseCircuitInputs(passport, {}, SALTS, 0n, 1n, 2n, CURRENT_DATE)
+
+    expect(inputs.comm_in).toEqual(disclose!.comm_in)
+    expect(inputs.certificate_registry_root).toBe(certs.root)
+    expect(inputs.qr_data_length).toBe(signedData.length)
+  })
 })

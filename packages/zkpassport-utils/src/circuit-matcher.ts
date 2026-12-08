@@ -9,6 +9,7 @@ import {
 } from "./circuits/attested-id"
 import {
   calculateAadhaarPrivateNullifier,
+  getAadhaarCircuitInputs,
   getAadhaarDataFromPassport,
   getAadhaarPhotoHash,
   isAadhaarPassport,
@@ -1629,6 +1630,90 @@ export async function getAddressCircuitInputs(
     address_len: addressBytes.length,
     country: selfDeclared ? Array.from(new TextEncoder().encode(selfDeclared.country)) : [0, 0, 0],
     location: Array.from(getAddressLocationBytes(selfDeclared?.location)),
+    request: getAddressRequestInput(query),
+    nullifier_secret: "0x0",
+  }
+}
+
+// The DG11 the chip address circuits read, zero-padded
+const DG11_INPUT_SIZE = 1024
+
+/**
+ * The inputs of a chip address circuit: the ID's, with its private nullifier in the clear so the
+ * circuit can recompute it from the SOD, DG11 as read from the chip, and the request's. The
+ * circuit reads the address from DG11.
+ */
+export async function getChipAddressCircuitInputs(
+  passport: PassportViewModel,
+  query: Query,
+  salts: IntegrityToDisclosureSalts,
+  serviceScope: bigint,
+  serviceSubscope: bigint,
+  currentDateTimestamp: number,
+) {
+  const dg11 = passport.dataGroups.find((dg) => dg.groupNumber === 11)?.value ?? []
+  if (dg11.length === 0) throw new Error("The ID has no DG11")
+  if (dg11.length > DG11_INPUT_SIZE)
+    throw new Error("The ID's DG11 is larger than the circuit takes")
+
+  const idData = await getIDDataInputs(passport)
+  if (!idData) throw new Error("Error getting ID data inputs")
+  const privateNullifier = await getPrivateNullifier(passport, idData)
+  const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
+    salts,
+    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
+    passport.passportExpiry,
+    idData.dg2_hash_normalized,
+    idData.dg2_hash_type,
+    privateNullifier.toBigInt(),
+  )
+
+  return {
+    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    current_date: currentDateTimestamp,
+    comm_in: commIn.toHex(),
+    service_scope: `0x${serviceScope.toString(16)}`,
+    service_subscope: `0x${serviceSubscope.toString(16)}`,
+    e_content: idData.e_content,
+    sod_signature: processSodSignature(passport.sod.signerInfo.signature.toNumberArray(), passport),
+    dg11: rightPadArrayWithZeros(dg11, DG11_INPUT_SIZE),
+    dg11_len: dg11.length,
+    request: getAddressRequestInput(query),
+    nullifier_secret: "0x0",
+  }
+}
+
+/**
+ * The inputs of the Aadhaar address circuit: the Aadhaar ID circuit's, which the address circuit
+ * checks again, and the request's. The circuit reads the address from the QR's signed data.
+ */
+export async function getAadhaarAddressCircuitInputs(
+  passport: PassportViewModel,
+  query: Query,
+  salts: IntegrityToDisclosureSalts,
+  packagedCerts: PackagedCertificatesFile,
+  serviceScope: bigint,
+  serviceSubscope: bigint,
+  currentDateTimestamp: number,
+) {
+  const idData = await getIDDataInputs(passport)
+  if (!idData) throw new Error("Error getting ID data inputs")
+  const privateNullifier = await getPrivateNullifier(passport, idData)
+  const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
+    salts,
+    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
+    passport.passportExpiry,
+    idData.dg2_hash_normalized,
+    idData.dg2_hash_type,
+    privateNullifier.toBigInt(),
+  )
+
+  return {
+    ...(await getAadhaarCircuitInputs(passport, salts, packagedCerts)),
+    current_date: currentDateTimestamp,
+    comm_in: commIn.toHex(),
+    service_scope: `0x${serviceScope.toString(16)}`,
+    service_subscope: `0x${serviceSubscope.toString(16)}`,
     request: getAddressRequestInput(query),
     nullifier_secret: "0x0",
   }
