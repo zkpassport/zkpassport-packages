@@ -84,9 +84,7 @@ pub(crate) async fn salt_secret(
     .to_string();
 
     let sessions = open_sessions(http, auth.module, &request).await?;
-    let result = finish_sessions(&sessions).await;
-    sessions.iter().for_each(|session| session.socket.disconnect());
-    let (challenge, proof_shares, public_key) = result?;
+    let (challenge, proof_shares, public_key) = finish_sessions(&sessions).await?;
 
     let blinded_response = BlindedOprfResponse::new(challenge.blinded_response());
     let dlog_proof = challenge.combine_proofs(request_id, &proof_shares, public_key, blinded_query);
@@ -130,8 +128,17 @@ struct PublicKeyWithEpoch {
 
 struct Session {
     node: &'static str,
-    socket: Arc<dyn WebSocketConnection>,
+    socket: NodeSocket,
     response: NodeResponse,
+}
+
+/// A WebSocket to a node, closed when dropped: also when the user closes the check during the exchange.
+struct NodeSocket(Arc<dyn WebSocketConnection>);
+
+impl Drop for NodeSocket {
+    fn drop(&mut self) {
+        self.0.disconnect();
+    }
 }
 
 /// Why a node did not answer.
@@ -158,8 +165,6 @@ async fn open_sessions(http: &dyn HttpClient, module: &str, request: &str) -> Re
                 let is_new_party = sessions.iter().all(|other| other.response.party_id != session.response.party_id);
                 if sessions.len() < THRESHOLD && is_new_party {
                     sessions.push(session);
-                } else {
-                    session.socket.disconnect();
                 }
             }
             Err(failure) => failures.push(failure),
@@ -167,7 +172,6 @@ async fn open_sessions(http: &dyn HttpClient, module: &str, request: &str) -> Re
     }
     let epoch = by_epoch.iter().find(|(_, sessions)| sessions.len() == THRESHOLD).map(|(epoch, _)| *epoch);
     let chosen = epoch.and_then(|epoch| by_epoch.remove(&epoch));
-    by_epoch.values().flatten().for_each(|session| session.socket.disconnect());
     let mut sessions = chosen.ok_or_else(|| too_few_answers(&failures))?;
     sessions.sort_by_key(|session| session.response.party_id);
     Ok(sessions)
@@ -192,13 +196,10 @@ async fn open_session(
     request: &str,
 ) -> Result<Session, NodeFailure> {
     let url = format!("{node}/api/{module}/oprf?version={CLIENT_VERSION}");
-    let socket = http.open_web_socket(url);
+    let socket = NodeSocket(http.open_web_socket(url));
     match exchange(&socket, request).await {
         Ok(response) => Ok(Session { node, socket, response }),
-        Err(error) => {
-            socket.disconnect();
-            Err(NodeFailure { node, error })
-        }
+        Err(error) => Err(NodeFailure { node, error }),
     }
 }
 
@@ -226,11 +227,11 @@ async fn finish_sessions(
 
 /// Sends one message to a node and reads its answer.
 async fn exchange<T: for<'de> Deserialize<'de>>(
-    socket: &Arc<dyn WebSocketConnection>,
+    socket: &NodeSocket,
     message: &str,
 ) -> Result<T, HttpError> {
-    socket.send(message.to_string()).await?;
-    let answer = socket.receive().await?;
+    socket.0.send(message.to_string()).await?;
+    let answer = socket.0.receive().await?;
     serde_json::from_str(&answer).map_err(|error| HttpError::Failed { reason: format!("unexpected answer: {error}") })
 }
 

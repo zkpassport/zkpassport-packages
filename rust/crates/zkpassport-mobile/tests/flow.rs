@@ -6,6 +6,7 @@ use ark_ec::{AffineRepr, CurveGroup};
 use ark_ff::PrimeField;
 use ark_serde_compat::babyjubjub;
 use base64::Engine;
+use futures_util::FutureExt;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -157,13 +158,21 @@ struct FakeOprfNodes {
     key: Fr,
     /// As for an app the nodes' checker does not accept.
     refuse_the_proofs: bool,
+    never_answer: bool,
     /// The first message each node got, with the node's address.
     requests: Mutex<Vec<(String, Value)>>,
+    disconnects: Mutex<usize>,
 }
 
 impl Default for FakeOprfNodes {
     fn default() -> Self {
-        Self { key: Fr::from(1234u64), refuse_the_proofs: false, requests: Mutex::default() }
+        Self {
+            key: Fr::from(1234u64),
+            refuse_the_proofs: false,
+            never_answer: false,
+            requests: Mutex::default(),
+            disconnects: Mutex::default(),
+        }
     }
 }
 
@@ -236,10 +245,15 @@ impl WebSocketConnection for FakeOprfNode {
         if self.nodes.refuse_the_proofs {
             return Err(HttpError::Closed { code: 4501, reason: "Proof verification failed".into() });
         }
+        if self.nodes.never_answer {
+            std::future::pending::<()>().await;
+        }
         Ok(self.answer.lock().unwrap().take().unwrap())
     }
 
-    fn disconnect(&self) {}
+    fn disconnect(&self) {
+        *self.nodes.disconnects.lock().unwrap() += 1;
+    }
 }
 
 #[derive(Default)]
@@ -285,6 +299,7 @@ struct Setup {
     loses_every_connection: bool,
     prover_rejects_inputs_of: Option<&'static str>,
     oprf_nodes_refuse_the_proofs: bool,
+    oprf_nodes_never_answer: bool,
 }
 
 struct Phone {
@@ -306,6 +321,7 @@ impl Phone {
             requests: Mutex::default(),
             oprf_nodes: Arc::new(FakeOprfNodes {
                 refuse_the_proofs: setup.oprf_nodes_refuse_the_proofs,
+                never_answer: setup.oprf_nodes_never_answer,
                 ..FakeOprfNodes::default()
             }),
         });
@@ -754,6 +770,20 @@ fn oprf_nodes_that_refuse_the_proofs_make_the_request_invalid() {
     let outcome = phone.prove(&request, test_passport(), Some(app_attest_face_scan()));
 
     assert!(matches!(outcome, Err(ZkPassportError::InvalidRequest { .. })), "{outcome:?}");
+}
+
+#[test]
+fn a_check_closed_while_the_oprf_nodes_answer_closes_their_websockets() {
+    let phone = Phone::new(Setup { oprf_nodes_never_answer: true, ..Setup::default() });
+    let query = Query { facematch: Some(FacematchMode::Strict), ..age_18_or_older() };
+    let request = phone.zk_passport.create_request(query, salted_service(), None, None, None).unwrap();
+
+    // As Kotlin does when the user closes the check: the proof is dropped where it waits
+    let proof = request.prove(test_passport(), Some(app_attest_face_scan()), phone.steps.clone());
+    assert!(proof.now_or_never().is_none());
+
+    assert_eq!(phone.servers.oprf_nodes.requests.lock().unwrap().len(), 3);
+    assert_eq!(*phone.servers.oprf_nodes.disconnects.lock().unwrap(), 3);
 }
 
 #[test]
