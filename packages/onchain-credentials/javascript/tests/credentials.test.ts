@@ -330,7 +330,7 @@ describe("credentials deployments", () => {
     expect(getCredentialsChain("local").id).toBe(31337)
     expect(getCredentialsChain("base").id).toBe(8453)
     expect(getCredentialsChain("robinhood").id).toBe(4663)
-    expect(() => getCredentialsChain("arbitrum")).toThrow("not supported")
+    expect(() => getCredentialsChain("aztec")).toThrow("not supported")
   })
 
   test("resolves canonical registries and rejects chains without one", async () => {
