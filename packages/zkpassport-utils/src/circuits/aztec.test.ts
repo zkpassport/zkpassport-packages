@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test"
 import vectors from "../../conformance/vectors.json"
 import type { FacematchCommittedInputs } from "../types"
 import {
+  AZTEC_ADDRESS_CAPSULE_SLOT,
   AZTEC_FACE_MATCH_CAPSULE_SLOT,
+  getAztecAddressCapsule,
   getAztecDiscloseCapsule,
   getAztecFacematchCapsule,
   getAztecOuterPublicInputCount,
@@ -10,6 +12,8 @@ import {
   getAztecSanctionsCapsule,
 } from "./aztec"
 import { getFacematchParameterCommitment } from "./facematch"
+import { AddressHolderLink, formatAddressCommittedInputs } from "./proof-of-address"
+import { VerificationMethod } from "../types/verification-method"
 
 const parts = {
   vk: Array(115).fill("01"),
@@ -186,5 +190,41 @@ describe("getAztecFacematchCapsule", () => {
         mode: "lenient" as FacematchCommittedInputs["mode"],
       }),
     ).toThrow(/Unknown face match environment production or mode lenient/)
+  })
+})
+
+describe("getAztecAddressCapsule", () => {
+  const field = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
+  const bytes = Array.from(
+    formatAddressCommittedInputs({
+      verificationMethod: VerificationMethod.ICAO_CHIP,
+      holderLink: AddressHolderLink.SAME_DOCUMENT,
+      anchors: { kind: "chip" },
+      disclosed: { version: 1, text: "HEIDESTRASSE 17\n51147 KÖLN" },
+    }),
+  )
+
+  test("goes in the slot after the attested ID capsule's", () => {
+    expect(AZTEC_ADDRESS_CAPSULE_SLOT).toBe(6)
+  })
+
+  test("holds the committed inputs one byte per field", () => {
+    const capsule = getAztecAddressCapsule({ bytes })
+    expect(capsule).toHaveLength(2048)
+    expect(capsule.map((field) => Number(BigInt(field)))).toEqual(bytes)
+    // The core record's tag, then its length (132) and the chip's method (100)
+    expect(capsule.slice(0, 5)).toEqual([1n, 0n, 132n, 0n, 100n].map(field))
+  })
+
+  test("rejects committed inputs of another length", () => {
+    expect(() => getAztecAddressCapsule({ bytes: bytes.slice(1) })).toThrow(
+      "Address committed inputs are 2047 bytes, not 2048",
+    )
+  })
+
+  test("rejects a value that isn't a byte", () => {
+    expect(() => getAztecAddressCapsule({ bytes: [256, ...bytes.slice(1)] })).toThrow(
+      "Not a byte in the address committed inputs: 256",
+    )
   })
 })

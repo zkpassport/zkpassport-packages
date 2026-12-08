@@ -1,5 +1,6 @@
 import { circuitVersionToBytes32 } from "../registry"
-import type { FacematchCommittedInputs } from "../types"
+import type { AddressCommittedInputs, FacematchCommittedInputs } from "../types"
+import { ADDRESS_COMMITTED_INPUTS_LENGTH } from "./proof-of-address"
 import { outerTrailingInputs } from "./public-input-layout"
 
 /** A capsule for an Aztec contract: the slot the contract reads it from and its fields as hex */
@@ -26,6 +27,7 @@ export const AZTEC_DISCLOSE_CAPSULE_SLOT = 2
 export const AZTEC_SANCTIONS_CAPSULE_SLOT = 3
 export const AZTEC_FACE_MATCH_CAPSULE_SLOT = 4
 export const AZTEC_ATTESTED_ID_CAPSULE_SLOT = 5
+export const AZTEC_ADDRESS_CAPSULE_SLOT = 6
 
 const AZTEC_SUPPORTED_CIRCUITS_MAJOR = 0
 const AZTEC_SUPPORTED_CIRCUITS_MINOR = 23
@@ -134,6 +136,21 @@ export function getAztecFacematchCapsule(facematch: FacematchCommittedInputs): s
     mode,
     BigInt(facematch.revocationRoot ?? 0),
   ].map(hexField)
+}
+
+/** The address capsule: the address proof's committed inputs, one byte per field */
+export function getAztecAddressCapsule(address: AddressCommittedInputs): string[] {
+  if (address.bytes.length !== ADDRESS_COMMITTED_INPUTS_LENGTH) {
+    throw new Error(
+      `Address committed inputs are ${address.bytes.length} bytes, not ${ADDRESS_COMMITTED_INPUTS_LENGTH}`,
+    )
+  }
+  return address.bytes.map((byte) => {
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) {
+      throw new Error(`Not a byte in the address committed inputs: ${byte}`)
+    }
+    return hexField(BigInt(byte))
+  })
 }
 
 // A field as 0x-prefixed 32-byte hex. A string is read as hex, with or without 0x, never as decimal.
