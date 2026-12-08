@@ -3,6 +3,8 @@ import {
   VerificationMethod,
   VerificationTier,
   getAgeParameterCommitment,
+  ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR,
+  ANDROID_HARDWARE_INTEGRITY_ANCHOR,
   GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
   getAttestedIdEvmParameterCommitment,
   type AttestedIdCommittedInputs,
@@ -154,6 +156,39 @@ describe("android attested ID parameters", () => {
       PublicInputChecker.checkAttestedIdParameters({ ...android, integrityPubkeyHash: "0x1" }, true)
         .isCorrect,
     ).toBe(false)
+  })
+
+  const hardware = {
+    ...android,
+    integrityPubkeyHash: `0x${ANDROID_HARDWARE_INTEGRITY_ANCHOR.toString(16)}`,
+  }
+
+  test("from circuits 0.24.0, accepts the hardware integrity anchor of the production build", () => {
+    expect(PublicInputChecker.checkAttestedIdParameters(hardware, true, "0.24.0").isCorrect).toBe(
+      true,
+    )
+  })
+
+  test("from circuits 0.24.0, refuses the Play Integrity key and a development build", () => {
+    expect(PublicInputChecker.checkAttestedIdParameters(android, true, "0.24.0").isCorrect).toBe(
+      false,
+    )
+    expect(
+      PublicInputChecker.checkAttestedIdParameters(
+        {
+          ...android,
+          integrityPubkeyHash: `0x${ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR.toString(16)}`,
+        },
+        true,
+        "0.24.0",
+      ).isCorrect,
+    ).toBe(false)
+  })
+
+  test("before circuits 0.24.0, refuses the hardware integrity anchor", () => {
+    expect(PublicInputChecker.checkAttestedIdParameters(hardware, true, "0.23.0").isCorrect).toBe(
+      false,
+    )
   })
 
   test("needs a recent proof date", () => {

@@ -455,7 +455,7 @@ contract VerifierHelper {
         bool isAndroid =
             (rootKeyHash == AppAttest.GOOGLE_RSA_ROOT_KEY_HASH || rootKeyHash == AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH)
                 && appIdHash == AppAttest.ANDROID_APP_ID_HASH
-                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
+                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_ANCHOR;
         if (!isAndroid || (os != OS.ANDROID && os != OS.ANY)) return false;
         return AttestationRevocation.isRootAccepted(rootRegistry, revocationRoot, block.timestamp);
     }

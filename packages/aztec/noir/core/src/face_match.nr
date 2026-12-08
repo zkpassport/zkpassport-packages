@@ -1,5 +1,5 @@
 use crate::app_attest::{
-    ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
+    ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_ANCHOR, APPLE_ROOT_KEY_HASH,
     GOOGLE_ECDSA_ROOT_KEY_HASH, GOOGLE_RSA_ROOT_KEY_HASH, IOS_APP_CLIP_APP_ID_HASH, IOS_APP_ID_HASH,
 };
 use crate::commitments::{attested_id_commitment, face_match_commitment};
@@ -18,7 +18,7 @@ pub struct FaceMatch {
     pub environment: u8,
     /// The hash of the attested app's id, as in `app_attest`.
     pub app_id_hash: Field,
-    /// The hash of the Play Integrity key on Android, 0 on iOS.
+    /// The hardware integrity anchor on Android, 0 on iOS.
     pub integrity_public_key_hash: Field,
     /// `FACE_MATCH_MODE_REGULAR` or `FACE_MATCH_MODE_STRICT`.
     pub mode: u8,
@@ -84,7 +84,7 @@ pub fn parse_face_match_payload(payload: [Field; 6]) -> FaceMatch {
 /// Android face match's revocation root, which the registry checks: one made in production, in
 /// `mode`, either by ZKPassport's iOS app or App Clip under Apple's App Attest root key with no
 /// integrity key or revocation root, or by ZKPassport's Android app under one of Google's root keys
-/// with ZKPassport's Play Integrity key.
+/// with ZKPassport's hardware integrity anchor.
 pub fn assert_face_match_policy(face_match: FaceMatch, mode: u8) {
     assert(
         face_match.environment == APP_ATTEST_ENV_PRODUCTION,
@@ -96,8 +96,8 @@ pub fn assert_face_match_policy(face_match: FaceMatch, mode: u8) {
     if face_match.is_android() {
         assert(app_id == ANDROID_APP_ID_HASH, "face match app id not ZKPassport's Android app");
         assert(
-            face_match.integrity_public_key_hash == ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
-            "Android face match not under ZKPassport's Play Integrity key",
+            face_match.integrity_public_key_hash == ANDROID_INTEGRITY_ANCHOR,
+            "Android face match not under ZKPassport's integrity anchor",
         );
     } else {
         assert(
@@ -120,8 +120,8 @@ pub fn assert_face_match_policy(face_match: FaceMatch, mode: u8) {
 /// made under `method`, short of an Android attestation's revocation root, which the registry
 /// checks: made in production with a strict face match, and for 200 by ZKPassport's iOS app (not
 /// the App Clip) under Apple's App Attest root key with no integrity key or revocation root, for
-/// 201 by ZKPassport's Android app under one of Google's root keys with ZKPassport's Play
-/// Integrity key.
+/// 201 by ZKPassport's Android app under one of Google's root keys with ZKPassport's hardware
+/// integrity anchor.
 pub fn assert_attested_id_policy(attestation: FaceMatch, method: Field) {
     assert(
         attestation.environment == APP_ATTEST_ENV_PRODUCTION,
@@ -154,15 +154,15 @@ pub fn assert_attested_id_policy(attestation: FaceMatch, method: Field) {
             "attested ID app id not ZKPassport's Android app",
         );
         assert(
-            attestation.integrity_public_key_hash == ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
-            "Android attested ID not under ZKPassport's Play Integrity key",
+            attestation.integrity_public_key_hash == ANDROID_INTEGRITY_ANCHOR,
+            "Android attested ID not under ZKPassport's integrity anchor",
         );
     }
 }
 
 mod test {
     use crate::app_attest::{
-        ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
+        ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_ANCHOR, APPLE_ROOT_KEY_HASH,
         EMPTY_REVOCATION_ROOT, GOOGLE_ECDSA_ROOT_KEY_HASH, GOOGLE_RSA_ROOT_KEY_HASH,
         IOS_APP_CLIP_APP_ID_HASH, IOS_APP_ID_HASH,
     };
@@ -197,7 +197,7 @@ mod test {
             root_key_leaf: GOOGLE_RSA_ROOT_KEY_HASH,
             environment: APP_ATTEST_ENV_PRODUCTION,
             app_id_hash: ANDROID_APP_ID_HASH,
-            integrity_public_key_hash: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+            integrity_public_key_hash: ANDROID_INTEGRITY_ANCHOR,
             mode: FACE_MATCH_MODE_STRICT,
             revocation_root: EMPTY_REVOCATION_ROOT,
         }
@@ -379,7 +379,7 @@ mod test {
     #[test(should_fail_with = "iOS face match commits an integrity key")]
     fn ios_face_match_with_an_integrity_key_rejected() {
         let mut face_match = ios_strict();
-        face_match.integrity_public_key_hash = ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
+        face_match.integrity_public_key_hash = ANDROID_INTEGRITY_ANCHOR;
         assert_face_match_policy(face_match, FACE_MATCH_MODE_STRICT);
     }
 
@@ -436,7 +436,7 @@ mod test {
         assert_face_match_policy(face_match, FACE_MATCH_MODE_STRICT);
     }
 
-    #[test(should_fail_with = "Android face match not under ZKPassport's Play Integrity key")]
+    #[test(should_fail_with = "Android face match not under ZKPassport's integrity anchor")]
     fn android_face_match_without_the_integrity_key_rejected() {
         let mut face_match = android_strict();
         face_match.integrity_public_key_hash = 0;

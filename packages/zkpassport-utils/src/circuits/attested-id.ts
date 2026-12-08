@@ -43,7 +43,7 @@ export const isAndroidAttestedIdCircuit = (circuitName: string) =>
 
 /**
  * The attested_id proof's public inputs on either platform: the attestation's date (the Android
- * integrity token's, the iOS credential certificate's notBefore day), so the verifier can check
+ * attested key's creation time, the iOS credential certificate's notBefore day), so the verifier can check
  * the face match is recent, then comm_out, param_commitment and verification_method.
  */
 export function getAttestedIdProofPublicInputCount(_circuitName?: string): number {

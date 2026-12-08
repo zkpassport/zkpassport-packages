@@ -143,6 +143,7 @@ library AppAttest {
     // Root of the Android attestation revocation tree with no revoked serials, accepted only while
     // the attestation revocation registry has no root
     bytes32 constant EMPTY_REVOCATION_ROOT = 0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525;
-    // The hash of the Android integrity public key
-    bytes32 constant ANDROID_INTEGRITY_PUBLIC_KEY_HASH = 0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f;
+    // The Android hardware integrity anchor: the boot key allowlist root hashed with the digest of
+    // the certificate the Play Store build is signed with
+    bytes32 constant ANDROID_INTEGRITY_ANCHOR = 0x0b4acb99cf3cc360fb1b136c6bcec0834a1eb82eb9b3cf3af124118457935f44;
 }

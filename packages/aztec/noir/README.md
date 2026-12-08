@@ -239,8 +239,8 @@ in production, in the mode the query asks for, either:
 
 - by ZKPassport's iOS app or App Clip under Apple's App Attest root key, with no integrity key or
   revocation root;
-- or by ZKPassport's Android app under one of Google's root keys, with ZKPassport's Play Integrity
-  key, and a revocation root the registry's `assert_attestation_revocation_root_accepted` accepts
+- or by ZKPassport's Android app under one of Google's root keys, with ZKPassport's hardware
+  integrity anchor, and a revocation root the registry's `assert_attestation_revocation_root_accepted` accepts
   when the transaction lands: the empty tree's root only while the registry has no attestation
   revocation root, any other by the registry's validation mode. It checks the root at the anchor
   block, and keeps the transaction from landing after a superseded root's window ends.
@@ -255,7 +255,7 @@ requires one, with `.unique_identifier_type(NULLIFIER_TYPE_SALTED)`, asks for
 ### IDs read by camera (tier 2)
 
 An ID without a chip can be read by the camera of ZKPassport's app, which attests the read on the
-device: App Attest on iOS (method 200), key attestation and Play Integrity on Android (201). Its
+device: App Attest on iOS (method 200), key attestation on Android (201). Its
 proof is an `outer_attested_id_count_N` proof, in which one attested ID proof stands in for the
 chip's three. `verify_device_attested_proof` verifies it for the same `Query` as
 `verify_zkpassport_proof`, with `_for_user` and `_with_registry` variants:
@@ -278,8 +278,8 @@ let verified = verify_device_attested_proof_for_user(self.context, self.msg_send
   `zkpassport::constants::ATTESTED_ID_CAPSULE_SLOT` (`= 5`). The library checks them as the L1
   verifier's `AttestedId.isValid` does: made in production with a strict face match, by
   ZKPassport's iOS app (not the App Clip) under Apple's root key with no integrity key or
-  revocation root, or by its Android app under one of Google's root keys with its Play Integrity
-  key and a revocation root the registry accepts. `VerifiedProof.attestation` returns them, and
+  revocation root, or by its Android app under one of Google's root keys with its hardware
+  integrity anchor and a revocation root the registry accepts. `VerifiedProof.attestation` returns them, and
   `VerifiedProof.verification_method` says which method the proof was made under.
 - **Face match.** The attestation covers a strict face match, so a tier 2 proof has no face match
   proof of its own. As L1's `isFaceMatchVerified` does, the attestation meets `strict_face_match()`

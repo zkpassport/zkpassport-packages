@@ -157,7 +157,7 @@ test("the facematch_android_strict vector is a face match from the Android app, 
   const { params } = namedVector("facematch_android_strict")
   expect(params.rootKeyLeaf).toBe(appAttest.GOOGLE_RSA_ROOT_KEY_HASH)
   expect(params.appIdHash).toBe(appAttest.ANDROID_APP_ID_HASH)
-  expect(params.integrityPublicKeyHash).toBe(appAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH)
+  expect(params.integrityPublicKeyHash).toBe(appAttest.ANDROID_INTEGRITY_ANCHOR)
   expect(params.revocationRoot).toBe(appAttest.EMPTY_REVOCATION_ROOT)
 })
 

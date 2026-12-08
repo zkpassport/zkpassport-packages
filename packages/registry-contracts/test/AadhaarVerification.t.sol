@@ -49,7 +49,7 @@ contract AadhaarVerificationTest is Test {
                 AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH,
                 Environment.PRODUCTION,
                 AppAttest.ANDROID_APP_ID_HASH,
-                AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH
+                AppAttest.ANDROID_INTEGRITY_ANCHOR
             )
         );
     }

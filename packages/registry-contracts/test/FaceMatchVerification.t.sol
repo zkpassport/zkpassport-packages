@@ -49,7 +49,7 @@ contract FaceMatchVerificationTest is Test {
         return facematchInputs(
             AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH,
             AppAttest.ANDROID_APP_ID_HASH,
-            AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+            AppAttest.ANDROID_INTEGRITY_ANCHOR,
             revocationRoot
         );
     }

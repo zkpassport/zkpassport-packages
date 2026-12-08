@@ -48,10 +48,10 @@ pub(crate) global FACE_MATCH_IOS_APP_CLIP_REGULAR_COMMITMENT: Field =
     0x0cb1797e10e3e6b5b3f20481f7bf5b215be2568dbc9cb2b3cf8dacb6a3c88d47;
 
 /// face_match_commitment(Google's RSA root key, production, the Android app's app id hash, its
-/// Play Integrity key hash, strict, the empty revocation root): a strict face match from
+/// hardware integrity anchor, strict, the empty revocation root): a strict face match from
 /// ZKPassport's Android app.
 pub(crate) global FACE_MATCH_ANDROID_STRICT_COMMITMENT: Field =
-    0x1ec0db9cde1f07c72a2fb5ce008c18bd9ad150477fef05665aba7e09bb5dfa11;
+    0x12ec94ba4487d21dd8cdb1c73e13b5fe322a02053d7bf18b66c67a7bb70b94ac;
 
 /// attested_id_commitment of FACE_MATCH_IOS_STRICT_COMMITMENT's parameters: the device attestation
 /// of an ID read by ZKPassport's iOS app's camera.
@@ -61,7 +61,7 @@ pub(crate) global ATTESTED_ID_IOS_COMMITMENT: Field =
 /// attested_id_commitment of FACE_MATCH_ANDROID_STRICT_COMMITMENT's parameters: the device
 /// attestation of an ID read by ZKPassport's Android app's camera.
 pub(crate) global ATTESTED_ID_ANDROID_COMMITMENT: Field =
-    0x2c1191ed307fa5424b06b511082cf6df074c3777c0cb04b15cea10a9c19fc4be;
+    0x1c6e8ea315ee471c06165a69a8c591f4d1a64369a6370b681c0c9bd33b29641d;
 
 /// An account address to bind a proof to. @zkpassport/utils' bind conformance vector uses the
 /// same one.

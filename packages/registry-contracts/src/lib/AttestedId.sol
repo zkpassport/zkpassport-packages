@@ -38,7 +38,7 @@ library AttestedId {
             return (rootKeyHash == AppAttest.GOOGLE_RSA_ROOT_KEY_HASH
                     || rootKeyHash == AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH)
                 && appIdHash == AppAttest.ANDROID_APP_ID_HASH
-                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
+                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_ANCHOR;
         }
         return false;
     }
@@ -59,8 +59,9 @@ library FaceMatch {
                 && integrityPublicKeyHash == bytes32(0);
         }
         if (rootKeyHash == AppAttest.GOOGLE_RSA_ROOT_KEY_HASH || rootKeyHash == AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH) {
-            return appIdHash == AppAttest.ANDROID_APP_ID_HASH
-                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
+            return
+                appIdHash == AppAttest.ANDROID_APP_ID_HASH
+                    && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_ANCHOR;
         }
         return false;
     }

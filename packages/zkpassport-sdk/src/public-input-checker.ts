@@ -21,7 +21,8 @@ import {
   getVerificationMethodFromAttestedIdProof,
   getCurrentDateFromAttestedIdProof,
   isAndroidAttestedIdCircuit,
-  GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
+  getAndroidIntegrityAnchor,
+  isAndroidAppIdHash,
   getVerificationMethodFromIntegrityProof,
   getVerificationMethodFromOuterProof,
   commitsAttestationRevocationRoot,
@@ -114,6 +115,14 @@ import {
 const CURRENT_DATE_FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000
 // How old an attested ID proof's date may be; the app renews its proofs after 28 days
 const ATTESTED_ID_PROOF_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+function expectedIntegrityAnchor(
+  committed: { appIdHash: string; environment: "development" | "production" },
+  circuitVersion?: string,
+): bigint {
+  if (!isAndroidAppIdHash(committed.appIdHash)) return 0n
+  return getAndroidIntegrityAnchor(circuitVersion, committed.environment)
+}
 
 export function withDocumentType(query: Query): Query {
   const needed = (
@@ -2699,6 +2708,7 @@ export class PublicInputChecker {
               committedInputs,
               paramCommitments[0],
               isForEVM,
+              proof.version,
             )
           isCorrect = isCorrect && isCorrectAttestation
           queryResultErrors = { ...queryResultErrors, ...attestationErrors }
@@ -3104,7 +3114,7 @@ export class PublicInputChecker {
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-                undefined,
+                expectedIntegrityAnchor(facematchCommittedInputs, proof.version),
                 BigInt(facematchCommittedInputs.revocationRoot ?? 0),
                 commitsRevocationRoot,
               )
@@ -3113,7 +3123,7 @@ export class PublicInputChecker {
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-                undefined,
+                expectedIntegrityAnchor(facematchCommittedInputs, proof.version),
                 BigInt(facematchCommittedInputs.revocationRoot ?? 0),
                 commitsRevocationRoot,
               )
@@ -3195,7 +3205,11 @@ export class PublicInputChecker {
             }
           }
           const { isCorrect: isCorrectAttestation, queryResultErrors: attestationErrors } =
-            this.checkAttestedIdParameters(committed, committedKey === "attested_id_android")
+            this.checkAttestedIdParameters(
+              committed,
+              committedKey === "attested_id_android",
+              proof.version,
+            )
           isCorrect = isCorrect && isCorrectAttestation
           queryResultErrors = { ...queryResultErrors, ...attestationErrors }
           if (committedKey === "attested_id_android") {
@@ -4009,7 +4023,7 @@ export class PublicInputChecker {
           facematchCommittedInputs.environment === "development" ? 0n : 1n,
           BigInt(facematchCommittedInputs.appIdHash),
           facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-          undefined,
+          expectedIntegrityAnchor(facematchCommittedInputs, proof.version),
           BigInt(facematchCommittedInputs.revocationRoot ?? 0),
           commitsRevocationRoot,
         )
@@ -4247,6 +4261,7 @@ export class PublicInputChecker {
     committedInputs: ProofResult["committedInputs"],
     attestationParamCommitment: bigint | undefined,
     isForEVM: boolean,
+    circuitVersion?: string,
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
@@ -4279,6 +4294,8 @@ export class PublicInputChecker {
       committed.environment === "development" ? 0n : 1n,
       BigInt(committed.appIdHash),
       committed.mode === "regular" ? 1n : 2n,
+      expectedIntegrityAnchor(committed, circuitVersion),
+      BigInt(committed.revocationRoot ?? 0),
     )
     if (attestationParamCommitment !== expected) {
       fail(
@@ -4287,7 +4304,7 @@ export class PublicInputChecker {
         "The proof's device attestation does not match its committed parameters",
       )
     }
-    const parameters = this.checkAttestedIdParameters(committed, android)
+    const parameters = this.checkAttestedIdParameters(committed, android, circuitVersion)
     return {
       isCorrect: isCorrect && parameters.isCorrect,
       queryResultErrors: { ...queryResultErrors, ...parameters.queryResultErrors },
@@ -4299,7 +4316,11 @@ export class PublicInputChecker {
    * real device, in the production attestation environment, with a strict face match: that
    * face match is the only thing binding a camera-read ID to its holder.
    */
-  public static checkAttestedIdParameters(committed: AttestedIdCommittedInputs, android = false) {
+  public static checkAttestedIdParameters(
+    committed: AttestedIdCommittedInputs,
+    android = false,
+    circuitVersion?: string,
+  ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
     const fail = (expected: string, received: string, message: string) => {
@@ -4321,7 +4342,7 @@ export class PublicInputChecker {
     if (committed.appIdHash !== appIdHash) {
       fail(appIdHash, committed.appIdHash, "Invalid attested ID app id hash")
     }
-    const integrityAnchors = android ? [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH] : [0n]
+    const integrityAnchors = android ? [getAndroidIntegrityAnchor(circuitVersion)] : [0n]
     if (!integrityAnchors.includes(BigInt(committed.integrityPubkeyHash))) {
       fail(
         integrityAnchors.join(" or "),

@@ -7,7 +7,7 @@ use aztec::{
     test::helpers::test_environment::TestEnvironment,
 };
 use zkpassport::app_attest::{
-    ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
+    ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_ANCHOR, APPLE_ROOT_KEY_HASH,
     EMPTY_REVOCATION_ROOT, GOOGLE_ECDSA_ROOT_KEY_HASH, GOOGLE_RSA_ROOT_KEY_HASH,
     IOS_APP_CLIP_APP_ID_HASH, IOS_APP_ID_HASH,
 };
@@ -861,7 +861,7 @@ fn android_face_match() -> FaceMatch {
         root_key_leaf: GOOGLE_RSA_ROOT_KEY_HASH,
         environment: APP_ATTEST_ENV_PRODUCTION,
         app_id_hash: ANDROID_APP_ID_HASH,
-        integrity_public_key_hash: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+        integrity_public_key_hash: ANDROID_INTEGRITY_ANCHOR,
         mode: FACE_MATCH_MODE_STRICT,
         revocation_root: EMPTY_REVOCATION_ROOT,
     }
@@ -1022,7 +1022,7 @@ unconstrained fn rejects_an_android_face_match_under_a_revocation_root_the_regis
     let _ = verify_salted_strict_face_match(face_match, Option::some(face_match));
 }
 
-#[test(should_fail_with = "Android face match not under ZKPassport's Play Integrity key")]
+#[test(should_fail_with = "Android face match not under ZKPassport's integrity anchor")]
 unconstrained fn rejects_an_android_face_match_without_the_integrity_key() {
     let mut face_match = android_face_match();
     face_match.integrity_public_key_hash = 0;

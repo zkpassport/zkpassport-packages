@@ -37,6 +37,7 @@ pub global GOOGLE_ECDSA_ROOT_KEY_HASH: Field =
 pub global EMPTY_REVOCATION_ROOT: Field =
     0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525;
 
-/// The hash of the Android integrity public key
-pub global ANDROID_INTEGRITY_PUBLIC_KEY_HASH: Field =
-    0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f;
+/// The Android hardware integrity anchor: the boot key allowlist root hashed with the digest of
+/// the certificate the Play Store build is signed with
+pub global ANDROID_INTEGRITY_ANCHOR: Field =
+    0x0b4acb99cf3cc360fb1b136c6bcec0834a1eb82eb9b3cf3af124118457935f44;
