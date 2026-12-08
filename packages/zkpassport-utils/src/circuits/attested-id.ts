@@ -100,6 +100,18 @@ export const ANDROID_REVOCATION_TREE_DEPTH = 20
 export const EMPTY_ATTESTATION_REVOCATION_ROOT =
   "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
 
+/**
+ * Hashes of the test roots, as an attestation proof commits to them (its root key leaf) and to
+ * the Play Integrity key, of the attestations `@zkpassport/utils/mock-attestations` makes. A
+ * verifier accepts them only when asked to accept test attestations.
+ */
+export const TEST_APP_ATTEST_ROOT_KEY_HASH =
+  "0x29de9bfab8a3f7b72c8183bdb7558292361e51e04b2e238c59dbb4ebff07c99f"
+export const TEST_ANDROID_ROOT_KEY_HASH =
+  "0x2501de5d2c4c381690d896c23868cb254e4a28197c2241d495b189243540be62"
+export const TEST_PLAY_INTEGRITY_PUBKEY_HASH =
+  "0x1fd95de24564fdad59a2e46e0c03c04886ef310a94de7b7ef9a6e979aabe3ea1"
+
 export type CircuitRevocationProof = {
   left: { leaf: string; leaf_index: string; sibling_path: string[] }
   right: { leaf: string; leaf_index: string; sibling_path: string[] }
