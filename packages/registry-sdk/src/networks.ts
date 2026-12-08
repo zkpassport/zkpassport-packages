@@ -62,7 +62,7 @@ const zkpassportRpcUrl = (chain: SupportedChain) => `https://api.zkpassport.id/a
 /**
  * Network constants of each chain RegistryClient supports
  */
-const NETWORKS: NetworkConstants[] = [
+export const NETWORKS: NetworkConstants[] = [
   {
     chainId: getIdFromChain("ethereum"),
     chain: "ethereum",
