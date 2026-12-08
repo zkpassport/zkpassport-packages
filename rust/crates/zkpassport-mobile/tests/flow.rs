@@ -1,13 +1,23 @@
 //! The proof flow as Swift and Kotlin call it, on a fake phone: its HTTP client serves recorded
 //! registry files, and its prover returns a proof of the right shape.
 
+use ark_babyjubjub::{EdwardsAffine, Fq, Fr};
+use ark_ec::{AffineRepr, CurveGroup};
+use ark_ff::PrimeField;
+use ark_serde_compat::babyjubjub;
 use base64::Engine;
+use num_bigint::BigUint;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use taceo_oprf_core::ddlog_equality::shamir::{DLogCommitmentsShamir, DLogSessionShamir, DLogShareShamir};
+use taceo_oprf_core::oprf::client::{blind_query, finalize_query};
+use taceo_oprf_core::oprf::{BlindedOprfResponse, BlindingFactor};
+use taceo_oprf_core::shamir::single_lagrange_from_coeff;
+use uuid::Uuid;
 use zkpassport_mobile::{
     AgeBounds, AllowedVerificationMethod, CircuitToProve, Countries, FaceScan, FacematchMode, HttpClient, HttpError,
     HttpRequest, HttpResponse, IdData, IdType, ProgressListener, ProofMode, ProofProgress, Prover, ProverError,
-    Query, Request, Service, UniqueIdentifierType, ZkPassport, ZkPassportError,
+    Query, Request, Service, UniqueIdentifierType, WebSocketConnection, ZkPassport, ZkPassportError,
 };
 
 const ETHEREUM_BLOCK_TIME: u64 = 1_790_000_000;
@@ -66,12 +76,13 @@ fn age_18_or_older() -> Query {
     Query { age: Some(AgeBounds { min: Some(18), max: None }), ..Default::default() }
 }
 
-/// The registry, the RPC node and the cloud prover.
+/// The registry, the RPC node, the cloud prover and TACEO's OPRF nodes.
 struct FakeServers {
     certificates: Value,
     newest_circuit_version: Option<&'static str>,
     loses_every_connection: bool,
     requests: Mutex<Vec<HttpRequest>>,
+    oprf_nodes: Arc<FakeOprfNodes>,
 }
 
 impl FakeServers {
@@ -133,6 +144,102 @@ impl HttpClient for FakeServers {
             None => HttpResponse { status: 404, body: vec![] },
         })
     }
+
+    fn open_web_socket(&self, url: String) -> Arc<dyn WebSocketConnection> {
+        let party_id = url.strip_prefix("wss://eu.node").and_then(|rest| rest[..1].parse().ok()).unwrap();
+        let nodes = self.oprf_nodes.clone();
+        Arc::new(FakeOprfNode { nodes, url, party_id, session: Mutex::default(), answer: Mutex::default() })
+    }
+}
+
+/// TACEO's three OPRF nodes. Each holds a share of one key, and any two shares make it.
+struct FakeOprfNodes {
+    key: Fr,
+    /// As for an app the nodes' checker does not accept.
+    refuse_the_proofs: bool,
+    /// The first message each node got, with the node's address.
+    requests: Mutex<Vec<(String, Value)>>,
+}
+
+impl Default for FakeOprfNodes {
+    fn default() -> Self {
+        Self { key: Fr::from(1234u64), refuse_the_proofs: false, requests: Mutex::default() }
+    }
+}
+
+impl FakeOprfNodes {
+    fn public_key(&self) -> EdwardsAffine {
+        (EdwardsAffine::generator() * self.key).into_affine()
+    }
+
+    /// The point at x = party id + 1 on the line key + 5x.
+    fn share(&self, party_id: u16) -> DLogShareShamir {
+        DLogShareShamir::from(self.key + Fr::from(5u64) * Fr::from(party_id + 1))
+    }
+
+    /// The secret as one party with the whole key would compute it.
+    fn secret(&self, private_nullifier: &str, beta: &str) -> String {
+        let field = |hex: &str| BigUint::parse_bytes(hex.trim_start_matches("0x").as_bytes(), 16).unwrap();
+        let query = Fq::from(field(private_nullifier));
+        let blinding_factor = BlindingFactor::from_scalar(Fr::from(field(beta))).unwrap();
+        let blinded_query = blind_query(query, blinding_factor).blinded_query();
+        let response = BlindedOprfResponse::new((blinded_query * self.key).into_affine());
+        let secret = finalize_query(query, &response, &blinding_factor.prepare(), Fq::from(1_330_664_006u64));
+        format!("0x{:x}", BigUint::from(secret.into_bigint()))
+    }
+}
+
+/// One node's side: commitments for the blinded query, then its share of the proof for the challenge.
+struct FakeOprfNode {
+    nodes: Arc<FakeOprfNodes>,
+    url: String,
+    party_id: u16,
+    session: Mutex<Option<(Uuid, DLogSessionShamir)>>,
+    answer: Mutex<Option<String>>,
+}
+
+#[async_trait::async_trait]
+impl WebSocketConnection for FakeOprfNode {
+    async fn send(&self, text: String) -> Result<(), HttpError> {
+        let message: Value = serde_json::from_str(&text).unwrap();
+        let session = self.session.lock().unwrap().take();
+        let answer = match session {
+            None => {
+                let blinded_query = babyjubjub::deserialize_affine(message["blinded_query"].clone()).unwrap();
+                let request_id = message["request_id"].as_str().unwrap().parse().unwrap();
+                let (session, commitments) = DLogSessionShamir::partial_commitments(
+                    blinded_query,
+                    self.nodes.share(self.party_id),
+                    &mut rand::rngs::OsRng,
+                );
+                *self.session.lock().unwrap() = Some((request_id, session));
+                self.nodes.requests.lock().unwrap().push((self.url.clone(), message));
+                let public_key = babyjubjub::serialize_affine(&self.nodes.public_key(), serde_json::value::Serializer);
+                json!({
+                    "commitments": commitments,
+                    "party_id": self.party_id,
+                    "oprf_pub_key_with_epoch": { "key": public_key.unwrap(), "epoch": 0 },
+                })
+            }
+            Some((request_id, session)) => {
+                let challenge: DLogCommitmentsShamir = serde_json::from_value(message).unwrap();
+                let lagrange = single_lagrange_from_coeff(self.party_id + 1, challenge.get_contributing_parties());
+                let share = self.nodes.share(self.party_id);
+                json!(session.challenge(request_id, share, self.nodes.public_key(), challenge, lagrange))
+            }
+        };
+        *self.answer.lock().unwrap() = Some(answer.to_string());
+        Ok(())
+    }
+
+    async fn receive(&self) -> Result<String, HttpError> {
+        if self.nodes.refuse_the_proofs {
+            return Err(HttpError::Closed { code: 4501, reason: "Proof verification failed".into() });
+        }
+        Ok(self.answer.lock().unwrap().take().unwrap())
+    }
+
+    fn disconnect(&self) {}
 }
 
 #[derive(Default)]
@@ -177,6 +284,7 @@ struct Setup {
     newest_circuit_version: Option<&'static str>,
     loses_every_connection: bool,
     prover_rejects_inputs_of: Option<&'static str>,
+    oprf_nodes_refuse_the_proofs: bool,
 }
 
 struct Phone {
@@ -196,6 +304,10 @@ impl Phone {
             newest_circuit_version: setup.newest_circuit_version,
             loses_every_connection: setup.loses_every_connection,
             requests: Mutex::default(),
+            oprf_nodes: Arc::new(FakeOprfNodes {
+                refuse_the_proofs: setup.oprf_nodes_refuse_the_proofs,
+                ..FakeOprfNodes::default()
+            }),
         });
         let prover =
             Arc::new(FakeProver { rejects_inputs_of: setup.prover_rejects_inputs_of, ..Default::default() });
@@ -596,6 +708,73 @@ fn an_id_that_fails_a_check_of_the_request_is_reported_as_such() {
         matches!(&outcome, Err(ZkPassportError::RequirementsNotMet { circuit }) if circuit == "compare_age"),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn a_salted_unique_identifier_is_salted_with_the_secret_of_the_oprf_nodes() {
+    let phone = Phone::new(Setup::default());
+    let query = Query { facematch: Some(FacematchMode::Strict), ..age_18_or_older() };
+    let request = phone.zk_passport.create_request(query, salted_service(), None, None, None).unwrap();
+
+    let result = phone.prove(&request, test_passport(), Some(app_attest_face_scan())).unwrap();
+
+    assert_eq!(phone.circuits_proved_on_phone(), [&CHIP_BASE_CIRCUITS[..], &["oprf_auth", "compare_age"]].concat());
+    assert_eq!(names(&result["proofs"]), [&CHIP_BASE_CIRCUITS[..], &["compare_age", "facematch_ios"]].concat());
+    let node_requests = phone.servers.oprf_nodes.requests.lock().unwrap().clone();
+    assert_eq!(node_requests.len(), 3);
+    for (url, message) in &node_requests {
+        assert!(url.ends_with("/api/face-match/oprf?version=0.9.0"), "{url}");
+        assert_eq!(message["auth"]["oprf_key_id"], "1");
+        let auth_proofs = names(&message["auth"]["proofs"]);
+        assert_eq!(auth_proofs, [&CHIP_BASE_CIRCUITS[..], &["facematch_ios", "oprf_auth"]].concat());
+    }
+    let face_matches: Vec<Value> = phone.requests_to("cloud-prover.zkpassport.id").iter().map(|upload| {
+        let body = miniz_oxide::inflate::decompress_to_vec_zlib(upload.body.as_ref().unwrap()).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }).collect();
+    assert_eq!(face_matches[0]["inputs"]["service_scope"], "0x0");
+    assert_ne!(face_matches[1]["inputs"]["service_scope"], "0x0");
+    assert_eq!(face_matches[1]["inputs"]["nullifier_secret"], "0x0");
+
+    let proved = phone.prover.proved.lock().unwrap().clone();
+    let oprf_auth_inputs = &proved.iter().find(|(name, _)| name == "oprf_auth").unwrap().1;
+    let beta = oprf_auth_inputs["beta"].as_str().unwrap();
+    let private_nullifier = oprf_auth_inputs["salted_private_nullifier"]["value"].as_str().unwrap();
+    let compare_age_inputs = &proved.iter().find(|(name, _)| name == "compare_age").unwrap().1;
+    assert_eq!(compare_age_inputs["nullifier_secret"], phone.servers.oprf_nodes.secret(private_nullifier, beta));
+    assert_eq!(compare_age_inputs["oprf_proof"]["beta"], beta);
+}
+
+#[test]
+fn oprf_nodes_that_refuse_the_proofs_make_the_request_invalid() {
+    let phone = Phone::new(Setup { oprf_nodes_refuse_the_proofs: true, ..Setup::default() });
+    let query = Query { facematch: Some(FacematchMode::Strict), ..age_18_or_older() };
+    let request = phone.zk_passport.create_request(query, salted_service(), None, None, None).unwrap();
+
+    let outcome = phone.prove(&request, test_passport(), Some(app_attest_face_scan()));
+
+    assert!(matches!(outcome, Err(ZkPassportError::InvalidRequest { .. })), "{outcome:?}");
+}
+
+#[test]
+fn a_salted_unique_identifier_needs_a_strict_face_match() {
+    let phone = Phone::new(Setup::default());
+    let with_regular_face_match = Query { facematch: Some(FacematchMode::Regular), ..age_18_or_older() };
+
+    for query in [age_18_or_older(), with_regular_face_match] {
+        let outcome = phone.zk_passport.create_request(query, salted_service(), None, None, None);
+        assert!(matches!(outcome, Err(ZkPassportError::InvalidRequest { .. })));
+    }
+}
+
+fn salted_service() -> Service {
+    Service {
+        scope: "signup".into(),
+        dev_mode: false,
+        unique_identifier_type: UniqueIdentifierType::Salted,
+        allowed_verification_methods: vec![],
+        validity: None,
+    }
 }
 
 #[test]

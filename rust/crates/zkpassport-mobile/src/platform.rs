@@ -1,6 +1,7 @@
-//! What the core asks of each platform: send an HTTP request and prove a circuit.
+//! What the core asks of each platform: send an HTTP request, open a WebSocket and prove a circuit.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, uniffi::Record)]
 pub struct HttpRequest {
@@ -25,6 +26,9 @@ pub enum HttpError {
     ConnectionLost,
     #[error("{reason}")]
     Failed { reason: String },
+    /// The server closed the WebSocket.
+    #[error("closed with {code}: {reason}")]
+    Closed { code: u16, reason: String },
 }
 
 impl From<uniffi::UnexpectedUniFFICallbackError> for HttpError {
@@ -38,6 +42,22 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for HttpError {
 pub trait HttpClient: Send + Sync {
     /// Sends one request and returns the response whatever its status.
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError>;
+
+    /// Starts opening a WebSocket to a `wss://` URL, without waiting: a failure to connect is the error of the first
+    /// `send` or `receive`. TACEO's OPRF nodes, which salt the unique identifier, answer only on a WebSocket.
+    fn open_web_socket(&self, url: String) -> Arc<dyn WebSocketConnection>;
+}
+
+#[uniffi::export(foreign)]
+#[async_trait::async_trait]
+pub trait WebSocketConnection: Send + Sync {
+    /// Sends a text message.
+    async fn send(&self, text: String) -> Result<(), HttpError>;
+
+    /// Waits for the next text message. A close by the server is a `Closed` error.
+    async fn receive(&self) -> Result<String, HttpError>;
+
+    fn disconnect(&self);
 }
 
 #[derive(uniffi::Record)]

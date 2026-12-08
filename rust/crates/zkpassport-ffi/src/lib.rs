@@ -245,6 +245,7 @@ fn run(request_json: &str) -> Result<serde_json::Value, String> {
             Some(s) => dec(s)?,
             None => BigUint::from(0u8),
         },
+        oprf_proof: None,
         hide_nullifier: hides_identifier(req.unique_identifier_type),
         service_scope: &req.service_scope,
         service_subscope: &req.service_subscope,

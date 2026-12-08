@@ -95,7 +95,15 @@ impl ZkPassport {
         mode: Option<ProofMode>,
     ) -> Result<Arc<Request>, ZkPassportError> {
         let facematch = FacematchMode::of_wire_query(&wire_query)?;
-        let accepted_id_types = accepted_id_types(&service.allowed_verification_methods, &wire_query, facematch);
+        let salted = service.unique_identifier_type == UniqueIdentifierType::Salted;
+        // As the JavaScript SDK: the OPRF nodes answer only after a strict face match
+        let has_needed_facematch =
+            if service.dev_mode { facematch.is_some() } else { facematch == Some(FacematchMode::Strict) };
+        if salted && !has_needed_facematch {
+            return Err(ZkPassportError::invalid_request("a salted unique identifier needs a strict face match"));
+        }
+        let accepted_id_types =
+            accepted_id_types(&service.allowed_verification_methods, &wire_query, facematch, salted);
         if accepted_id_types.is_empty() {
             // Chips and Aadhaar are tier 1 and a camera read is tier 2, and an Aadhaar can't answer a request
             // about nationality
@@ -109,7 +117,7 @@ impl ZkPassport {
             domain: self.domain.clone(),
             scope: service.scope,
             dev_mode: service.dev_mode,
-            hide_unique_identifier: service.unique_identifier_type == UniqueIdentifierType::None,
+            unique_identifier_type: service.unique_identifier_type,
             purpose,
             mode: mode.unwrap_or(ProofMode::Fast),
             bound_chain_id: bind.and_then(|bind| bind.chain_id),
@@ -126,7 +134,7 @@ pub struct Request {
     pub(crate) domain: String,
     pub(crate) scope: String,
     dev_mode: bool,
-    pub(crate) hide_unique_identifier: bool,
+    pub(crate) unique_identifier_type: UniqueIdentifierType,
     purpose: Option<String>,
     pub(crate) mode: ProofMode,
     facematch: Option<FacematchMode>,
@@ -170,11 +178,13 @@ impl Request {
 
 /// The ID types that the service accepts and that can answer the request. An Aadhaar records no nationality, so it
 /// can pass an exclusion list and nothing else. A camera read is proven with a strict face match, and the SDK
-/// makes one face scan, so it cannot answer a request for a regular one.
+/// makes one face scan, so it cannot answer a request for a regular one. As in the ZKPassport app, a camera read
+/// gets no salted unique identifier.
 fn accepted_id_types(
     allowed: &[AllowedVerificationMethod],
     wire_query: &Value,
     facematch: Option<FacematchMode>,
+    salted: bool,
 ) -> Vec<IdType> {
     let allowed = if allowed.is_empty() { &[AllowedVerificationMethod::GovernmentSigned][..] } else { allowed };
     [IdType::Chip, IdType::Aadhaar, IdType::CameraRead]
@@ -182,6 +192,7 @@ fn accepted_id_types(
         .filter(|id_type| allowed.iter().any(|entry| entry.accepts(id_type.verification_method())))
         .filter(|id_type| *id_type != IdType::Aadhaar || is_nationality_condition_allowed(wire_query))
         .filter(|id_type| *id_type != IdType::CameraRead || facematch != Some(FacematchMode::Regular))
+        .filter(|id_type| *id_type != IdType::CameraRead || !salted)
         .collect()
 }
 

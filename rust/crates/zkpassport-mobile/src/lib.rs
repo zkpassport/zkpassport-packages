@@ -1,6 +1,6 @@
 //! The logic of the ZKPassport mobile SDKs, exposed to Swift and Kotlin with UniFFI.
 //!
-//! Each platform implements [`HttpClient`] and [`Prover`] once. Everything else about a proof
+//! Each platform implements [`HttpClient`], [`WebSocketConnection`] and [`Prover`] once. Everything else about a proof
 //! request is decided here: the request, what the consent screen shows, and the proof flow.
 
 uniffi::setup_scaffolding!();
@@ -15,6 +15,7 @@ mod facematch;
 mod flow;
 mod id;
 mod mrz;
+mod oprf;
 mod platform;
 mod policy;
 mod query;
@@ -34,7 +35,7 @@ pub use mrz::{
 };
 pub use platform::{
     CircuitToProve, HttpClient, HttpError, HttpRequest, HttpResponse, ProgressListener, ProofProgress, Prover,
-    ProverError,
+    ProverError, WebSocketConnection,
 };
 pub use query::{
     AgeBounds, AllowedVerificationMethod, Bind, CalendarDate, Countries, DateBounds, Disclosure, FacematchMode,

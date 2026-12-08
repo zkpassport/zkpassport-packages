@@ -36,7 +36,7 @@ rust/
     tests/differential.rs  # asserts Rust output == TS oracle vectors
   crates/zkpassport-mobile/  # the mobile SDKs' logic for Swift and Kotlin (UniFFI): request types,
                              #   consent items, MRZ reading, and the proof flow over two platform
-                             #   interfaces (send an HTTP request, prove a circuit)
+                             #   interfaces (send an HTTP request or open a WebSocket, prove a circuit)
   scripts/gen-vectors.ts   # dumps oracle vectors from the TS source
   vectors/vectors.json     # generated; commit so CI can run cargo test without bun
 ```

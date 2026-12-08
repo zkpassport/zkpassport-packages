@@ -143,6 +143,9 @@ pub enum AllowedVerificationMethod {
 #[serde(rename_all = "kebab-case")]
 pub enum UniqueIdentifierType {
     NonSalted,
+    /// Salted with a secret from TACEO's OPRF nodes, so that nobody can work it out from the ID's data alone. Needs a
+    /// strict face match and an ID with a chip or an Aadhaar.
+    Salted,
     None,
 }
 

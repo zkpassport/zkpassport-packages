@@ -5,7 +5,7 @@
 //! compare_expiry, nationality/issuing-country inclusion & exclusion, bind.
 //! All share the disclosure prologue (private nullifier + comm_in + the five
 //! salted values) and the common tail (scopes / nullifier_secret / oprf_proof).
-//! OPRF is out of scope: `nullifier_secret` = 0 with the zero proof.
+//! Without a salted unique identifier, `nullifier_secret` = 0 with the zero proof.
 
 use crate::network::chain_id;
 use crate::bytes::right_pad_with_zeros;
@@ -624,6 +624,26 @@ pub fn get_bind_circuit_inputs(
     let data = right_pad_with_zeros(&format_bound_data(bound)?, 509);
     insert(&mut obj, "data", json!(data));
     Ok(obj)
+}
+
+// ---- OPRF auth --------------------------------------------------------------
+
+/// `getOprfAuthCircuitInputs`: the salted values and `comm_in` of the disclosure circuits, and
+/// `beta`, which blinds the private nullifier for the OPRF nodes. Also returns the private
+/// nullifier: the value the nodes evaluate.
+pub fn get_oprf_auth_circuit_inputs(
+    input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    beta: &BigUint,
+) -> Result<(Value, BigUint), String> {
+    let base = DisclosureBase::compute(input, salts)?;
+    let zero = BigUint::from(0u8);
+    let mut obj = base_object(&base, input, salts, &zero, &zero, &zero, 0, &None);
+    if let Value::Object(m) = &mut obj {
+        m.retain(|key, _| key.starts_with("salted_") || key == "comm_in");
+    }
+    insert(&mut obj, "beta", json!(hex_min(beta)));
+    Ok((obj, base.private_nullifier))
 }
 
 // ---- Facematch (App Attest) ----------------------------------------------

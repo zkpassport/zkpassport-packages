@@ -4,7 +4,9 @@ use crate::downloads::{post_json, Downloads};
 use crate::error::ZkPassportError;
 use crate::facematch::{self, FaceScan};
 use crate::id::{names_accepted_countries, IdData};
+use crate::oprf::{self, SaltSecret};
 use crate::platform::{CircuitToProve, ProgressListener, ProofProgress, Prover, ProverError};
+use crate::query::UniqueIdentifierType;
 use crate::sdk::{ProofResult, Request};
 use base64::Engine;
 use futures_util::future::{try_join, try_join_all};
@@ -14,7 +16,8 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zkpassport_core::disclosure::get_sanctions_circuit_inputs;
+use zkpassport_core::commitments::IntegrityToDisclosureSalts;
+use zkpassport_core::disclosure::{get_oprf_auth_circuit_inputs, get_sanctions_circuit_inputs};
 use zkpassport_core::document::Document;
 use zkpassport_core::dsc::PackagedCertsMeta;
 use zkpassport_core::input_gen::{generate_inputs, scope_hash, InputGenSalts, InputsRequest};
@@ -114,6 +117,20 @@ struct Proof {
     committed_inputs: Option<Value>,
 }
 
+impl Proof {
+    /// The proof as the server SDK's `verify()` and our checker read it.
+    fn to_json(&self, version: &str) -> Value {
+        let mut result = json!({ "proof": self.proof, "name": self.circuit_name, "version": version });
+        if let Some(vkey_hash) = self.vkey_hash.as_ref().filter(|hash| !hash.is_empty()) {
+            result["vkeyHash"] = json!(vkey_hash);
+        }
+        if let Some(committed_inputs) = &self.committed_inputs {
+            result["committedInputs"] = committed_inputs.clone();
+        }
+        result
+    }
+}
+
 pub(crate) async fn prove(
     request: &Request,
     id: &IdData,
@@ -165,33 +182,33 @@ pub(crate) async fn prove(
         }
         IdData::Chip { .. } | IdData::Aadhaar { .. } => None,
     };
-    let inputs = generate_inputs(
-        &InputsRequest {
-            id: id.source(),
-            certificates: Some(&certificates.certificates),
-            certs_meta: &PackagedCertsMeta {
-                version: certificates.version,
-                root: &certificates.root,
-                timestamp: certificates.timestamp,
-                revocations: &certificates.revocations,
-                masterlists: &certificates.masterlists,
-            },
-            csca: None,
-            cert_leaves: None,
-            query: &request.wire_query,
-            evm,
-            attested_id_circuit: attested_id.as_ref().map(|circuit| circuit.name.as_str()),
-            nullifier_secret: no_nullifier_secret.clone(),
-            hide_nullifier: request.hide_unique_identifier,
-            service_scope: &request.domain,
-            service_subscope: &request.scope,
-            current_date_timestamp: proof_time,
-            manifest: Some(&manifest),
-            chain_id,
+    let hide_unique_identifier = request.unique_identifier_type == UniqueIdentifierType::None;
+    let attested_id_circuit = attested_id.as_ref().map(|circuit| circuit.name.clone());
+    let inputs_request = InputsRequest {
+        id: id.source(),
+        certificates: Some(&certificates.certificates),
+        certs_meta: &PackagedCertsMeta {
+            version: certificates.version,
+            root: &certificates.root,
+            timestamp: certificates.timestamp,
+            revocations: &certificates.revocations,
+            masterlists: &certificates.masterlists,
         },
-        &salts,
-    )
-    .map_err(ZkPassportError::unsupported_id)?;
+        csca: None,
+        cert_leaves: None,
+        query: &request.wire_query,
+        evm,
+        attested_id_circuit: attested_id_circuit.as_deref(),
+        nullifier_secret: no_nullifier_secret.clone(),
+        oprf_proof: None,
+        hide_nullifier: hide_unique_identifier,
+        service_scope: &request.domain,
+        service_subscope: &request.scope,
+        current_date_timestamp: proof_time,
+        manifest: Some(&manifest),
+        chain_id,
+    };
+    let inputs = generate_inputs(&inputs_request, &salts).map_err(ZkPassportError::unsupported_id)?;
     let plan = CircuitPlan::deserialize(&inputs["circuits"]).map_err(ZkPassportError::registry)?;
     let disclosures = Vec::<Disclosure>::deserialize(&inputs["disclosures"]).map_err(ZkPassportError::registry)?;
 
@@ -206,12 +223,7 @@ pub(crate) async fn prove(
             vec![(attested_id.inputs, Some(json!({ name: attested_id.committed_inputs })))]
         }
     };
-    let base_count = base_inputs.len();
-    let disclosure_inputs = disclosures.into_iter().map(|disclosure| {
-        let name = disclosure.name;
-        (disclosure.inputs, Some(json!({ name: disclosure.committed_inputs })))
-    });
-    let circuit_inputs: Vec<(Value, Option<Value>)> = base_inputs.into_iter().chain(disclosure_inputs).collect();
+    let (base_circuits, disclosure_circuits) = plan.list.split_at(base_inputs.len());
 
     progress.on_progress(ProofProgress::Downloading);
     try_join(
@@ -222,22 +234,44 @@ pub(crate) async fn prove(
 
     let mut proofs = Vec::new();
     let total = plan.list.len() as u32;
-    for ((circuit, (inputs, committed_inputs)), number) in plan.list.iter().zip(circuit_inputs).zip(1..) {
+    for ((circuit, (inputs, committed_inputs)), number) in base_circuits.iter().zip(base_inputs).zip(1..) {
         progress.on_progress(ProofProgress::Proving { number, total });
-        let rejection = if number as usize <= base_count { Rejection::OfTheId } else { Rejection::OfTheRequest };
-        proofs.push(prove_on_phone(platform, circuit, &inputs, committed_inputs, rejection).await?);
+        proofs.push(prove_on_phone(platform, circuit, &inputs, committed_inputs, Rejection::OfTheId).await?);
     }
 
     let document = Document::resolve(&id.source()).map_err(ZkPassportError::unsupported_id)?;
+    // A salted unique identifier is asked for with a face match only
+    let salt_secret = match face_scan.filter(|_| request.unique_identifier_type == UniqueIdentifierType::Salted) {
+        Some(face_scan) => {
+            progress.on_progress(ProofProgress::MatchingFace);
+            let id_proofs =
+                IdProofs { document: &document, salts: &salts.disclosure, base_proofs: &proofs, proof_time };
+            Some(salt_secret(platform, &manifest, chain_id, face_scan, id_proofs).await?)
+        }
+        None => None,
+    };
+    let (nullifier_secret, oprf_proof) = match salt_secret {
+        Some(SaltSecret { value, oprf_proof }) => (value, Some(oprf_proof)),
+        None => (no_nullifier_secret.clone(), None),
+    };
+    let disclosures = if oprf_proof.is_some() {
+        let salted_request =
+            InputsRequest { nullifier_secret: nullifier_secret.clone(), oprf_proof: oprf_proof.clone(), ..inputs_request };
+        let salted_inputs = generate_inputs(&salted_request, &salts).map_err(ZkPassportError::unsupported_id)?;
+        Vec::<Disclosure>::deserialize(&salted_inputs["disclosures"]).map_err(ZkPassportError::registry)?
+    } else {
+        disclosures
+    };
+    for (circuit, disclosure) in disclosure_circuits.iter().zip(disclosures) {
+        progress.on_progress(ProofProgress::Proving { number: proofs.len() as u32 + 1, total });
+        let name = disclosure.name;
+        let committed_inputs = Some(json!({ name: disclosure.committed_inputs }));
+        let proof = prove_on_phone(platform, circuit, &disclosure.inputs, committed_inputs, Rejection::OfTheRequest);
+        proofs.push(proof.await?);
+    }
+
     let service_scope = scope_hash(&request.domain);
     let service_subscope = scope_hash(&request.scope);
-    let manifest_circuit = |name: String| -> Result<PlannedCircuit, ZkPassportError> {
-        let entry = manifest
-            .circuits
-            .get(&name)
-            .ok_or_else(|| ZkPassportError::registry(format!("the manifest has no {name}")))?;
-        Ok(PlannedCircuit { url: packaged_circuit_url(chain_id, &entry.hash).map_err(ZkPassportError::registry)?, size: entry.size as u32, name })
-    };
     let circuit_variant = |name: &str| if evm { format!("{name}_evm") } else { name.to_string() };
 
     if let Some(sanctions) = request.wire_query.get("sanctions") {
@@ -246,19 +280,19 @@ pub(crate) async fn prove(
         let tree_file = platform.downloads.sanctions_tree(chain_id, &roots.sanctions).await?;
         let tree: Vec<Vec<String>> = serde_json::from_slice(&tree_file).map_err(ZkPassportError::registry)?;
         let sanctions_inputs = get_sanctions_circuit_inputs(
-            &document.disclosure_input(request.hide_unique_identifier),
+            &document.disclosure_input(hide_unique_identifier),
             &tree,
             is_strict,
             &salts.disclosure,
-            &no_nullifier_secret,
+            &nullifier_secret,
             &service_scope,
             &service_subscope,
             proof_time,
-            None,
+            oprf_proof,
             Some(&roots.sanctions),
         )
         .map_err(ZkPassportError::registry)?;
-        let circuit = manifest_circuit(circuit_variant("exclusion_check_sanctions"))?;
+        let circuit = manifest_circuit(&manifest, chain_id, circuit_variant("exclusion_check_sanctions"))?;
         let circuit_name = &circuit.name;
         let committed_inputs = json!({ circuit_name: { "rootHash": sanctions_inputs["root"], "isStrict": is_strict } });
         let proof =
@@ -282,7 +316,7 @@ pub(crate) async fn prove(
         )
         .map_err(ZkPassportError::invalid_request)?;
         // The circuit is too big for a phone, so our cloud prover makes this proof
-        let circuit = manifest_circuit(circuit_variant(&facematch.name))?;
+        let circuit = manifest_circuit(&manifest, chain_id, circuit_variant(&facematch.name))?;
         let job = CloudJob {
             circuit_name: &circuit.name,
             circuit_url: &circuit.url,
@@ -332,20 +366,79 @@ pub(crate) async fn prove(
         proofs = vec![outer_proof];
     }
 
-    let proofs: Vec<Value> = proofs
-        .into_iter()
-        .map(|proof| {
-            let mut result = json!({ "proof": proof.proof, "name": proof.circuit_name, "version": manifest.version });
-            if let Some(vkey_hash) = proof.vkey_hash.filter(|hash| !hash.is_empty()) {
-                result["vkeyHash"] = json!(vkey_hash);
-            }
-            if let Some(committed_inputs) = proof.committed_inputs {
-                result["committedInputs"] = committed_inputs;
-            }
-            result
-        })
-        .collect();
+    let proofs: Vec<Value> = proofs.iter().map(|proof| proof.to_json(&manifest.version)).collect();
     Ok(ProofResult { json: json!({ "proofs": proofs, "queryResult": inputs["query_result"] }).to_string() })
+}
+
+/// What ties the face match and `oprf_auth` proofs to the ID's base proofs.
+struct IdProofs<'a> {
+    document: &'a Document,
+    salts: &'a IntegrityToDisclosureSalts,
+    base_proofs: &'a [Proof],
+    proof_time: u64,
+}
+
+/// Asks TACEO's OPRF nodes for the secret that salts the unique identifier. As in the ZKPassport app, the face match
+/// proof they get names no service: they cannot check one, and it would tell them which service the user uses.
+async fn salt_secret(
+    platform: &Platform,
+    manifest: &CircuitManifest,
+    chain_id: u64,
+    face_scan: &FaceScan,
+    id_proofs: IdProofs<'_>,
+) -> Result<SaltSecret, ZkPassportError> {
+    let zero = BigUint::from(0u8);
+    let facematch = facematch::circuit(
+        face_scan,
+        &facematch::ProofContext {
+            disclosure_input: &id_proofs.document.disclosure_input(false),
+            salts: id_proofs.salts,
+            nullifier_secret: &zero,
+            service_scope: &zero,
+            service_subscope: &zero,
+            proof_time: id_proofs.proof_time,
+        },
+    )
+    .map_err(ZkPassportError::invalid_request)?;
+    let circuit = manifest_circuit(manifest, chain_id, facematch.name.to_string())?;
+    let job = CloudJob {
+        circuit_name: &circuit.name,
+        circuit_url: &circuit.url,
+        circuit_registry_root: &manifest.root,
+        inputs: &facematch.inputs,
+        recursive: false,
+        evm: false,
+    };
+    let mut facematch_proof = prove_in_cloud(platform, job).await?;
+    let committed_name = facematch.committed_name;
+    facematch_proof.committed_inputs = Some(json!({ committed_name: facematch.committed_inputs }));
+
+    let blinding_factor = oprf::random_blinding_factor();
+    let (oprf_auth_inputs, private_nullifier) = get_oprf_auth_circuit_inputs(
+        &id_proofs.document.disclosure_input(false),
+        id_proofs.salts,
+        &oprf::beta(&blinding_factor),
+    )
+    .map_err(ZkPassportError::unsupported_id)?;
+    let oprf_auth_circuit = manifest_circuit(manifest, chain_id, "oprf_auth".into())?;
+    platform.set_up_prover(oprf_auth_circuit.size).await?;
+    let oprf_auth_proof =
+        prove_on_phone(platform, &oprf_auth_circuit, &oprf_auth_inputs, None, Rejection::OfTheId).await?;
+
+    let auth_proofs = id_proofs.base_proofs.iter().chain([&facematch_proof, &oprf_auth_proof]);
+    let auth_proofs = auth_proofs.map(|proof| proof.to_json(&manifest.version)).collect();
+    oprf::salt_secret(platform.downloads.http_client(), &private_nullifier, blinding_factor, auth_proofs).await
+}
+
+fn manifest_circuit(
+    manifest: &CircuitManifest,
+    chain_id: u64,
+    name: String,
+) -> Result<PlannedCircuit, ZkPassportError> {
+    let entry =
+        manifest.circuits.get(&name).ok_or_else(|| ZkPassportError::registry(format!("the manifest has no {name}")))?;
+    let url = packaged_circuit_url(chain_id, &entry.hash).map_err(ZkPassportError::registry)?;
+    Ok(PlannedCircuit { url, size: entry.size as u32, name })
 }
 
 pub(crate) async fn latest_roots(platform: &Platform, chain_id: u64) -> Result<LatestRoots, ZkPassportError> {

@@ -175,6 +175,7 @@ mod tests {
             evm: false,
             attested_id_circuit: Some(IOS_CIRCUIT_NAME),
             nullifier_secret: unused(),
+            oprf_proof: None,
             hide_nullifier: false,
             service_scope: "client.example",
             service_subscope: "signup",

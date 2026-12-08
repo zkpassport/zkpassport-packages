@@ -30,6 +30,10 @@
       "hash": "0x037fdf879307301ee86913f700de222cfc4614980a8deb15fc0799ee3f912b6c",
       "size": 121211
     },
+    "oprf_auth": {
+      "hash": "0x0b8c8be5990e83a79a34652133566b5326a9c68996f71e0a0ef89c04f3cd4fcf",
+      "size": 11950
+    },
     "facematch_ios": {
       "hash": "0x17920f3c040e2788ea7358a273f4de6047de6528a34cfedd925e9111cf7fc1ad",
       "size": 678651

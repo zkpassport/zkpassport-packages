@@ -99,6 +99,10 @@ impl Downloads {
             }
         }
     }
+
+    pub fn http_client(&self) -> &dyn HttpClient {
+        self.http.as_ref()
+    }
 }
 
 pub(crate) fn get(url: String) -> HttpRequest {
@@ -111,7 +115,7 @@ pub(crate) fn post_json(url: String, body: Vec<u8>, timeout_seconds: u32) -> Htt
 }
 
 /// Error texts name the host only: a full URL can carry an API key.
-fn host(url: &str) -> &str {
+pub(crate) fn host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or(url)
 }
 

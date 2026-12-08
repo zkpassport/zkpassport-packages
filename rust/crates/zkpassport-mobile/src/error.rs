@@ -1,6 +1,6 @@
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ZkPassportError {
-    /// The request cannot be made, or `prove` lacks the face scan the request needs.
+    /// The request cannot be made, `prove` lacks the face scan the request needs, or the OPRF nodes refuse its proofs.
     #[error("Invalid request: {reason}")]
     InvalidRequest { reason: String },
     /// A download or upload failed, or a server answered with an error.
