@@ -64,7 +64,7 @@ export type NodeClient = ReturnType<typeof createAztecNodeClient>
 
 /**
  * Connect to the node and refuse early on the failure modes that otherwise surface as
- * anything but their cause: a node version outside the pinned 6.0.x line (networks are
+ * anything but their cause: a node version outside the 6.x line (networks are
  * version-dependent), and, on mainnet, a node whose L1 chain is not Ethereum mainnet.
  */
 export async function connectAndCheckNode(nodeUrl: string, network: Network) {
@@ -78,9 +78,9 @@ export async function connectAndCheckNode(nodeUrl: string, network: Network) {
     throw new Error(`l1ChainId is ${l1ChainId}, not 1: this node is not Aztec mainnet`)
   }
 
-  if (!nodeVersion.startsWith("6.0.")) {
+  if (!nodeVersion.startsWith("6.")) {
     throw new Error(
-      `node version ${nodeVersion} is not 6.0.x — this repo's toolchain and artifacts are pinned to 6.0.0`,
+      `node version ${nodeVersion} is not 6.x — this repo's toolchain and artifacts are pinned to 6.0.0`,
     )
   }
 
