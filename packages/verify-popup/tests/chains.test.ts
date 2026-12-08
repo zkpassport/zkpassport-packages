@@ -47,9 +47,9 @@ describe("resolveCredentialsChain", () => {
     expect(configuredRpcUrl("ethereum", env)).toBe("https://rpc.example/mainnet")
   })
 
-  test("rejects chains without a registry deployment", () => {
+  test("rejects chains without a credentials deployment", () => {
     expect(resolveCredentialsChain("base").id).toBe(8453)
     expect(resolveCredentialsChain("robinhood").id).toBe(4663)
-    expect(() => resolveCredentialsChain("arbitrum")).toThrow("not supported")
+    expect(() => resolveCredentialsChain("aztec")).toThrow("not supported")
   })
 })

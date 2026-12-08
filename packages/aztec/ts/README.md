@@ -6,11 +6,11 @@ library.
 ## Install
 
 ```sh
-npm install @zkpassport/aztec @aztec-labs/aztec.js@6.0 @aztec-labs/stdlib@6.0
+npm install @zkpassport/aztec @aztec-labs/aztec.js@6.1 @aztec-labs/stdlib@6.1
 ```
 
 `@aztec-labs/aztec.js` and `@aztec-labs/stdlib` are peer dependencies: the package works with Aztec
-6.0.x and uses the app's own copies of them. Until the first stable release, install
+6.1.x and uses the app's own copies of them. Until the first stable release, install
 `@zkpassport/aztec@beta`.
 
 ## Features

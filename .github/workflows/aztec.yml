@@ -90,12 +90,15 @@ jobs:
         run: bun test packages/aztec/test-harness/fixture-conformance.test.ts
 
       # Recursion-opcode coverage: nargo test no-ops std::verify_proof, so replay the
-      # checked-in disclose proof fixture through bb.
+      # checked-in disclose and sanctions_facematch proof fixtures through bb.
       - name: Run bb recursion harness
         run: |
           ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json
           ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-proof
           ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-public-input
+          ./test-recursive-verification.sh fixtures/outer_count_7_sanctions_facematch.json
+          ./test-recursive-verification.sh fixtures/outer_count_7_sanctions_facematch.json --tamper-proof
+          ./test-recursive-verification.sh fixtures/outer_count_7_sanctions_facematch.json --tamper-public-input
         working-directory: packages/aztec/test-harness
 
       - name: Install workspace dependencies

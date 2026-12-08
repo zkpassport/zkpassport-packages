@@ -1,27 +1,19 @@
-//! Latest certificate, circuit and sanctions roots: the JSON-RPC request to the Root
-//! Registry contract and the check of its reply. The platform runner only
-//! sends the request. Port of `getLatestRoot` in `@zkpassport/registry`.
+//! Latest certificate, circuit and sanctions roots of a chain's registry: the JSON-RPC
+//! requests and the check of their replies. The platform runner only sends the requests.
+//! Port of `getLatestRoot` in `@zkpassport/registry`.
+//!
+//! On an EVM chain the registry is the Root Registry contract, read with one request. On an
+//! Aztec network it is ZKPassportRegistry, read with two (see [`crate::aztec_registry`]).
 
+use crate::aztec_registry;
+use crate::network::{Network, RegistryKind};
 use serde_json::{json, Value};
 
-/// Same address on every supported chain.
-const ROOT_REGISTRY: &str = "0x1D0000020038d6E40E1d98e09fA1bb3A7DAA8B70";
 /// `latestRoot(bytes32)`
 const LATEST_ROOT_SELECTOR: &str = "0xc3bc16e8";
 const CERTIFICATE_REGISTRY_ID: u64 = 1;
 const CIRCUIT_REGISTRY_ID: u64 = 2;
 const SANCTIONS_REGISTRY_ID: u64 = 3;
-
-/// The endpoints `@zkpassport/registry` uses (`networks.ts`) for the chains
-/// the core supports, so the prover and the verifier see the same roots.
-fn rpc_url(chain_id: u64) -> Option<&'static str> {
-    match chain_id {
-        1 => Some("https://eth-mainnet.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"),
-        8453 => Some("https://base-mainnet.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"),
-        11155111 => Some("https://eth-sepolia.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"),
-        _ => None,
-    }
-}
 
 pub struct LatestRootsRequest {
     pub url: &'static str,
@@ -35,16 +27,48 @@ pub struct LatestRoots {
     pub sanctions: String,
 }
 
-/// One request that asks a chain's Root Registry for the three roots.
+/// A step of reading a chain's latest roots.
+pub enum LatestRootsStep {
+    /// Send this request and call [`latest_roots_step`] again with its reply added.
+    Request(LatestRootsRequest),
+    Roots(LatestRoots),
+}
+
+/// The next step of reading the latest roots of the registry on `chain_id`, an EVM chain or an
+/// Aztec network. `replies` holds the reply to each request made so far, in order, starting
+/// empty.
+pub fn latest_roots_step(chain_id: u64, replies: &[&str]) -> Result<LatestRootsStep, String> {
+    use LatestRootsStep::{Request, Roots};
+
+    let network = Network::of_chain(chain_id)?;
+    let aztec_request = |body| Request(LatestRootsRequest { url: network.rpc_url, body });
+
+    match (&network.registry_kind, replies) {
+        (RegistryKind::Evm, []) => Ok(Request(latest_roots_request(chain_id)?)),
+        (RegistryKind::Evm, [roots]) => Ok(Roots(parse_latest_roots(roots)?)),
+        (RegistryKind::Aztec, []) => Ok(aztec_request(aztec_registry::block_number_request())),
+        (RegistryKind::Aztec, [block_number]) => {
+            Ok(aztec_request(aztec_registry::latest_roots_request(network, block_number)?))
+        }
+        (RegistryKind::Aztec, [_, roots]) => Ok(Roots(aztec_registry::parse_latest_roots(roots)?)),
+        _ => Err("more replies than requests".into()),
+    }
+}
+
+/// One request that asks an EVM chain's Root Registry for the three roots.
 pub fn latest_roots_request(chain_id: u64) -> Result<LatestRootsRequest, String> {
-    let url = rpc_url(chain_id).ok_or_else(|| format!("no registry on chain {chain_id}"))?;
+    let network = Network::of_chain(chain_id)?;
+    if !matches!(network.registry_kind, RegistryKind::Evm) {
+        return Err(format!("chain {chain_id} has no Root Registry"));
+    }
+
     let latest_root_call = |registry_id: u64| {
         json!({
             "jsonrpc": "2.0",
             "id": registry_id,
             "method": "eth_call",
             "params": [
-                { "to": ROOT_REGISTRY, "data": format!("{LATEST_ROOT_SELECTOR}{registry_id:064x}") },
+                { "to": network.root_registry, "data": format!("{LATEST_ROOT_SELECTOR}{registry_id:064x}") },
                 "latest",
             ],
         })
@@ -55,7 +79,7 @@ pub fn latest_roots_request(chain_id: u64) -> Result<LatestRootsRequest, String>
         latest_root_call(SANCTIONS_REGISTRY_ID),
     ]);
     Ok(LatestRootsRequest {
-        url,
+        url: network.rpc_url,
         body: body.to_string(),
     })
 }
@@ -81,8 +105,8 @@ pub fn parse_latest_roots(reply: &str) -> Result<LatestRoots, String> {
     })
 }
 
-/// The contract answers with a zero root for a registry it does not know.
-fn is_registry_root(root: &str) -> bool {
+/// A registry answers with a zero root for a registry id it does not know.
+pub(crate) fn is_registry_root(root: &str) -> bool {
     match root.strip_prefix("0x") {
         Some(hex) => {
             hex.len() == 64
@@ -96,6 +120,7 @@ fn is_registry_root(root: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::chain_id;
 
     const CERTIFICATES_ROOT: &str =
         "0x103662fb872f5dba268c67fdc7600243b4741215d7442657539b4c39e461876c";
@@ -118,7 +143,7 @@ mod tests {
         for (call, registry_id) in calls.iter().zip([1u64, 2, 3]) {
             assert_eq!(call["id"], registry_id);
             assert_eq!(call["method"], "eth_call");
-            assert_eq!(call["params"][0]["to"], ROOT_REGISTRY);
+            assert_eq!(call["params"][0]["to"], "0x1D0000020038d6E40E1d98e09fA1bb3A7DAA8B70");
             assert_eq!(
                 call["params"][0]["data"],
                 format!("0xc3bc16e8{}{registry_id}", "0".repeat(63))
@@ -129,6 +154,69 @@ mod tests {
     #[test]
     fn request_fails_for_a_chain_without_registry() {
         assert!(latest_roots_request(84532).is_err());
+    }
+
+    #[test]
+    fn evm_chain_takes_one_request() {
+        let reply = json!([
+            answer(1, CERTIFICATES_ROOT),
+            answer(2, CIRCUITS_ROOT),
+            answer(3, SANCTIONS_ROOT),
+        ])
+        .to_string();
+
+        let LatestRootsStep::Request(request) = latest_roots_step(1, &[]).unwrap() else {
+            panic!("expected a request first");
+        };
+        let LatestRootsStep::Roots(roots) = latest_roots_step(1, &[&reply]).unwrap() else {
+            panic!("expected the roots after one reply");
+        };
+
+        assert_eq!(request.body, latest_roots_request(1).unwrap().body);
+        assert_eq!(roots.certificates, CERTIFICATES_ROOT);
+        assert!(latest_roots_step(1, &[&reply, &reply]).is_err());
+    }
+
+    #[test]
+    fn aztec_network_takes_two_requests_to_its_node() {
+        let block_number = json!([{ "jsonrpc": "2.0", "id": 0, "result": 7 }]).to_string();
+        let word = |id: usize, value: &str| json!({ "jsonrpc": "2.0", "id": id, "result": value });
+        let block = json!({ "header": { "globalVariables": { "timestamp": "5100" } } });
+        let mut answers = vec![json!({ "jsonrpc": "2.0", "id": 0, "result": block })];
+        for root in [CERTIFICATES_ROOT, CIRCUITS_ROOT, SANCTIONS_ROOT] {
+            for value in ["0x0", "0x0", "0x0", root, "0x0"] {
+                answers.push(word(answers.len(), value));
+            }
+        }
+        let storage = Value::Array(answers).to_string();
+
+        for (chain_id, node) in [
+            (chain_id("aztec").unwrap(), "https://aztec-mainnet.drpc.org"),
+            (chain_id("aztec_testnet").unwrap(), "https://aztec-testnet.drpc.org"),
+        ] {
+            let LatestRootsStep::Request(first) = latest_roots_step(chain_id, &[]).unwrap() else {
+                panic!("expected a request first");
+            };
+            let LatestRootsStep::Request(second) =
+                latest_roots_step(chain_id, &[&block_number]).unwrap()
+            else {
+                panic!("expected a second request");
+            };
+            let LatestRootsStep::Roots(roots) =
+                latest_roots_step(chain_id, &[&block_number, &storage]).unwrap()
+            else {
+                panic!("expected the roots after two replies");
+            };
+
+            assert_eq!(first.url, node);
+            assert!(first.body.contains("node_getBlockNumber"));
+            assert_eq!(second.url, node);
+            assert!(second.body.contains("node_getPublicStorageAt"));
+            assert_eq!(roots.certificates, CERTIFICATES_ROOT);
+            assert_eq!(roots.circuits, CIRCUITS_ROOT);
+            assert_eq!(roots.sanctions, SANCTIONS_ROOT);
+            assert!(latest_roots_step(chain_id, &[&block_number, &storage, &storage]).is_err());
+        }
     }
 
     #[test]
