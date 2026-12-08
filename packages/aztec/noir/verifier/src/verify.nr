@@ -9,14 +9,20 @@ use aztec::{
     },
 };
 use poseidon::poseidon2::Poseidon2;
+use zkpassport::address::{
+    Address, ADDRESS_COMMITTED_INPUTS_LENGTH, address_verification_tier, AddressAnchors,
+    AddressInputs, assert_address_anchors, is_android_attestation,
+};
 use zkpassport::constants::{
-    ATTESTED_ID_CAPSULE_SLOT, CURRENT_DATE_MAX_SKEW, DISCLOSE_CAPSULE_SLOT, FACE_MATCH_CAPSULE_SLOT,
-    FACE_MATCH_MODE_STRICT, NULLIFIER_TYPE_NON_SALTED, NULLIFIER_TYPE_NON_SALTED_MOCK,
-    NULLIFIER_TYPE_NONE, NULLIFIER_TYPE_SALTED, NULLIFIER_TYPE_SALTED_MOCK, PROOF_CAPSULE_SLOT,
-    PROOF_FIELDS, SANCTIONS_CAPSULE_SLOT, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
-    VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS, VERIFICATION_METHOD_ICAO_CHIP,
-    VERIFICATION_METHOD_UIDAI_AADHAAR, VERIFICATION_TIER_DEVICE_ATTESTED,
-    VERIFICATION_TIER_GOVERNMENT_SIGNED, VK_FIELDS,
+    ADDRESS_CAPSULE_SLOT, ATTESTED_ID_CAPSULE_SLOT, CURRENT_DATE_MAX_SKEW, DISCLOSE_CAPSULE_SLOT,
+    FACE_MATCH_CAPSULE_SLOT, FACE_MATCH_MODE_STRICT, NULLIFIER_TYPE_NON_SALTED,
+    NULLIFIER_TYPE_NON_SALTED_MOCK, NULLIFIER_TYPE_NONE, NULLIFIER_TYPE_SALTED,
+    NULLIFIER_TYPE_SALTED_MOCK, PROOF_CAPSULE_SLOT, PROOF_FIELDS, SANCTIONS_CAPSULE_SLOT,
+    VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
+    VERIFICATION_METHOD_ICAO_CHIP, VERIFICATION_METHOD_SELF_DECLARED_ANDROID,
+    VERIFICATION_METHOD_SELF_DECLARED_IOS, VERIFICATION_METHOD_UIDAI_AADHAAR,
+    VERIFICATION_TIER_DEVICE_ATTESTED, VERIFICATION_TIER_GOVERNMENT_SIGNED,
+    VERIFICATION_TIER_SELF_DECLARED, VK_FIELDS,
 };
 use zkpassport::disclosed_data::{
     disclosed_birthdate, disclosed_document_number, disclosed_document_type, disclosed_expiry_date,
@@ -29,7 +35,8 @@ use zkpassport::parse::PublicInputs;
 use zkpassport::verify::{verification_tier, verify_outer_proof_core};
 use zkpassport::version::{assert_circuit_version_supported, MIN_SUPPORTED_CIRCUIT_VERSION};
 use zkpassport_registry_contract::{
-    local_network_registry::LOCAL_NETWORK_REGISTRY_ADDRESS, ZKPassportRegistry,
+    local_network_registry::LOCAL_NETWORK_REGISTRY_ADDRESS, types::REGISTRY_CERTIFICATE,
+    ZKPassportRegistry,
 };
 
 #[derive(Eq)]
@@ -47,6 +54,9 @@ pub struct ServiceConfig {
     // The verification tiers (1, 2) and methods (100, 101, 200, 201) accepted, as the L1
     // PolicyEvaluator's allowedVerificationMethods: empty accepts tier 1
     pub verification_methods: BoundedVec<Field, 6>,
+    // The address verification tiers (1, 2, 3) and methods (100, 101, 200, 201, 300, 301)
+    // accepted: empty accepts tier 1
+    pub address_verification_methods: BoundedVec<Field, 9>,
 }
 
 impl ServiceConfig {
@@ -103,6 +113,7 @@ impl ServiceConfig {
             validity_period: DEFAULT_VALIDITY_PERIOD,
             dev_mode: false,
             verification_methods: BoundedVec::new(),
+            address_verification_methods: BoundedVec::new(),
         }
     }
 
@@ -183,6 +194,50 @@ impl ServiceConfig {
             (tier != 0) & self.verification_methods.any(|entry| (entry == method) | (entry == tier))
         }
     }
+
+    /// Accept addresses of every verification method of `tier`: 1, an address its issuer signed
+    /// (a chip's or an Aadhaar's), 2, one the camera of ZKPassport's app read from a document, or
+    /// 3 (`VERIFICATION_TIER_SELF_DECLARED`), one the holder typed, with a location reading the app
+    /// took. Without any `allow_address_tier` or `allow_address_method`, a config accepts tier 1
+    /// addresses only.
+    pub fn allow_address_tier(mut self, tier: Field) -> Self {
+        assert(
+            (tier == VERIFICATION_TIER_GOVERNMENT_SIGNED)
+                | (tier == VERIFICATION_TIER_DEVICE_ATTESTED)
+                | (tier == VERIFICATION_TIER_SELF_DECLARED),
+            "address verification tier must be 1, 2 or 3",
+        );
+        self.address_verification_methods.push(tier);
+        self
+    }
+
+    /// Accept addresses verified under `method`: 100, 101, 200, 201,
+    /// `VERIFICATION_METHOD_SELF_DECLARED_IOS` (300) or `VERIFICATION_METHOD_SELF_DECLARED_ANDROID`
+    /// (301).
+    pub fn allow_address_method(mut self, method: Field) -> Self {
+        assert(
+            (method == VERIFICATION_METHOD_ICAO_CHIP)
+                | (method == VERIFICATION_METHOD_UIDAI_AADHAAR)
+                | (method == VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS)
+                | (method == VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID)
+                | (method == VERIFICATION_METHOD_SELF_DECLARED_IOS)
+                | (method == VERIFICATION_METHOD_SELF_DECLARED_ANDROID),
+            "address verification method must be 100, 101, 200, 201, 300 or 301",
+        );
+        self.address_verification_methods.push(method);
+        self
+    }
+
+    /// Whether the config accepts an address verified under `method`.
+    pub fn accepts_address_method(self, method: Field) -> bool {
+        let tier = address_verification_tier(method);
+        if self.address_verification_methods.len() == 0 {
+            tier == VERIFICATION_TIER_GOVERNMENT_SIGNED
+        } else {
+            (tier != 0)
+                & self.address_verification_methods.any(|entry| (entry == method) | (entry == tier))
+        }
+    }
 }
 
 /// The payload of a disclose subproof: which of the 90 MRZ bytes are disclosed, and the bytes.
@@ -207,6 +262,7 @@ pub struct VerifiedProof {
     pub disclosure: Option<Disclosure>, // some exactly when the query discloses a field
     pub sanctions_root: Option<Field>, // some exactly when the query asks for sanctions
     pub face_match: Option<FaceMatch>, // some exactly when the query asks for a face match
+    pub address: Option<Address>, // some exactly when the query asks for an address
 }
 
 impl VerifiedProof {
@@ -327,8 +383,8 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
 /// selects where the capsule is read from, nothing about the proof's validity depends on it.
 ///
 /// `query` says what the proof must show. A query that discloses a field also reads the disclose
-/// capsule, one that asks for sanctions reads the sanctions capsule, and one that asks for a face
-/// match reads the face match capsule.
+/// capsule, one that asks for sanctions reads the sanctions capsule, one that asks for a face
+/// match reads the face match capsule, and one that asks for an address reads the address capsule.
 ///
 /// The proof capsule is `vk ‖ proof ‖ public inputs (K + 6) ‖ circuit version`: an outer_count_K
 /// proof, or the outer_aadhaar_count_(K - 2) proof answering the same request, and the release it
@@ -343,11 +399,11 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
 /// In TXE and on a local network this is the local network registry, see
 /// `zkpassport_registry_contract::local_network_registry`. Use
 /// `verify_zkpassport_proof_with_registry` on a network without a ZKPassport registry.
-pub fn verify_zkpassport_proof<let K: u32, let D: u32, let B: u32, let F: u32>(
+pub fn verify_zkpassport_proof<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D, B, F>,
+    query: Query<K, D, B, F, A>,
 ) -> VerifiedProof {
     let registry = default_registry(context.chain_id(), context.version());
     verify_zkpassport_proof_with_registry(context, registry, capsule_scope, config, query)
@@ -356,12 +412,12 @@ pub fn verify_zkpassport_proof<let K: u32, let D: u32, let B: u32, let F: u32>(
 /// `verify_zkpassport_proof` for a proof bound to `user`. Use it whenever the proof grants
 /// something to `user`: a proof bound to no one can be submitted by anyone who sees it. A query
 /// that also binds custom data binds both itself and goes to `verify_zkpassport_proof`.
-pub fn verify_zkpassport_proof_for_user<let K: u32, let D: u32, let F: u32>(
+pub fn verify_zkpassport_proof_for_user<let K: u32, let D: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
     user: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D, 0, F>,
+    query: Query<K, D, 0, F, A>,
 ) -> VerifiedProof {
     verify_zkpassport_proof(
         context,
@@ -375,15 +431,16 @@ pub fn verify_zkpassport_proof_for_user<let K: u32, let D: u32, let F: u32>(
 ///
 /// For a network without a ZKPassport registry, such as a local network or TXE tests, or an app
 /// that trusts a registry of its own.
-pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32>(
+pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     registry: AztecAddress,
     capsule_scope: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D, B, F>,
+    query: Query<K, D, B, F, A>,
 ) -> VerifiedProof {
     let capsule: ProofCapsule<K + 6> = load_proof_capsule(context, capsule_scope, config);
     let (disclosure, sanctions_root) = load_payloads(context, capsule_scope, query);
+    let address = load_address(context, capsule_scope, config, query);
 
     let face_match = if query.face_match_mode().is_some() {
         // Safety: the loaded payload is untrusted input; parse_face_match_payload range-checks it,
@@ -413,7 +470,13 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32,
         config.domain,
         config.scope,
         config.dev_mode,
-        query.expected_commitments(disclosure, sanctions_root, face_match, context.version()),
+        query.expected_commitments(
+            disclosure,
+            sanctions_root,
+            face_match,
+            address.map(|address: AddressInputsRead| address.commitment),
+            context.version(),
+        ),
     );
     let parsed = out.parsed;
 
@@ -442,6 +505,7 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32,
         parsed,
         sanctions_root,
         face_match,
+        address,
     );
 
     VerifiedProof {
@@ -452,6 +516,7 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32,
         disclosure,
         sanctions_root,
         face_match,
+        address: address.map(|address: AddressInputsRead| address.address),
     }
 }
 
@@ -474,11 +539,11 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32,
 ///
 /// A passport read by camera has another unique identifier than the same passport read by chip, so
 /// a contract that accepts both tiers sees a passport once per tier.
-pub fn verify_device_attested_proof<let K: u32, let D: u32, let B: u32, let F: u32>(
+pub fn verify_device_attested_proof<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D, B, F>,
+    query: Query<K, D, B, F, A>,
 ) -> VerifiedProof {
     let registry = default_registry(context.chain_id(), context.version());
     verify_device_attested_proof_with_registry(context, registry, capsule_scope, config, query)
@@ -486,12 +551,12 @@ pub fn verify_device_attested_proof<let K: u32, let D: u32, let B: u32, let F: u
 
 /// `verify_device_attested_proof` for a proof bound to `user`, as
 /// `verify_zkpassport_proof_for_user` is for tier 1.
-pub fn verify_device_attested_proof_for_user<let K: u32, let D: u32, let F: u32>(
+pub fn verify_device_attested_proof_for_user<let K: u32, let D: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
     user: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D, 0, F>,
+    query: Query<K, D, 0, F, A>,
 ) -> VerifiedProof {
     verify_device_attested_proof(
         context,
@@ -502,12 +567,12 @@ pub fn verify_device_attested_proof_for_user<let K: u32, let D: u32, let F: u32>
 }
 
 /// `verify_device_attested_proof` against the registry at `registry`.
-pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32>(
+pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     registry: AztecAddress,
     capsule_scope: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D, B, F>,
+    query: Query<K, D, B, F, A>,
 ) -> VerifiedProof {
     // The query is fixed when the contract compiles, so a regular face match fails compilation
     // rather than every call
@@ -520,6 +585,7 @@ pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B:
 
     let capsule: ProofCapsule<K - 2 - F + 9> = load_proof_capsule(context, capsule_scope, config);
     let (disclosure, sanctions_root) = load_payloads(context, capsule_scope, query);
+    let address = load_address(context, capsule_scope, config, query);
 
     // Safety: the loaded payload is untrusted input; parse_face_match_payload range-checks it, the
     // policy below checks it the way the L1 verifier does, and the proof's first param commitment
@@ -535,7 +601,13 @@ pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B:
     let attestation = parse_face_match_payload(payload.unwrap());
 
     // The attested ID entry, then what the query asks for, but for the face match it stands for
-    let asked = query.commitments_of(disclosure, sanctions_root, Option::none(), context.version());
+    let asked = query.commitments_of(
+        disclosure,
+        sanctions_root,
+        Option::none(),
+        address.map(|address: AddressInputsRead| address.commitment),
+        context.version(),
+    );
     assert(asked.len() == K - 3 - F, "wrong number of expected commitments");
     let mut expected = [0; K - 2 - F];
     expected[0] = attestation.attested_id_commitment();
@@ -570,6 +642,7 @@ pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B:
         parsed,
         sanctions_root,
         Option::some(attestation),
+        address,
     );
 
     VerifiedProof {
@@ -584,6 +657,7 @@ pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B:
         } else {
             Option::none()
         },
+        address: address.map(|address: AddressInputsRead| address.address),
     }
 }
 
@@ -637,10 +711,10 @@ fn load_proof_capsule<let N: u32>(
 // The disclose payload and the sanctions root, when the query asks for them. They are loaded once,
 // here: a second load is a separate oracle call the sender's PXE can answer differently, so only
 // these copies are bound to the proof.
-fn load_payloads<let K: u32, let D: u32, let B: u32, let F: u32>(
+fn load_payloads<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
-    query: Query<K, D, B, F>,
+    query: Query<K, D, B, F, A>,
 ) -> (Option<Disclosure>, Option<Field>) {
     let disclosure = if D == 1 {
         // Safety: the loaded payload is untrusted input; parse_disclose_payload range-constrains
@@ -676,6 +750,43 @@ fn load_payloads<let K: u32, let D: u32, let B: u32, let F: u32>(
     (disclosure, sanctions_root)
 }
 
+// An address's committed inputs, read as the query asks for them
+struct AddressInputsRead {
+    address: Address,
+    anchors: AddressAnchors,
+    commitment: Field,
+}
+
+// The address capsule, when the query asks for an address, checked against what the query and the
+// config accept. Its commitment binds it to the proof; the registry checks its anchors later.
+fn load_address<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
+    context: &mut PrivateContext,
+    capsule_scope: AztecAddress,
+    config: ServiceConfig,
+    query: Query<K, D, B, F, A>,
+) -> Option<AddressInputsRead> {
+    if A == 1 {
+        // Safety: the loaded payload is untrusted input; from_payload range-checks every byte, read
+        // and assert_address_anchors check its records, and its commitment binds it to the proof.
+        let payload: Option<[Field; ADDRESS_COMMITTED_INPUTS_LENGTH]> =
+            unsafe { capsules::load(context.this_address(), ADDRESS_CAPSULE_SLOT, capsule_scope) };
+
+        assert(payload.is_some(), "missing address capsule");
+        let inputs = AddressInputs::from_payload(payload.unwrap());
+        let (address, anchors) = inputs.read(query.address_request());
+        assert_address_anchors(address, anchors);
+        assert(
+            config.accepts_address_method(address.verification_method),
+            "address verification method not allowed",
+        );
+        Option::some(
+            AddressInputsRead { address, anchors, commitment: inputs.commitment() },
+        )
+    } else {
+        Option::none()
+    }
+}
+
 // The checks both tiers share after the proof itself: the service policy, freshness, and the
 // registry's view of the proof's roots, vk and OPRF key, its sanctions root and, for an Android
 // device attestation, its revocation root
@@ -688,6 +799,7 @@ fn assert_proof_valid_now<let P: u32>(
     parsed: PublicInputs<P>,
     sanctions_root: Option<Field>,
     attestation: Option<FaceMatch>,
+    address: Option<AddressInputsRead>,
 ) {
     assert_service_policy(config, parsed.nullifier_type, parsed.scoped_nullifier);
 
@@ -721,6 +833,23 @@ fn assert_proof_valid_now<let P: u32>(
             registry.assert_attestation_revocation_root_accepted(attestation.revocation_root).view(
                 context,
             );
+        }
+    }
+    if address.is_some() {
+        let address = address.unwrap();
+        if address.address.verification_method == VERIFICATION_METHOD_UIDAI_AADHAAR {
+            registry
+                .assert_root_valid_at_timestamp(
+                    REGISTRY_CERTIFICATE,
+                    address.anchors.root,
+                    parsed.current_date,
+                )
+                .view(context);
+        }
+        if is_android_attestation(address.anchors) {
+            registry
+                .assert_attestation_revocation_root_accepted(address.anchors.revocation_root)
+                .view(context);
         }
     }
 }
@@ -850,6 +979,7 @@ mod test {
             validity_period: 86400,
             dev_mode: false,
             verification_methods: BoundedVec::new(),
+            address_verification_methods: BoundedVec::new(),
         }
     }
 
@@ -862,6 +992,7 @@ mod test {
             disclosure,
             sanctions_root: Option::none(),
             face_match: Option::none(),
+            address: Option::none(),
         }
     }
 
@@ -906,6 +1037,44 @@ mod test {
     #[test(should_fail_with = "verification method must be 100, 101, 200 or 201")]
     fn rejects_a_method_no_circuit_proves() {
         let _ = ServiceConfig::new("example.com").allow_method(102);
+    }
+
+    #[test]
+    fn accepts_tier_1_addresses_by_default() {
+        let config = ServiceConfig::new("example.com");
+        assert(config.accepts_address_method(100) & config.accepts_address_method(101));
+        assert(!config.accepts_address_method(200) & !config.accepts_address_method(201));
+        assert(!config.accepts_address_method(300) & !config.accepts_address_method(301));
+    }
+
+    #[test]
+    fn accepts_the_listed_address_tiers_and_methods_only() {
+        let self_declared = ServiceConfig::new("example.com").allow_address_tier(3);
+        assert(
+            self_declared.accepts_address_method(300) & self_declared.accepts_address_method(301),
+        );
+        assert(!self_declared.accepts_address_method(100));
+
+        let android = ServiceConfig::new("example.com").allow_address_method(301);
+        assert(android.accepts_address_method(301));
+        assert(!android.accepts_address_method(300) & !android.accepts_address_method(201));
+    }
+
+    #[test]
+    fn address_methods_leave_the_id_methods_alone() {
+        let config = ServiceConfig::new("example.com").allow_address_tier(3);
+        assert(config.accepts_method(100));
+        assert(!config.accepts_method(300));
+    }
+
+    #[test(should_fail_with = "address verification tier must be 1, 2 or 3")]
+    fn rejects_an_unknown_address_tier() {
+        let _ = ServiceConfig::new("example.com").allow_address_tier(4);
+    }
+
+    #[test(should_fail_with = "address verification method must be 100, 101, 200, 201, 300 or 301")]
+    fn rejects_an_unknown_address_method() {
+        let _ = ServiceConfig::new("example.com").allow_address_method(302);
     }
 
     #[test]

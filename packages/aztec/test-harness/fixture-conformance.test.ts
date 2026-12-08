@@ -39,6 +39,8 @@ const namedVector = (name: string) => vectors.vectors.find((v) => v.name === nam
 
 test("every constant in fixtures.nr is checked here", () => {
   expect(Object.keys(anchors).sort()).toEqual([
+    "ADDRESS_CHIP_DISCLOSED_COMMITMENT",
+    "ADDRESS_SELF_DECLARED_ANDROID_COMMITMENT",
     "AGE_18_COMMITMENT",
     "ATTESTED_ID_ANDROID_COMMITMENT",
     "ATTESTED_ID_IOS_COMMITMENT",
@@ -94,6 +96,8 @@ test.each([
   ["FACE_MATCH_ANDROID_STRICT_COMMITMENT", "facematch_android_strict"],
   ["ATTESTED_ID_IOS_COMMITMENT", "attested_id_ios"],
   ["ATTESTED_ID_ANDROID_COMMITMENT", "attested_id_android"],
+  ["ADDRESS_CHIP_DISCLOSED_COMMITMENT", "address_chip_disclosed"],
+  ["ADDRESS_SELF_DECLARED_ANDROID_COMMITMENT", "address_self_declared_android"],
 ])("%s matches the published %s vector", (anchor, name) => {
   expect(hex(anchor)).toBe(namedVector(name).commitment)
 })

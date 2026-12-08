@@ -63,6 +63,18 @@ pub(crate) global ATTESTED_ID_IOS_COMMITMENT: Field =
 pub(crate) global ATTESTED_ID_ANDROID_COMMITMENT: Field =
     0x2c1191ed307fa5424b06b511082cf6df074c3777c0cb04b15cea10a9c19fc4be;
 
+/// The address commitment of a chip's DG11 address "HEIDESTRASSE 17\n51147 KÖLN", disclosed:
+/// method 100, the same document, no anchors.
+pub(crate) global ADDRESS_CHIP_DISCLOSED_COMMITMENT: Field =
+    0x25ac9c4ba6c8b1d53b3c160f7cf42bc86fce0eec573ad6a0a35dbe2cc201faa2;
+
+/// The address commitment of an address typed on ZKPassport's Android app (method 301), linked by
+/// face match, under Google's ECDSA root key with revocation root 0xb0b0, its country in
+/// ["FRA", "DEU"] and out of ["USA", "CAN"], read at 50.93753, -6.96028 with 3932 m accuracy at
+/// 1796256000.
+pub(crate) global ADDRESS_SELF_DECLARED_ANDROID_COMMITMENT: Field =
+    0x2a6e64a336d480753f9480fc270df210f8f98642d8d0fb4d2260a6201dd82534;
+
 /// An account address to bind a proof to. @zkpassport/utils' bind conformance vector uses the
 /// same one.
 pub(crate) global BIND_ACCOUNT: Field =
@@ -140,3 +152,6 @@ pub mod proof;
 
 // The age proof bound to TXE's network.
 pub mod txe;
+
+// Address committed inputs, and the two conformance vectors' payloads.
+pub mod address;
