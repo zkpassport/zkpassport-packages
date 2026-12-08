@@ -89,6 +89,12 @@ pub fn policy_wire_query(policy_query: &Value, bind: Option<&Value>) -> Result<V
         if let Some(operator) = operators.keys().find(|operator| !known_operators.contains(&operator.as_str())) {
             return Err(format!("the policy uses \"{key}.{operator}\", which this SDK cannot prove"));
         }
+        for operator in ["in", "out"] {
+            let count = operators.get(operator).and_then(Value::as_array).map_or(0, Vec::len);
+            if count > COUNTRY_LIST_LENGTH {
+                return Err(format!("the policy's \"{key}.{operator}\" has more than {COUNTRY_LIST_LENGTH} countries"));
+            }
+        }
         wire.insert(key.clone(), value.clone());
     }
     with_bind_and_document_type(wire, bind)
@@ -297,6 +303,7 @@ mod tests {
         assert!(bind(json!({ "data": "x".repeat(507) })).is_err());
         let countries = vec!["FRA"; COUNTRY_LIST_LENGTH + 1];
         assert!(to_wire_query(&json!({ "nationality": { "excluded": countries } }), None).is_err());
+        assert!(policy_wire_query(&json!({ "nationality": { "out": countries } }), None).is_err());
     }
 
     #[test]
