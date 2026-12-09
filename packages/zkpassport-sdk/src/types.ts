@@ -18,7 +18,6 @@ import {
   type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 import type { ZKPassport } from "./index"
-import type { CountryListKey } from "./offline-query"
 
 export type QueryResultError<T> = {
   expected?: T
@@ -41,7 +40,6 @@ export type QueryResultErrors = {
       | "facematch"
       | "sanctions"
       | "address"
-      | "address_country"
   ]: {
     disclose?: QueryResultError<string | number | Date>
     gte?: QueryResultError<number | Date>
@@ -301,19 +299,23 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
     end: IDCredentialValue<T>,
   ) => QueryBuilder
   /**
-   * Requires this attribute to be included in the provided list. An `"address_country"` list
-   * needs a self-declared address (tier 3) among the accepted address verification methods.
+   * Requires this attribute to be included in the provided list.
    * @param key The attribute to compare.
    * @param value The list of values to check inclusion against.
    */
-  in: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => QueryBuilder
+  in: <T extends "nationality" | "issuing_country">(
+    key: T,
+    value: IDCredentialValue<T>[],
+  ) => QueryBuilder
   /**
-   * Requires this attribute to be excluded from the provided list. An `"address_country"` list
-   * needs a self-declared address (tier 3) among the accepted address verification methods.
+   * Requires this attribute to be excluded from the provided list.
    * @param key The attribute to compare.
    * @param value The list of values to check exclusion against.
    */
-  out: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => QueryBuilder
+  out: <T extends "nationality" | "issuing_country">(
+    key: T,
+    value: IDCredentialValue<T>[],
+  ) => QueryBuilder
   /**
    * Requires this attribute to be disclosed. `"address"` discloses the holder's whole address.
    * @param key The attribute to disclose.
