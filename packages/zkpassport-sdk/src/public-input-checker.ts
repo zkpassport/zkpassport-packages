@@ -4713,6 +4713,7 @@ export class PublicInputChecker {
       BigInt(committed.appIdHash),
       committed.mode === "regular" ? 1n : 2n,
       getIntegrityAnchor(committed.rootKeyLeaf),
+      BigInt(committed.revocationRoot ?? 0),
     )
     if (attestationParamCommitment !== expected) {
       fail(
