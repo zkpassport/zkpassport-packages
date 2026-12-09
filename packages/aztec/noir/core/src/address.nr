@@ -1,27 +1,23 @@
-//! An address proof's committed inputs: 2,048 bytes of sub-records, each a tag, a two-byte length
-//! and its value, then zeros. The core comes first; then the disclosed address, the country
-//! inclusion list and the country exclusion list, each when the request asks for it; then a
-//! location reading, exactly for a self-declared address.
+//! An address proof's committed inputs: 509 bytes of sub-records, each a tag, a two-byte length
+//! and its value, then zeros. The core comes first; then the disclosed address, when the request
+//! asks for it; then a location reading, exactly for a self-declared address.
 
 use crate::app_attest::{
     ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
     GOOGLE_ECDSA_ROOT_KEY_HASH, GOOGLE_RSA_ROOT_KEY_HASH, IOS_APP_CLIP_APP_ID_HASH, IOS_APP_ID_HASH,
 };
 use crate::constants::{
-    APP_ATTEST_ENV_PRODUCTION, COUNTRY_LIST_LENGTH, PROOF_TYPE_ADDRESS,
-    VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
-    VERIFICATION_METHOD_ICAO_CHIP, VERIFICATION_METHOD_SELF_DECLARED_ANDROID,
-    VERIFICATION_METHOD_SELF_DECLARED_IOS, VERIFICATION_METHOD_UIDAI_AADHAAR,
-    VERIFICATION_TIER_DEVICE_ATTESTED, VERIFICATION_TIER_GOVERNMENT_SIGNED,
-    VERIFICATION_TIER_SELF_DECLARED,
+    APP_ATTEST_ENV_PRODUCTION, PROOF_TYPE_ADDRESS, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+    VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS, VERIFICATION_METHOD_ICAO_CHIP,
+    VERIFICATION_METHOD_SELF_DECLARED_ANDROID, VERIFICATION_METHOD_SELF_DECLARED_IOS,
+    VERIFICATION_METHOD_UIDAI_AADHAAR, VERIFICATION_TIER_DEVICE_ATTESTED,
+    VERIFICATION_TIER_GOVERNMENT_SIGNED, VERIFICATION_TIER_SELF_DECLARED,
 };
 use poseidon::poseidon2::Poseidon2;
 use utils::pack_be_bytes_into_fields;
-use utils::types::Alpha3CountryCode;
 
-pub global ADDRESS_COMMITTED_INPUTS_LENGTH: u32 = 2048;
+pub global ADDRESS_COMMITTED_INPUTS_LENGTH: u32 = 509;
 pub global ADDRESS_TEXT_MAX_LENGTH: u32 = 255;
-pub global ADDRESS_COUNTRY_LIST_BYTES: u32 = COUNTRY_LIST_LENGTH * 3;
 
 /// The address comes from the document that proves the identity
 pub global ADDRESS_HOLDER_LINK_SAME_DOCUMENT: u8 = 1;
@@ -30,9 +26,7 @@ pub global ADDRESS_HOLDER_LINK_FACE_MATCH: u8 = 2;
 
 global RECORD_CORE: u8 = 1;
 global RECORD_DISCLOSE: u8 = 2;
-global RECORD_COUNTRY_INCLUSION: u8 = 3;
-global RECORD_COUNTRY_EXCLUSION: u8 = 4;
-global RECORD_LOCATION: u8 = 5;
+global RECORD_LOCATION: u8 = 3;
 
 global HEADER_LENGTH: u32 = 3;
 global CORE_LENGTH: u32 = 132;
@@ -60,24 +54,6 @@ pub struct Address {
     pub text: Option<BoundedVec<u8, ADDRESS_TEXT_MAX_LENGTH>>,
     /// The location reading, some exactly for a self-declared address
     pub location: Option<AddressLocation>,
-}
-
-/// The sub-records a request asks for, beside the core and a self-declared address's location
-#[derive(Eq)]
-pub struct AddressRequest {
-    pub disclose: bool,
-    pub country_inclusion: Option<[u8; ADDRESS_COUNTRY_LIST_BYTES]>,
-    pub country_exclusion: Option<[u8; ADDRESS_COUNTRY_LIST_BYTES]>,
-}
-
-impl AddressRequest {
-    pub fn new() -> Self {
-        AddressRequest {
-            disclose: false,
-            country_inclusion: Option::none(),
-            country_exclusion: Option::none(),
-        }
-    }
 }
 
 /// The core's anchors: what the address's evidence chains to
@@ -122,9 +98,10 @@ impl AddressInputs {
         Poseidon2::hash(params, params.len())
     }
 
-    /// Reads the sub-records `request` asks for, failing on any other content. The anchors are
-    /// returned unchecked, for `assert_address_anchors`.
-    pub fn read(self, request: AddressRequest) -> (Address, AddressAnchors) {
+    /// Reads the core, the disclosed address exactly when `disclose` asks for it and a
+    /// self-declared address's location, failing on any other content. The anchors are returned
+    /// unchecked, for `assert_address_anchors`.
+    pub fn read(self, disclose: bool) -> (Address, AddressAnchors) {
         let bytes = self.bytes;
         self.assert_header(0, RECORD_CORE, CORE_LENGTH);
         let verification_method = self.read_be(HEADER_LENGTH, 2);
@@ -145,7 +122,7 @@ impl AddressInputs {
         };
 
         let mut offset = HEADER_LENGTH + CORE_LENGTH;
-        let text = if request.disclose {
+        let text = if disclose {
             self.assert_header(offset, RECORD_DISCLOSE, DISCLOSE_LENGTH);
             let text = self.read_text(offset + HEADER_LENGTH);
             offset += HEADER_LENGTH + DISCLOSE_LENGTH;
@@ -153,22 +130,6 @@ impl AddressInputs {
         } else {
             Option::none()
         };
-        if request.country_inclusion.is_some() {
-            self.assert_country_list(
-                offset,
-                RECORD_COUNTRY_INCLUSION,
-                request.country_inclusion.unwrap(),
-            );
-            offset += HEADER_LENGTH + ADDRESS_COUNTRY_LIST_BYTES;
-        }
-        if request.country_exclusion.is_some() {
-            self.assert_country_list(
-                offset,
-                RECORD_COUNTRY_EXCLUSION,
-                request.country_exclusion.unwrap(),
-            );
-            offset += HEADER_LENGTH + ADDRESS_COUNTRY_LIST_BYTES;
-        }
 
         let location = if address_verification_tier(verification_method)
             == VERIFICATION_TIER_SELF_DECLARED {
@@ -200,16 +161,6 @@ impl AddressInputs {
     fn assert_header(self, offset: u32, tag: u8, length: u32) {
         assert(self.bytes[offset] == tag, "address record not the one the request asks for");
         assert(self.read_be(offset + 1, 2) == length as Field, "invalid address record length");
-    }
-
-    fn assert_country_list(self, offset: u32, tag: u8, expected: [u8; ADDRESS_COUNTRY_LIST_BYTES]) {
-        self.assert_header(offset, tag, ADDRESS_COUNTRY_LIST_BYTES);
-        for i in 0..ADDRESS_COUNTRY_LIST_BYTES {
-            assert(
-                self.bytes[offset + HEADER_LENGTH + i] == expected[i],
-                "address country list not the requested one",
-            );
-        }
     }
 
     // A canonical address: its version byte, then UTF-8 text up to the zero padding
@@ -333,50 +284,10 @@ pub fn is_android_attestation(anchors: AddressAnchors) -> bool {
     (anchors.root == GOOGLE_RSA_ROOT_KEY_HASH) | (anchors.root == GOOGLE_ECDSA_ROOT_KEY_HASH)
 }
 
-/// A country list as an address record carries it: alpha-3 codes in the order given, then zeros
-pub fn address_country_list<let N: u32>(
-    countries: [Alpha3CountryCode; N],
-) -> [u8; ADDRESS_COUNTRY_LIST_BYTES] {
-    std::static_assert(N != 0, "empty address country list");
-    std::static_assert(N <= COUNTRY_LIST_LENGTH, "too many countries");
-    let mut bytes = [0; ADDRESS_COUNTRY_LIST_BYTES];
-    for i in 0..N {
-        let country = countries[i].as_bytes();
-        for j in 0..3 {
-            assert((country[j] >= 65) & (country[j] <= 90), "not an alpha-3 country code");
-            bytes[i * 3 + j] = country[j];
-        }
-    }
-    bytes
-}
-
-/// An exclusion list as an address record carries it: sorted, so a circuit shows absence with one
-/// neighbour check
-pub fn address_exclusion_list<let N: u32>(
-    countries: [Alpha3CountryCode; N],
-) -> [u8; ADDRESS_COUNTRY_LIST_BYTES] {
-    let sorted = countries.sort_via(|a: Alpha3CountryCode, b: Alpha3CountryCode| {
-        country_value(a) <= country_value(b)
-    });
-    for i in 1..N {
-        assert(
-            country_value(sorted[i - 1]) != country_value(sorted[i]),
-            "repeated country in address exclusion list",
-        );
-    }
-    address_country_list(sorted)
-}
-
-fn country_value(country: Alpha3CountryCode) -> u32 {
-    let bytes = country.as_bytes();
-    (bytes[0] as u32) * 0x10000 + (bytes[1] as u32) * 0x100 + (bytes[2] as u32)
-}
-
 mod test {
     use crate::address::{
-        Address, ADDRESS_COMMITTED_INPUTS_LENGTH, address_country_list, address_exclusion_list,
-        ADDRESS_HOLDER_LINK_FACE_MATCH, ADDRESS_HOLDER_LINK_SAME_DOCUMENT, AddressInputs,
-        AddressRequest, assert_address_anchors,
+        Address, ADDRESS_COMMITTED_INPUTS_LENGTH, ADDRESS_HOLDER_LINK_FACE_MATCH,
+        ADDRESS_HOLDER_LINK_SAME_DOCUMENT, AddressInputs, assert_address_anchors,
     };
     use crate::app_attest::IOS_APP_CLIP_APP_ID_HASH;
     use crate::constants::{
@@ -402,19 +313,6 @@ mod test {
         AddressInputs::from_payload(self_declared_android_address())
     }
 
-    fn disclosed() -> AddressRequest {
-        let mut request = AddressRequest::new();
-        request.disclose = true;
-        request
-    }
-
-    fn with_countries() -> AddressRequest {
-        let mut request = AddressRequest::new();
-        request.country_inclusion = Option::some(address_country_list(["FRA", "DEU"]));
-        request.country_exclusion = Option::some(address_exclusion_list(["CAN", "USA"]));
-        request
-    }
-
     fn attested(method: Field) -> Address {
         Address {
             verification_method: method,
@@ -435,7 +333,7 @@ mod test {
 
     #[test]
     fn reads_a_disclosed_chip_address() {
-        let (address, anchors) = chip_disclosed().read(disclosed());
+        let (address, anchors) = chip_disclosed().read(true);
         assert(address.verification_method == VERIFICATION_METHOD_ICAO_CHIP);
         assert(address.holder_link == ADDRESS_HOLDER_LINK_SAME_DOCUMENT);
         assert(
@@ -447,8 +345,8 @@ mod test {
     }
 
     #[test]
-    fn reads_a_self_declared_address_its_countries_and_its_location() {
-        let (address, anchors) = self_declared_android_address_anchors().read(with_countries());
+    fn reads_a_self_declared_address_and_its_location() {
+        let (address, anchors) = self_declared_android_address_anchors().read(false);
         assert(address.holder_link == ADDRESS_HOLDER_LINK_FACE_MATCH);
         assert(address.text.is_none());
         let location = address.location.unwrap();
@@ -461,19 +359,12 @@ mod test {
 
     #[test(should_fail_with = "unexpected bytes after the address records")]
     fn refuses_an_address_the_request_does_not_disclose() {
-        let _ = chip_disclosed().read(AddressRequest::new());
+        let _ = chip_disclosed().read(false);
     }
 
     #[test(should_fail_with = "address record not the one the request asks for")]
     fn refuses_a_disclosure_the_proof_does_not_carry() {
-        let _ = self_declared_android_address_anchors().read(disclosed());
-    }
-
-    #[test(should_fail_with = "address country list not the requested one")]
-    fn refuses_another_country_list() {
-        let mut request = with_countries();
-        request.country_inclusion = Option::some(address_country_list(["DEU", "FRA"]));
-        let _ = self_declared_android_address_anchors().read(request);
+        let _ = self_declared_android_address_anchors().read(true);
     }
 
     #[test(should_fail_with = "unexpected bytes after the address records")]
@@ -488,10 +379,8 @@ mod test {
                 ),
             )
             .bytes;
-        bytes[2047] = 1;
-        let _ = AddressInputs::from_payload(bytes.map(|byte: u8| byte as Field)).read(
-            AddressRequest::new(),
-        );
+        bytes[508] = 1;
+        let _ = AddressInputs::from_payload(bytes.map(|byte: u8| byte as Field)).read(false);
     }
 
     #[test(should_fail_with = "address record not the one the request asks for")]
@@ -506,7 +395,7 @@ mod test {
                 ),
             )
             .payload())
-            .read(AddressRequest::new());
+            .read(false);
     }
 
     #[test(should_fail_with = "unexpected bytes after the address records")]
@@ -520,16 +409,16 @@ mod test {
                     ios_address_anchors(),
                 ),
             )
-            .record(5, address_location(0, 0, 0, 0))
+            .record(3, address_location(0, 0, 0, 0))
             .payload())
-            .read(AddressRequest::new());
+            .read(false);
     }
 
     #[test(should_fail_with = "invalid address record length")]
     fn refuses_a_record_of_the_wrong_length() {
         let mut payload = chip_disclosed_address();
         payload[2] = 0x85;
-        let _ = AddressInputs::from_payload(payload).read(disclosed());
+        let _ = AddressInputs::from_payload(payload).read(true);
     }
 
     #[test(should_fail_with = "address byte out of range")]
@@ -593,10 +482,5 @@ mod test {
     #[test(should_fail_with = "address verification method not supported")]
     fn refuses_a_method_no_address_circuit_proves() {
         assert_address_anchors(attested(102), no_address_anchors());
-    }
-
-    #[test(should_fail_with = "repeated country in address exclusion list")]
-    fn refuses_a_repeated_excluded_country() {
-        let _ = address_exclusion_list(["USA", "USA"]);
     }
 }

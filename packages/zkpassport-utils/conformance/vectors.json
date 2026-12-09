@@ -256,7 +256,7 @@
           "text": "HEIDESTRASSE 17\n51147 KÖLN"
         }
       },
-      "commitment": "0x25ac9c4ba6c8b1d53b3c160f7cf42bc86fce0eec573ad6a0a35dbe2cc201faa2"
+      "commitment": "0x2591d745b7e167ba7bcef7a52d24183ea1822b894c0a9f4af9b48b4d0259dd7a"
     },
     {
       "name": "address_self_declared_android",
@@ -272,8 +272,6 @@
           "integrityAnchor": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
           "revocationRoot": "0x000000000000000000000000000000000000000000000000000000000000b0b0"
         },
-        "countryInclusion": ["FRA", "DEU"],
-        "countryExclusion": ["USA", "CAN"],
         "location": {
           "latitude": 50.93753,
           "longitude": -6.96028,
@@ -281,7 +279,7 @@
           "timestamp": 1796256000
         }
       },
-      "commitment": "0x2a6e64a336d480753f9480fc270df210f8f98642d8d0fb4d2260a6201dd82534"
+      "commitment": "0x2497dbe9c30ce3049646f542dcd1f879930c4bfd36d6f95661dd70412b078f0b"
     }
   ]
 }

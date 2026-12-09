@@ -261,14 +261,10 @@ pub contract VerifierTest {
             .storage()
     }
 
-    // The verification method, holder link and location accuracy of an address in France or
-    // Germany and not in the US or Canada
+    // The verification method, holder link and location accuracy of a self-declared address
     #[external("private")]
     fn verify_self_declared_address(user: AztecAddress) -> [Field; 3] {
-        let query = Query::new()
-            .address_country_in(["FRA", "DEU"])
-            .address_country_out(["USA", "CAN"])
-            .bind_user_address(user);
+        let query = Query::new().address().bind_user_address(user);
         let address = verify_zkpassport_proof(
             self.context,
             self.msg_sender(),
@@ -286,10 +282,7 @@ pub contract VerifierTest {
 
     #[external("private")]
     fn verify_self_declared_address_by_default(user: AztecAddress) -> Field {
-        let query = Query::new()
-            .address_country_in(["FRA", "DEU"])
-            .address_country_out(["USA", "CAN"])
-            .bind_user_address(user);
+        let query = Query::new().address().bind_user_address(user);
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query)
             .address
             .unwrap()
