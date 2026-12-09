@@ -49,13 +49,16 @@ export function decodeCanonicalAddress(bytes: Uint8Array): CanonicalAddress {
   return { version: CANONICAL_ADDRESS_VERSION, text }
 }
 
-// The lines as the document prints them. A licence prints city, state and postal code on one line.
+// The lines as the document prints them or the user typed them. A licence prints city, state and
+// postal code on one line.
 function addressLines(evidence: AddressEvidence): string[] {
   switch (evidence.source) {
     case "regula":
       return evidence.address.split(/\r\n|\r|\n/)
     case "aamva":
       return [evidence.dag, evidence.dah ?? "", `${evidence.dai} ${evidence.daj} ${evidence.dak}`]
+    case "typed":
+      return evidence.lines.flatMap((line) => line.split(/\r\n|\r|\n/))
     default:
       throw new Error(`Unknown address source: ${(evidence as { source: unknown }).source}`)
   }

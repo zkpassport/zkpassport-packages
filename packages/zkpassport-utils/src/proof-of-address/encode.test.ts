@@ -23,6 +23,20 @@ describe("encodeAddress", () => {
     )
   })
 
+  test("keeps the lines a user typed, split at any line break inside one", () => {
+    const typed = encodeAddress({
+      source: "typed",
+      lines: ["  Heidestraße  17 ", "51147 Köln\nGermany", ""],
+    })
+    expect(typed.text).toBe("Heidestraße 17\n51147 Köln\nGermany")
+  })
+
+  test("refuses a typed address with no text", () => {
+    expect(() => encodeAddress({ source: "typed", lines: ["  ", ""] })).toThrow(
+      "Address has no text",
+    )
+  })
+
   test("prints a licence barcode's city, state and postal code on one line", () => {
     const licence = encodeAddress({
       source: "aamva",
