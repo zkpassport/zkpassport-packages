@@ -210,7 +210,7 @@ describe("getAztecAddressCapsule", () => {
 
   test("holds the committed inputs one byte per field", () => {
     const capsule = getAztecAddressCapsule({ bytes })
-    expect(capsule).toHaveLength(2048)
+    expect(capsule).toHaveLength(509)
     expect(capsule.map((field) => Number(BigInt(field)))).toEqual(bytes)
     // The core record's tag, then its length (132) and the chip's method (100)
     expect(capsule.slice(0, 5)).toEqual([1n, 0n, 132n, 0n, 100n].map(field))
@@ -218,7 +218,7 @@ describe("getAztecAddressCapsule", () => {
 
   test("rejects committed inputs of another length", () => {
     expect(() => getAztecAddressCapsule({ bytes: bytes.slice(1) })).toThrow(
-      "Address committed inputs are 2047 bytes, not 2048",
+      "Address committed inputs are 508 bytes, not 509",
     )
   })
 

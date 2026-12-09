@@ -791,7 +791,7 @@ fn load_address<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32>(
 
         assert(payload.is_some(), "missing address capsule");
         let inputs = AddressInputs::from_payload(payload.unwrap());
-        let (address, anchors) = inputs.read(query.address_request());
+        let (address, anchors) = inputs.read(query.address_disclosed());
         assert_address_anchors(address, anchors);
         assert(
             config.accepts_address_method(address.verification_method),

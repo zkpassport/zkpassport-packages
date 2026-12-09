@@ -66,14 +66,13 @@ pub(crate) global ATTESTED_ID_ANDROID_COMMITMENT: Field =
 /// The address commitment of a chip's DG11 address "HEIDESTRASSE 17\n51147 KÖLN", disclosed:
 /// method 100, the same document, no anchors.
 pub(crate) global ADDRESS_CHIP_DISCLOSED_COMMITMENT: Field =
-    0x25ac9c4ba6c8b1d53b3c160f7cf42bc86fce0eec573ad6a0a35dbe2cc201faa2;
+    0x2591d745b7e167ba7bcef7a52d24183ea1822b894c0a9f4af9b48b4d0259dd7a;
 
 /// The address commitment of an address typed on ZKPassport's Android app (method 301), linked by
-/// face match, under Google's ECDSA root key with revocation root 0xb0b0, its country in
-/// ["FRA", "DEU"] and out of ["USA", "CAN"], read at 50.93753, -6.96028 with 3932 m accuracy at
-/// 1796256000.
+/// face match, under Google's ECDSA root key with revocation root 0xb0b0, read at 50.93753,
+/// -6.96028 with 3932 m accuracy at 1796256000.
 pub(crate) global ADDRESS_SELF_DECLARED_ANDROID_COMMITMENT: Field =
-    0x2a6e64a336d480753f9480fc270df210f8f98642d8d0fb4d2260a6201dd82534;
+    0x2497dbe9c30ce3049646f542dcd1f879930c4bfd36d6f95661dd70412b078f0b;
 
 /// An account address to bind a proof to. @zkpassport/utils' bind conformance vector uses the
 /// same one.

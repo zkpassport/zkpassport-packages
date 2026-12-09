@@ -125,7 +125,7 @@ with the registry's address.
 `bind_user_address` and `bind_custom_data`; `sanctions`, strict like the SDK's, and
 `non_strict_sanctions`; `face_match` and `strict_face_match`; a `disclose_*` method per MRZ field;
 `disclose_full_name`, which requires the whole name where `disclose_name` accepts part of it; and
-`address`, `disclose_address`, `address_country_in` and `address_country_out`.
+`address` and `disclose_address`.
 The proof must carry exactly the subproofs the query asks for, so the ZKPassport request that
 made it asks for the same checks.
 
@@ -295,11 +295,10 @@ let verified = verify_device_attested_proof_for_user(self.context, self.msg_send
 ### Proof of address
 
 A query that asks for an address proves where the holder lives, with `address()` alone, or with
-`disclose_address()`, `address_country_in(countries)` and `address_country_out(countries)`, which
-share its one subproof. The ZKPassport request asks for the same through its `address` query. The
-client stashes the address proof's committed inputs, 2,048 bytes one per field, from the SDK's
-`getAztecVerifierParameters`, in `zkpassport::constants::ADDRESS_CAPSULE_SLOT` (`= 6`). Both entry
-points load them once, add their commitment, check them as the L1 verifier's `VerifierHelper`
+`disclose_address()`, which shares its one subproof. The ZKPassport request asks for the same
+through its `address` query. The client stashes the address proof's committed inputs, 509 bytes
+one per field, from the SDK's `getAztecVerifierParameters`, in
+`zkpassport::constants::ADDRESS_CAPSULE_SLOT` (`= 6`). Both entry points load them once, add their commitment, check them as the L1 verifier's `VerifierHelper`
 checks an address, and return the address in `VerifiedProof.address`: its verification method, how
 it is linked to the ID (`holder_link`), its text when disclosed, and the location reading of a
 self-declared address.
@@ -308,9 +307,7 @@ self-declared address.
   ID's: `allow_address_tier` with 1, 2 or 3, or `allow_address_method` with 100, 101, 200, 201, 300
   or 301. With none listed it accepts tier 1 addresses: a chip's or an Aadhaar's.
 - **Self-declared addresses (tier 3).** The holder types the address in ZKPassport's app (300 on
-  iOS, 301 on Android), which attests it with the device and adds a location reading. Only these
-  commit the address's country, so `address_country_in` and `address_country_out` need a config
-  that accepts tier 3.
+  iOS, 301 on Android), which attests it with the device and adds a location reading.
 - **Anchors.** A chip's address has none. An Aadhaar's carries a certificate root, which the
   registry must hold at the proof's date. A camera read or a self-declared address carries a device
   attestation, checked as a face match's: made in production by ZKPassport's iOS app or App Clip,
@@ -319,7 +316,7 @@ self-declared address.
 ```noir
 global SERVICE: ServiceConfig = ServiceConfig::new("example.com").allow_address_tier(3);
 
-let query = Query::new().age_min(18).address_country_in(["FRA", "DEU"]);
+let query = Query::new().age_min(18).address();
 let verified = verify_zkpassport_proof_for_user(self.context, self.msg_sender(), user, SERVICE, query);
 let method = verified.address.unwrap().verification_method;
 ```

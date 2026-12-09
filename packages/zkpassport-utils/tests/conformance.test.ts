@@ -171,8 +171,8 @@ describe("Conformance vectors", () => {
     expect(hex(result)).toEqual(commitment)
   })
 
-  // A chip's address, disclosed, and an address typed on the Android app with its country lists and
-  // location reading. The vectors hold hashes and roots as hex, since JSON has no bigints.
+  // A chip's address, disclosed, and an address typed on the Android app with its location
+  // reading. The vectors hold hashes and roots as hex, since JSON has no bigints.
   test.each(["address_chip_disclosed", "address_self_declared_android"])("%s", async (name) => {
     const { params, commitment } = byName[name]
     const anchors =

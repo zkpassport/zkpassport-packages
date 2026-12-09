@@ -46,10 +46,7 @@ import {
   RequestedNullifierType,
   VerificationConfig,
 } from "./types"
-import type { Alpha3Code } from "i18n-iso-countries"
 import {
-  countryListCompare,
-  type CountryListKey,
   createOfflineQuery,
   discloseCompare,
   generalCompare,
@@ -137,7 +134,7 @@ function enforceAddressVerificationMethodPolicy(
   originalQuery: Query,
   allowedAddressVerificationMethods: AllowedVerificationMethod[] | undefined,
 ): VerificationResult {
-  if (!result.verified || (!originalQuery.address && !originalQuery.address_country)) {
+  if (!result.verified || !originalQuery.address) {
     return result
   }
   const method = result.addressVerificationMethod
@@ -240,11 +237,6 @@ export { createOfflineQuery, normalizeCountry } from "./offline-query"
 export type { AztecNetwork } from "./aztec-verifier"
 export type { KeyPair } from "@obsidion/bridge"
 export { VERSION } from "./constants"
-
-const SELF_DECLARED_METHODS = [
-  VerificationMethod.SELF_DECLARED_IOS,
-  VerificationMethod.SELF_DECLARED_ANDROID,
-]
 
 let onResultDeprecationWarned = false
 function warnOnResultDeprecated() {
@@ -540,14 +532,16 @@ export class ZKPassport {
         rangeCompare(key, [start, end], topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)
       },
-      in: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => {
+      in: <T extends "nationality" | "issuing_country">(key: T, value: IDCredentialValue<T>[]) => {
         this.assertNotPolicyLocked(topic, "in")
-        countryListCompare("in", key, value, topic, this.topicToConfig)
+        value = value.map((v) => normalizeCountry(v as CountryName)) as IDCredentialValue<T>[]
+        generalCompare("in", key, value, topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)
       },
-      out: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => {
+      out: <T extends "nationality" | "issuing_country">(key: T, value: IDCredentialValue<T>[]) => {
         this.assertNotPolicyLocked(topic, "out")
-        countryListCompare("out", key, value, topic, this.topicToConfig)
+        value = value.map((v) => normalizeCountry(v as CountryName)) as IDCredentialValue<T>[]
+        generalCompare("out", key, value, topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)
       },
       disclose: (key: DisclosableIDCredential | "address") => {
@@ -690,21 +684,6 @@ export class ZKPassport {
               "Salted nullifier requires strict facematch. Add .facematch('strict') to your query or remove the salted nullifier option.",
             )
           }
-        }
-
-        // Only a self-declared address states a country, so a country list needs tier 3 accepted
-        const allowedAddressVerificationMethods =
-          this.topicToService[topic].allowedAddressVerificationMethods ??
-          localConfig.allowedVerificationMethods
-        if (
-          query.address_country &&
-          !SELF_DECLARED_METHODS.some((method) =>
-            isAddressVerificationMethodAllowed(method, allowedAddressVerificationMethods),
-          )
-        ) {
-          throw new Error(
-            "An address_country list needs a self-declared address: add VerificationTier.SELF_DECLARED to allowedAddressVerificationMethods.",
-          )
         }
 
         return {

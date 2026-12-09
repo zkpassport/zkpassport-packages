@@ -42,10 +42,6 @@ struct AddressInputs {
     bytes32 revocationRoot;
     bool isDisclosed;
     string text;
-    bool hasCountryInclusion;
-    string[] countryInclusion;
-    bool hasCountryExclusion;
-    string[] countryExclusion;
     bool hasLocation;
     AddressLocation location;
 }
@@ -460,7 +456,7 @@ library InputsExtractor {
     function getAddressInputs(bytes calldata committedInputs) internal pure returns (AddressInputs memory inputs) {
         uint256 start = _findAddressEntry(committedInputs);
         uint256 end = start + CommittedInputLen.ADDRESS;
-        bool[6] memory seen;
+        bool[4] memory seen;
 
         uint256 offset = start;
         while (offset < end && committedInputs[offset] != 0) {
@@ -475,12 +471,6 @@ library InputsExtractor {
             } else if (tag == AddressRecord.DISCLOSE) {
                 inputs.isDisclosed = true;
                 inputs.text = _readCanonicalAddress(value);
-            } else if (tag == AddressRecord.COUNTRY_INCLUSION) {
-                inputs.hasCountryInclusion = true;
-                inputs.countryInclusion = _readCountryList(value);
-            } else if (tag == AddressRecord.COUNTRY_EXCLUSION) {
-                inputs.hasCountryExclusion = true;
-                inputs.countryExclusion = _readCountryList(value);
             } else {
                 inputs.hasLocation = true;
                 inputs.location = _readLocation(value);
@@ -509,8 +499,7 @@ library InputsExtractor {
     function _addressRecordLength(uint8 tag) private pure returns (uint256) {
         if (tag == AddressRecord.CORE) return AddressRecord.CORE_LENGTH;
         if (tag == AddressRecord.DISCLOSE) return AddressRecord.DISCLOSE_LENGTH;
-        if (tag == AddressRecord.LOCATION) return AddressRecord.LOCATION_LENGTH;
-        return AddressRecord.COUNTRIES_LENGTH;
+        return AddressRecord.LOCATION_LENGTH;
     }
 
     function _readAddressCore(bytes calldata value, AddressInputs memory inputs) private pure {
@@ -540,17 +529,6 @@ library InputsExtractor {
     }
 
     // Alpha-3 codes up to the first zero, which the circuit follows with zeros only
-    function _readCountryList(bytes calldata value) private pure returns (string[] memory countries) {
-        uint256 count = 0;
-        while (count < COUNTRY_LIST_LENGTH && value[count * 3] != 0) {
-            count++;
-        }
-        countries = new string[](count);
-        for (uint256 i = 0; i < count; i++) {
-            countries[i] = string(value[i * 3:i * 3 + 3]);
-        }
-    }
-
     function _readLocation(bytes calldata value) private pure returns (AddressLocation memory) {
         require(uint8(value[0]) == 1, "Invalid address location");
         return AddressLocation({

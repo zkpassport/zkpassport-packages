@@ -1,6 +1,5 @@
 use crate::verify::Disclosure;
 use aztec::protocol::{address::AztecAddress, traits::ToField};
-use zkpassport::address::{address_country_list, address_exclusion_list, AddressRequest};
 use zkpassport::commitments::{
     age_commitment, bind_commitment, birthdate_commitment, disclose_commitment,
     expiry_date_commitment, issuing_country_exclusion_commitment,
@@ -43,7 +42,7 @@ pub struct Query<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32> {
     face_match: Option<u8>, // mode
     bound_address: Option<AztecAddress>,
     bound_custom_data: Option<BoundedVec<u8, CUSTOM_DATA_MAX_LENGTH>>,
-    address: AddressRequest,
+    address_disclosed: bool,
 }
 
 // The checks a query asks for at most once. `B` tracks the bind.
@@ -79,7 +78,7 @@ impl Query<3, 0, 0, 0, 0> {
             face_match: Option::none(),
             bound_address: Option::none(),
             bound_custom_data: Option::none(),
-            address: AddressRequest::new(),
+            address_disclosed: false,
         }
     }
 }
@@ -209,8 +208,8 @@ impl<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32> Query<K, D, B, 
         self.face_match
     }
 
-    pub(crate) fn address_request(self) -> AddressRequest {
-        self.address
+    pub(crate) fn address_disclosed(self) -> bool {
+        self.address_disclosed
     }
 
     // Whether the query asks for a nationality in a list, or for it to be disclosed: only an
@@ -380,7 +379,7 @@ impl<let K: u32, let D: u32, let B: u32, let F: u32, let A: u32> Query<K, D, B, 
             face_match: self.face_match,
             bound_address: self.bound_address,
             bound_custom_data: self.bound_custom_data,
-            address: self.address,
+            address_disclosed: self.address_disclosed,
         }
     }
 }
@@ -581,61 +580,17 @@ impl<let K: u32, let D: u32, let B: u32, let F: u32> Query<K, D, B, F, 0> {
     pub fn disclose_address(self) -> Query<K + 1, D, B, F, 1> {
         self.address().disclose_address()
     }
-
-    /// Ask for the address to be in one of `countries`, ISO 3166-1 alpha-3 codes. Only a
-    /// self-declared address (tier 3) commits its country.
-    pub fn address_country_in<let N: u32>(
-        self,
-        countries: [str<3>; N],
-    ) -> Query<K + 1, D, B, F, 1> {
-        self.address().address_country_in(countries)
-    }
-
-    /// Ask for the address to be in none of `countries`, ISO 3166-1 alpha-3 codes. Only a
-    /// self-declared address (tier 3) commits its country.
-    pub fn address_country_out<let N: u32>(
-        self,
-        countries: [str<3>; N],
-    ) -> Query<K + 1, D, B, F, 1> {
-        self.address().address_country_out(countries)
-    }
 }
 
-// Once an address is asked for, the other address checks share its subproof.
+// Once an address is asked for, its disclosure shares its subproof.
 impl<let K: u32, let D: u32, let B: u32, let F: u32> Query<K, D, B, F, 1> {
     /// Ask for the holder's address to be disclosed, as a request's `address({ disclose: true })`
     /// asks.
     pub fn disclose_address(self) -> Self {
-        assert(!self.address.disclose, "address disclosed twice");
+        assert(!self.address_disclosed, "address disclosed twice");
 
         let mut query = self;
-        query.address.disclose = true;
-        query
-    }
-
-    /// Ask for the address to be in one of `countries`, ISO 3166-1 alpha-3 codes. Only a
-    /// self-declared address (tier 3) commits its country.
-    pub fn address_country_in<let N: u32>(self, countries: [str<3>; N]) -> Self {
-        assert(
-            self.address.country_inclusion.is_none(),
-            "address country inclusion requested twice",
-        );
-
-        let mut query = self;
-        query.address.country_inclusion = Option::some(address_country_list(countries));
-        query
-    }
-
-    /// Ask for the address to be in none of `countries`, ISO 3166-1 alpha-3 codes. Only a
-    /// self-declared address (tier 3) commits its country.
-    pub fn address_country_out<let N: u32>(self, countries: [str<3>; N]) -> Self {
-        assert(
-            self.address.country_exclusion.is_none(),
-            "address country exclusion requested twice",
-        );
-
-        let mut query = self;
-        query.address.country_exclusion = Option::some(address_exclusion_list(countries));
+        query.address_disclosed = true;
         query
     }
 }
@@ -644,7 +599,6 @@ mod test {
     use crate::query::Query;
     use crate::verify::Disclosure;
     use aztec::protocol::{address::AztecAddress, traits::{FromField, ToField}};
-    use zkpassport::address::{address_country_list, address_exclusion_list, AddressRequest};
     use zkpassport::app_attest::{APPLE_ROOT_KEY_HASH, IOS_APP_ID_HASH};
     use zkpassport::commitments::{
         age_commitment, bind_commitment, birthdate_commitment, disclose_commitment,
@@ -707,11 +661,7 @@ mod test {
 
     #[test]
     fn asking_for_an_address_adds_one_subproof_and_its_commitment() {
-        let query = Query::new()
-            .age_min(18)
-            .address_country_in(["FRA", "DEU"])
-            .disclose_address()
-            .address_country_out(["USA", "CAN"]);
+        let query = Query::new().age_min(18).address().disclose_address();
 
         assert_eq(subproofs(query), 5);
         assert_eq(
@@ -727,27 +677,14 @@ mod test {
     }
 
     #[test]
-    fn the_address_request_carries_the_disclosure_and_country_lists() {
-        assert_eq(Query::new().address().address_request(), AddressRequest::new());
-
-        let request = Query::new()
-            .disclose_address()
-            .address_country_in(["FRA"])
-            .address_country_out(["USA", "CAN"])
-            .address_request();
-        assert(request.disclose);
-        assert_eq(request.country_inclusion, Option::some(address_country_list(["FRA"])));
-        assert_eq(request.country_exclusion, Option::some(address_exclusion_list(["CAN", "USA"])));
+    fn the_query_carries_whether_the_address_is_disclosed() {
+        assert(!Query::new().address().address_disclosed());
+        assert(Query::new().disclose_address().address_disclosed());
     }
 
     #[test(should_fail_with = "address disclosed twice")]
     fn refuses_disclosing_the_address_twice() {
         let _ = Query::new().disclose_address().disclose_address();
-    }
-
-    #[test(should_fail_with = "address country inclusion requested twice")]
-    fn refuses_two_address_country_inclusions() {
-        let _ = Query::new().address_country_in(["FRA"]).address_country_in(["DEU"]);
     }
 
     #[test]

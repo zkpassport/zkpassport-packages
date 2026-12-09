@@ -1,7 +1,7 @@
 //! Address committed inputs for tests, written record by record as @zkpassport/utils formats them.
 use crate::address::{
-    ADDRESS_COMMITTED_INPUTS_LENGTH, address_country_list, address_exclusion_list,
-    ADDRESS_HOLDER_LINK_FACE_MATCH, ADDRESS_HOLDER_LINK_SAME_DOCUMENT, AddressAnchors,
+    ADDRESS_COMMITTED_INPUTS_LENGTH, ADDRESS_HOLDER_LINK_FACE_MATCH,
+    ADDRESS_HOLDER_LINK_SAME_DOCUMENT, AddressAnchors,
 };
 use crate::app_attest::{
     ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
@@ -141,8 +141,6 @@ pub fn self_declared_android_address() -> [Field; ADDRESS_COMMITTED_INPUTS_LENGT
                 android_address_anchors(),
             ),
         )
-        .record(3, address_country_list(["FRA", "DEU"]))
-        .record(4, address_exclusion_list(["USA", "CAN"]))
-        .record(5, address_location(5093753, -696028, 3932, 1796256000))
+        .record(3, address_location(5093753, -696028, 3932, 1796256000))
         .payload()
 }
