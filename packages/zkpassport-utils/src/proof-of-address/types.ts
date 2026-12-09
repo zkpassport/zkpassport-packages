@@ -3,12 +3,15 @@ import type { VerificationMethod } from "../types/verification-method"
 /**
  * The address fields, before encoding. `regula` is the `Address` field of a Regula document read;
  * `aamva` is the address elements of a US or Canadian licence barcode; `typed` is the lines the
- * user entered for a self-declared address.
+ * user entered for a self-declared address. The signed sources are the bytes a circuit reads: `dg11`
+ * is a chip's DG11 as read, `aadhaar` the signed data of an Aadhaar Secure QR.
  */
 export type AddressEvidence =
   | { source: "regula"; address: string }
   | { source: "aamva"; dag: string; dah?: string; dai: string; daj: string; dak: string }
   | { source: "typed"; lines: string[] }
+  | { source: "dg11"; dg11: Uint8Array }
+  | { source: "aadhaar"; signedData: Uint8Array }
 
 /** An address in the one form a proof commits to: NFC lines joined by "\n" */
 export interface CanonicalAddress {

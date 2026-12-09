@@ -1,5 +1,42 @@
 import { describe, expect, test } from "bun:test"
+import { type AadhaarData, buildAadhaarSignedData, parseAadhaarData } from "../circuits/aadhaar"
 import { canonicalAddressBytes, encodeAddress, MAX_CANONICAL_ADDRESS_BYTES } from "."
+
+function tlv(tag: number, value: Uint8Array): Uint8Array {
+  const tagBytes = tag > 0xff ? [tag >> 8, tag & 0xff] : [tag]
+  const lengthBytes = value.length < 0x80 ? [value.length] : [0x81, value.length]
+  return Uint8Array.from([...tagBytes, ...lengthBytes, ...value])
+}
+
+// A DG11 template with the given elements, each a tag and its text or the element's bytes
+function dg11Of(...elements: ([number, string] | Uint8Array)[]): Uint8Array {
+  const body = elements.flatMap((element) =>
+    Array.from(
+      element instanceof Uint8Array
+        ? element
+        : tlv(element[0], new TextEncoder().encode(element[1])),
+    ),
+  )
+  return tlv(0x6b, Uint8Array.from(body))
+}
+
+function dg11Text(addressElement: string): string {
+  return encodeAddress({ source: "dg11", dg11: dg11Of([0x5f42, addressElement]) }).text
+}
+
+function signedData(address: AadhaarData["address"]): Uint8Array {
+  return buildAadhaarSignedData(
+    {
+      aadhaarLastDigits: "1234",
+      signedAt: "20190308114407437",
+      name: "Ramesh Kumar",
+      dateOfBirth: "01-01-1990",
+      gender: "M",
+      address,
+    },
+    new Uint8Array(16),
+  )
+}
 
 describe("encodeAddress", () => {
   test("keeps a Regula address's lines in order", () => {
@@ -64,8 +101,8 @@ describe("encodeAddress", () => {
   })
 
   test("refuses evidence from an unknown source", () => {
-    const stored = JSON.parse('{"source":"dg11","lines":["HEIDESTRASSE 17"]}')
-    expect(() => encodeAddress(stored)).toThrow("Unknown address source: dg11")
+    const stored = JSON.parse('{"source":"utility_bill","lines":["HEIDESTRASSE 17"]}')
+    expect(() => encodeAddress(stored)).toThrow("Unknown address source: utility_bill")
   })
 
   test("refuses an address with no text", () => {
@@ -83,6 +120,106 @@ describe("encodeAddress", () => {
     expect(() =>
       encodeAddress({ source: "regula", address: "Ö".repeat(MAX_CANONICAL_ADDRESS_BYTES / 2) }),
     ).toThrow("over the 256-byte limit")
+  })
+})
+
+describe("encodeAddress from a chip's DG11", () => {
+  test("splits the address element at ICAO's line separator", () => {
+    const dg11 = dg11Of([0x5f0e, "MUSTERMANN<<ERIKA"], [0x5f42, "HEIDESTRASSE 17<51147 KOELN"])
+    expect(encodeAddress({ source: "dg11", dg11 }).text).toBe("HEIDESTRASSE 17\n51147 KOELN")
+  })
+
+  test("drops empty lines wherever they are", () => {
+    expect(dg11Text("HEIDESTRASSE 17<51147 KOELN<")).toBe("HEIDESTRASSE 17\n51147 KOELN")
+    expect(dg11Text("HEIDESTRASSE 17<<51147 KOELN")).toBe("HEIDESTRASSE 17\n51147 KOELN")
+  })
+
+  test("keeps the text as signed: UTF-8, its spaces and its letter case", () => {
+    expect(dg11Text("HEIDESTRASSE  17 <51147 KÖLN")).toBe("HEIDESTRASSE  17 \n51147 KÖLN")
+  })
+
+  test("finds the address whatever the elements before it and their order", () => {
+    const dateOfBirth = Uint8Array.from([0x5f, 0x2b, 0x04, 0x19, 0x64, 0x08, 0x12])
+    const dg11 = dg11Of(dateOfBirth, [0x5f42, "HEIDESTRASSE 17<51147 KOELN"])
+    expect(encodeAddress({ source: "dg11", dg11 }).text).toBe("HEIDESTRASSE 17\n51147 KOELN")
+  })
+
+  test("reads lengths in the long form", () => {
+    const street = "A".repeat(150)
+    expect(dg11Text(`${street}<51147 KOELN`)).toBe(`${street}\n51147 KOELN`)
+  })
+
+  test("refuses a DG11 with no address, a truncated one and bytes that aren't UTF-8", () => {
+    expect(() =>
+      encodeAddress({ source: "dg11", dg11: dg11Of([0x5f0e, "MUSTERMANN<<ERIKA"]) }),
+    ).toThrow("DG11 has no address")
+    const truncated = dg11Of([0x5f42, "HEIDESTRASSE 17"]).subarray(0, 10)
+    expect(() => encodeAddress({ source: "dg11", dg11: truncated })).toThrow("DG11 is truncated")
+    const latin1 = dg11Of(Uint8Array.from([0x5f, 0x42, 0x02, 0x4b, 0xd6]))
+    expect(() => encodeAddress({ source: "dg11", dg11: latin1 })).toThrow()
+  })
+
+  test("refuses data that isn't a DG11", () => {
+    expect(() => encodeAddress({ source: "dg11", dg11: tlv(0x61, new Uint8Array(3)) })).toThrow(
+      "Not a DG11",
+    )
+  })
+})
+
+describe("encodeAddress from an Aadhaar Secure QR", () => {
+  const address: AadhaarData["address"] = {
+    careOf: "S/O Ramesh Kumar",
+    district: "Bengaluru Urban",
+    landmark: "",
+    house: "No. 12",
+    location: "Indiranagar",
+    pinCode: "560038",
+    postOffice: "Indiranagar",
+    state: "Karnataka",
+    street: "100 Feet Road",
+    subDistrict: "",
+    vtc: "Bengaluru",
+  }
+
+  test("joins the address fields in the QR's order and skips empty ones", () => {
+    expect(encodeAddress({ source: "aadhaar", signedData: signedData(address) }).text).toBe(
+      [
+        "S/O Ramesh Kumar",
+        "Bengaluru Urban",
+        "No. 12",
+        "Indiranagar",
+        "560038",
+        "Indiranagar",
+        "Karnataka",
+        "100 Feet Road",
+        "Bengaluru",
+      ].join("\n"),
+    )
+  })
+
+  test("reads the same fields as the Aadhaar QR parser in versions 1 and 2", () => {
+    const version2 = signedData(address)
+    const version1 = version2.subarray(3).slice()
+    for (const data of [version2, version1]) {
+      const parsed = parseAadhaarData(data).address
+      const fields = Object.values(parsed).filter((field) => field !== "")
+      expect(encodeAddress({ source: "aadhaar", signedData: data }).text).toBe(fields.join("\n"))
+    }
+  })
+
+  test("keeps a field's UTF-8 as signed", () => {
+    const text = encodeAddress({
+      source: "aadhaar",
+      signedData: signedData({ ...address, street: "Mahatma Gāndhi  Road" }),
+    }).text
+    expect(text.split("\n")).toContain("Mahatma Gāndhi  Road")
+  })
+
+  test("refuses data with too few fields", () => {
+    const tooShort = new TextEncoder().encode("V2\u00ff0\u00ff")
+    expect(() => encodeAddress({ source: "aadhaar", signedData: tooShort })).toThrow(
+      "Aadhaar QR data is too short for an address",
+    )
   })
 })
 
