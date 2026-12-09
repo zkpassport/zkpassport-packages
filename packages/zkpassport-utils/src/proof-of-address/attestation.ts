@@ -151,6 +151,27 @@ export function encodeAddressClientData(params: {
   return clientData
 }
 
+/**
+ * The tier and the second document match of the address client data in `bytes`, which may be
+ * zero-padded, as a circuit input is
+ */
+export function decodeAddressClientData(bytes: Uint8Array): {
+  tier: AddressTier
+  secondDocument?: SecondDocumentMatch
+} {
+  const clientData = AsnConvert.parse(derElement(bytes), ZKPassportAddressAttest)
+  const attestation = clientData.attestationData.address
+  if (clientData.attestationType !== ATTESTATION_TYPE_ADDRESS || !attestation) {
+    throw new Error("Not address client data")
+  }
+
+  const second = attestation.secondDocument
+  return {
+    tier: attestation.tier,
+    ...(second && { secondDocument: { portraitHash: fromDigestInfo(second.portraitHash) } }),
+  }
+}
+
 type AddressTier = AddressStatement["tier"]
 
 const ATTESTATION_TYPE_ADDRESS = 3
@@ -169,6 +190,31 @@ function toDigestInfo({ algorithm, digest }: AttestedDigest): DigestInfo {
     digestAlgorithm: new AlgorithmIdentifier({ algorithm: DIGEST_OIDS[algorithm] }),
     digest: new OctetString(digest),
   })
+}
+
+function fromDigestInfo(info: DigestInfo): AttestedDigest {
+  const algorithm = (Object.keys(DIGEST_OIDS) as AttestedDigest["algorithm"][]).find(
+    (name) => DIGEST_OIDS[name] === info.digestAlgorithm.algorithm,
+  )
+  if (!algorithm) {
+    throw new Error(`Unknown digest algorithm: ${info.digestAlgorithm.algorithm}`)
+  }
+  return { algorithm, digest: new Uint8Array(info.digest.buffer) }
+}
+
+// The first DER element of `bytes`, without the padding after it
+function derElement(bytes: Uint8Array): Uint8Array {
+  let length = bytes[1]
+  let headerLength = 2
+  if (length & 0x80) {
+    const lengthBytes = length & 0x7f
+    length = 0
+    for (let i = 0; i < lengthBytes; i++) {
+      length = (length << 8) | bytes[2 + i]
+    }
+    headerLength += lengthBytes
+  }
+  return bytes.subarray(0, headerLength + length)
 }
 
 function toMicroDegrees(degrees: number, limit: number): number {

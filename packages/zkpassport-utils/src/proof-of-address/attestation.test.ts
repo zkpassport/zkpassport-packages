@@ -4,6 +4,7 @@ import {
   ADDRESS_CLIENT_DATA_MAX_LEN,
   ADDRESS_STATEMENT_LENGTH,
   type AddressStatement,
+  decodeAddressClientData,
   encodeAddress,
   encodeAddressClientData,
   getAddressLocationBytes,
@@ -110,6 +111,31 @@ describe("address client data", () => {
     expect(
       encodeAddressClientData({ ...base, secondDocument: { portraitHash: sha256Digest } }),
     ).not.toEqual(encoded)
+  })
+
+  test("decodes to its tier and second document, also zero-padded as a circuit takes it", () => {
+    const sha512Digest = { algorithm: "sha512" as const, digest: new Uint8Array(64).fill(9) }
+    const withSecondDocument = encodeAddressClientData({
+      appVersion: "1.6.5",
+      statement: selfDeclared,
+      identityDg2Hash: sha256Digest,
+      secondDocument: { portraitHash: sha512Digest },
+    })
+    const padded = new Uint8Array(ADDRESS_CLIENT_DATA_MAX_LEN)
+    padded.set(withSecondDocument)
+    expect(decodeAddressClientData(padded)).toEqual({
+      tier: VerificationTier.SELF_DECLARED,
+      secondDocument: { portraitHash: sha512Digest },
+    })
+
+    const sameDocument = encodeAddressClientData({
+      appVersion: "1.6.5",
+      statement: document,
+      identityDg2Hash: sha256Digest,
+    })
+    expect(decodeAddressClientData(sameDocument)).toEqual({
+      tier: VerificationTier.DEVICE_ATTESTED,
+    })
   })
 
   test("its limit is the longest encoding: a 64-byte app version and two SHA-512 digests", () => {
