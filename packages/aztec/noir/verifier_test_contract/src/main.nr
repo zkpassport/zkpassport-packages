@@ -10,6 +10,7 @@ pub contract VerifierTest {
     use zkpassport_aztec_verifier::constants::{
         NULLIFIER_TYPE_SALTED, VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
         VERIFICATION_METHOD_ICAO_CHIP, VERIFICATION_TIER_DEVICE_ATTESTED,
+        VERIFICATION_TIER_SELF_DECLARED,
     };
     use zkpassport_aztec_verifier::query::Query;
     use zkpassport_aztec_verifier::verify::{
@@ -37,6 +38,11 @@ pub contract VerifierTest {
         ServiceConfig::new("example.com").allow_tier(VERIFICATION_TIER_DEVICE_ATTESTED);
     global IPHONE_CAMERA_SERVICE: ServiceConfig =
         ServiceConfig::new("example.com").allow_method(VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS);
+
+    // An app that accepts addresses the holder typed, as well as tier 1 addresses
+    global SELF_DECLARED_ADDRESS_SERVICE: ServiceConfig = ServiceConfig::new("example.com")
+        .allow_address_tier(1)
+        .allow_address_tier(VERIFICATION_TIER_SELF_DECLARED);
 
     // The unique identifier and verification method of a camera-read ID's proof of age
     #[external("private")]
@@ -232,5 +238,54 @@ pub contract VerifierTest {
         verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query)
             .sanctions_root
             .unwrap()
+    }
+
+    // The address's verification method
+    #[external("private")]
+    fn verify_address(user: AztecAddress) -> Field {
+        let query = Query::new().address().bind_user_address(user);
+        verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query)
+            .address
+            .unwrap()
+            .verification_method
+    }
+
+    #[external("private")]
+    fn verify_disclosed_address(user: AztecAddress) -> [u8; 255] {
+        let query = Query::new().disclose_address().bind_user_address(user);
+        verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query)
+            .address
+            .unwrap()
+            .text
+            .unwrap()
+            .storage()
+    }
+
+    // The verification method, holder link and location accuracy of a self-declared address
+    #[external("private")]
+    fn verify_self_declared_address(user: AztecAddress) -> [Field; 3] {
+        let query = Query::new().address().bind_user_address(user);
+        let address = verify_zkpassport_proof(
+            self.context,
+            self.msg_sender(),
+            SELF_DECLARED_ADDRESS_SERVICE,
+            query,
+        )
+            .address
+            .unwrap();
+        [
+            address.verification_method,
+            address.holder_link as Field,
+            address.location.unwrap().accuracy_meters as Field,
+        ]
+    }
+
+    #[external("private")]
+    fn verify_self_declared_address_by_default(user: AztecAddress) -> Field {
+        let query = Query::new().address().bind_user_address(user);
+        verify_zkpassport_proof(self.context, self.msg_sender(), SERVICE, query)
+            .address
+            .unwrap()
+            .verification_method
     }
 }

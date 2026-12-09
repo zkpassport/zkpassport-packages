@@ -6,6 +6,10 @@ use aztec::{
     protocol::{address::AztecAddress, traits::FromField},
     test::helpers::test_environment::TestEnvironment,
 };
+use zkpassport::address::{
+    ADDRESS_COMMITTED_INPUTS_LENGTH, ADDRESS_HOLDER_LINK_FACE_MATCH,
+    ADDRESS_HOLDER_LINK_SAME_DOCUMENT, AddressInputs,
+};
 use zkpassport::app_attest::{
     ANDROID_APP_ID_HASH, ANDROID_INTEGRITY_PUBLIC_KEY_HASH, APPLE_ROOT_KEY_HASH,
     EMPTY_REVOCATION_ROOT, GOOGLE_ECDSA_ROOT_KEY_HASH, GOOGLE_RSA_ROOT_KEY_HASH,
@@ -16,14 +20,19 @@ use zkpassport::commitments::{
     nationality_inclusion_commitment, sanctions_commitment,
 };
 use zkpassport::constants::{
-    APP_ATTEST_ENV_PRODUCTION, ATTESTED_ID_CAPSULE_SLOT, DISCLOSE_CAPSULE_SLOT,
-    FACE_MATCH_CAPSULE_SLOT, FACE_MATCH_MODE_REGULAR, FACE_MATCH_MODE_STRICT, NULLIFIER_TYPE_SALTED,
-    PI_PARAMS_START, PROOF_CAPSULE_SLOT, PROOF_FIELDS, SANCTIONS_CAPSULE_SLOT,
-    VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS,
-    VERIFICATION_METHOD_ICAO_CHIP, VERIFICATION_METHOD_UIDAI_AADHAAR, VK_FIELDS,
+    ADDRESS_CAPSULE_SLOT, APP_ATTEST_ENV_PRODUCTION, ATTESTED_ID_CAPSULE_SLOT,
+    DISCLOSE_CAPSULE_SLOT, FACE_MATCH_CAPSULE_SLOT, FACE_MATCH_MODE_REGULAR, FACE_MATCH_MODE_STRICT,
+    NULLIFIER_TYPE_SALTED, PI_PARAMS_START, PROOF_CAPSULE_SLOT, PROOF_FIELDS,
+    SANCTIONS_CAPSULE_SLOT, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+    VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS, VERIFICATION_METHOD_ICAO_CHIP,
+    VERIFICATION_METHOD_SELF_DECLARED_ANDROID, VERIFICATION_METHOD_UIDAI_AADHAAR, VK_FIELDS,
 };
 use zkpassport::face_match::FaceMatch;
 use zkpassport::fixtures::{
+    address::{
+        address_core, AddressWriter, chip_disclosed_address, no_address_anchors,
+        self_declared_android_address,
+    },
     proof::{
         AGE_FIXTURE_BIND_ADDRESS, AGE_FIXTURE_BLOB, AGE_FIXTURE_CERT_ROOT, AGE_FIXTURE_CIRCUIT_ROOT,
         AGE_FIXTURE_CIRCUIT_VERSION, AGE_FIXTURE_CURRENT_DATE, AGE_FIXTURE_VK_HASH,
@@ -1516,4 +1525,164 @@ unconstrained fn meets_a_strict_face_match_with_the_attestation() {
     );
 
     assert_eq(face_match, attestation.attested_id_commitment());
+}
+
+// The age fixture made a proof of {address, bind}: its age commitment swapped for the commitment of
+// `proven`, with `delivered` in the address capsule
+unconstrained fn deliver_address(
+    env: &mut TestEnvironment,
+    verifier: AztecAddress,
+    sender: AztecAddress,
+    proven: [Field; ADDRESS_COMMITTED_INPUTS_LENGTH],
+    delivered: Option<[Field; ADDRESS_COMMITTED_INPUTS_LENGTH]>,
+) {
+    let commitment = AddressInputs::from_payload(proven).commitment();
+    deliver(
+        env,
+        verifier,
+        sender,
+        Option::some(fixture_with(commitment)),
+        Option::none(),
+        Option::none(),
+    );
+    if delivered.is_some() {
+        env.utility_context_at(verifier, |_| {
+            capsules::store(verifier, ADDRESS_CAPSULE_SLOT, delivered.unwrap(), sender);
+        });
+    }
+}
+
+// Committed inputs of a signed address with no attestation, whose root is `root`
+fn signed_address(method: Field, root: Field) -> [Field; ADDRESS_COMMITTED_INPUTS_LENGTH] {
+    let mut anchors = no_address_anchors();
+    anchors.root = root;
+    AddressWriter::new()
+        .record(1, address_core(method, ADDRESS_HOLDER_LINK_SAME_DOCUMENT, anchors))
+        .payload()
+}
+
+// The verification method of `payload`'s address, proven and delivered
+unconstrained fn verify_address(payload: [Field; ADDRESS_COMMITTED_INPUTS_LENGTH]) -> Field {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    deliver_address(&mut env, verifier, sender, payload, Option::some(payload));
+    env.call_private(sender, VerifierTest::at(verifier).verify_address(user))
+}
+
+#[test]
+unconstrained fn verifies_a_chip_address() {
+    assert_eq(
+        verify_address(signed_address(VERIFICATION_METHOD_ICAO_CHIP, 0)),
+        VERIFICATION_METHOD_ICAO_CHIP,
+    );
+}
+
+#[test]
+unconstrained fn verifies_an_aadhaar_address_under_a_certificate_root_the_registry_holds() {
+    assert_eq(
+        verify_address(
+            signed_address(VERIFICATION_METHOD_UIDAI_AADHAAR, AGE_FIXTURE_CERT_ROOT),
+        ),
+        VERIFICATION_METHOD_UIDAI_AADHAAR,
+    );
+}
+
+#[test(should_fail_with = "root not valid at timestamp")]
+unconstrained fn rejects_an_aadhaar_address_under_a_root_the_registry_lacks() {
+    let _ = verify_address(signed_address(VERIFICATION_METHOD_UIDAI_AADHAAR, 0xdead));
+}
+
+#[test]
+unconstrained fn reads_a_disclosed_address() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let payload = chip_disclosed_address();
+    deliver_address(&mut env, verifier, sender, payload, Option::some(payload));
+
+    let text = env.call_private(sender, VerifierTest::at(verifier).verify_disclosed_address(user));
+
+    let expected = "HEIDESTRASSE 17\n51147 KÖLN".as_bytes();
+    for i in 0..expected.len() {
+        assert_eq(text[i], expected[i]);
+    }
+    assert_eq(text[expected.len()], 0);
+}
+
+#[test(should_fail_with = "missing address capsule")]
+unconstrained fn rejects_a_proof_without_its_address_capsule() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    deliver_address(
+        &mut env,
+        verifier,
+        sender,
+        signed_address(VERIFICATION_METHOD_ICAO_CHIP, 0),
+        Option::none(),
+    );
+
+    let _ = env.call_private(sender, VerifierTest::at(verifier).verify_address(user));
+}
+
+#[test(should_fail_with = "param commitment mismatch")]
+unconstrained fn rejects_an_address_the_proof_does_not_commit() {
+    let (mut env, verifier) = setup([]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    deliver_address(
+        &mut env,
+        verifier,
+        sender,
+        signed_address(VERIFICATION_METHOD_ICAO_CHIP, 0),
+        Option::some(
+            signed_address(VERIFICATION_METHOD_UIDAI_AADHAAR, AGE_FIXTURE_CERT_ROOT),
+        ),
+    );
+
+    let _ = env.call_private(sender, VerifierTest::at(verifier).verify_address(user));
+}
+
+// The self-declared Android address, its attestation's revocation root (0xb0b0) published as
+// `revocation_roots`, verified for an app that accepts tier 3 addresses
+unconstrained fn verify_self_declared_address<let N: u32>(
+    revocation_roots: [(Field, u64); N],
+) -> [Field; 3] {
+    let (mut env, verifier) = setup_with_revocation_roots(revocation_roots);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let payload = self_declared_android_address();
+    deliver_address(&mut env, verifier, sender, payload, Option::some(payload));
+    env.call_private(sender, VerifierTest::at(verifier).verify_self_declared_address(user))
+}
+
+#[test]
+unconstrained fn verifies_a_self_declared_address_in_the_requested_countries() {
+    let result = verify_self_declared_address([(0xb0b0, AGE_FIXTURE_CURRENT_DATE - 100)]);
+
+    assert_eq(
+        result,
+        [VERIFICATION_METHOD_SELF_DECLARED_ANDROID, ADDRESS_HOLDER_LINK_FACE_MATCH as Field, 3932],
+    );
+}
+
+#[test(should_fail_with = "invalid attestation revocation root")]
+unconstrained fn rejects_a_self_declared_address_under_a_revocation_root_the_registry_lacks() {
+    let _ = verify_self_declared_address([]);
+}
+
+#[test(should_fail_with = "address verification method not allowed")]
+unconstrained fn rejects_a_self_declared_address_by_default() {
+    let (mut env, verifier) =
+        setup_with_revocation_roots([(0xb0b0, AGE_FIXTURE_CURRENT_DATE - 100)]);
+    let user = AztecAddress::from_field(AGE_FIXTURE_BIND_ADDRESS);
+    let sender = env.create_light_account();
+    let payload = self_declared_android_address();
+    deliver_address(&mut env, verifier, sender, payload, Option::some(payload));
+
+    let _ = env.call_private(
+        sender,
+        VerifierTest::at(verifier).verify_self_declared_address_by_default(user),
+    );
 }

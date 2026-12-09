@@ -1,5 +1,5 @@
 {
-  "description": "Conformance vectors for the ZKPassport parameter-commitment scheme (Poseidon2 variant). Every implementation of the scheme must reproduce each commitment from its params: this package's TS functions (tests/conformance.test.ts), the circuits repo's Noir libs, and downstream verifiers such as zkpassport.nr's commitment wrappers. Country lists are padded to 200 entries: inclusion lists keep their order, exclusion lists are sorted ascending first. Dates are Unix seconds, 0 meaning no bound; birthdate bounds are shifted to the circuits' 1900 epoch before hashing. Face match params are listed in the order they are hashed; iOS commits a zero integrity public key hash and revocation root; Android commits ZKPassport's Play Integrity key hash and the attestation revocation root its attestation was checked against.",
+  "description": "Conformance vectors for the ZKPassport parameter-commitment scheme (Poseidon2 variant). Every implementation of the scheme must reproduce each commitment from its params: this package's TS functions (tests/conformance.test.ts), the circuits repo's Noir libs, and downstream verifiers such as zkpassport.nr's commitment wrappers. Country lists are padded to 200 entries: inclusion lists keep their order, exclusion lists are sorted ascending first. Dates are Unix seconds, 0 meaning no bound; birthdate bounds are shifted to the circuits' 1900 epoch before hashing. Face match params are listed in the order they are hashed; iOS commits a zero integrity public key hash and revocation root; Android commits ZKPassport's Play Integrity key hash and the attestation revocation root its attestation was checked against. Address params are the committed inputs' fields: hashes and roots as hex, the location in degrees; the commitment covers the 2,048 bytes formatAddressCommittedInputs writes.",
   "vectors": [
     {
       "name": "age_18_plus",
@@ -241,6 +241,45 @@
         "revocationRoot": "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
       },
       "commitment": "0x2c1191ed307fa5424b06b511082cf6df074c3777c0cb04b15cea10a9c19fc4be"
+    },
+    {
+      "name": "address_chip_disclosed",
+      "proofType": "address",
+      "params": {
+        "verificationMethod": 100,
+        "holderLink": 1,
+        "anchors": {
+          "kind": "chip"
+        },
+        "disclosed": {
+          "version": 1,
+          "text": "HEIDESTRASSE 17\n51147 KÖLN"
+        }
+      },
+      "commitment": "0x2591d745b7e167ba7bcef7a52d24183ea1822b894c0a9f4af9b48b4d0259dd7a"
+    },
+    {
+      "name": "address_self_declared_android",
+      "proofType": "address",
+      "params": {
+        "verificationMethod": 301,
+        "holderLink": 2,
+        "anchors": {
+          "kind": "attested",
+          "rootKeyLeaf": "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
+          "environment": 1,
+          "appIdHash": "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
+          "integrityAnchor": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
+          "revocationRoot": "0x000000000000000000000000000000000000000000000000000000000000b0b0"
+        },
+        "location": {
+          "latitude": 50.93753,
+          "longitude": -6.96028,
+          "accuracyMeters": 3932,
+          "timestamp": 1796256000
+        }
+      },
+      "commitment": "0x2497dbe9c30ce3049646f542dcd1f879930c4bfd36d6f95661dd70412b078f0b"
     }
   ]
 }
