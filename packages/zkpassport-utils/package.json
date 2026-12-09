@@ -98,6 +98,10 @@
     "./document-coverage": {
       "import": "./dist/esm/document-coverage/index.js",
       "require": "./dist/cjs/document-coverage/index.cjs"
+    },
+    "./proof-of-address": {
+      "import": "./dist/esm/proof-of-address/index.js",
+      "require": "./dist/cjs/proof-of-address/index.cjs"
     }
   },
   "scripts": {
