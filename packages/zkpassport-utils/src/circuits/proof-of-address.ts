@@ -1,6 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
-import type { Alpha3Code } from "i18n-iso-countries"
 import { ProofType, ProofTypeLength } from "."
 import {
   type AddressLocation,
@@ -24,9 +23,7 @@ import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "..
 export enum AddressRecord {
   ADDRESS_CORE = 1,
   ADDRESS_DISCLOSE = 2,
-  ADDRESS_COUNTRY_INCLUSION = 3,
-  ADDRESS_COUNTRY_EXCLUSION = 4,
-  ADDRESS_LOCATION = 5,
+  ADDRESS_LOCATION = 3,
 }
 
 /** How the address is tied to the ID that proves identity */
@@ -59,36 +56,23 @@ export type AddressParameters = {
   holderLink: AddressHolderLink
   anchors: AddressAnchors
   disclosed?: CanonicalAddress
-  countryInclusion?: Alpha3Code[]
-  countryExclusion?: Alpha3Code[]
   /** The reading a self-declared address (methods 300-399) always carries; no other has one */
   location?: AddressLocation
 }
 
-/** The committed inputs' fixed size: every sub-record fits with room for later ones */
-export const ADDRESS_COMMITTED_INPUTS_LENGTH = 2048
-
-export const ADDRESS_COUNTRY_LIST_LENGTH = 200
-
 /**
- * An address proof's committed inputs: its sub-records, then zeros to the fixed size. The
- * exclusion list is sorted so a circuit shows absence with one neighbour check.
+ * The committed inputs' fixed size, the same as bind's. The three sub-records take at most 418
+ * bytes. The rest is room for later ones.
  */
+export const ADDRESS_COMMITTED_INPUTS_LENGTH = 509
+
+/** An address proof's committed inputs: its sub-records, then zeros to the fixed size */
 export function formatAddressCommittedInputs(params: AddressParameters): Uint8Array {
   const records: Uint8Array[] = [record(AddressRecord.ADDRESS_CORE, coreBytes(params))]
   if (params.disclosed) {
     const address = new Uint8Array(MAX_CANONICAL_ADDRESS_BYTES)
     address.set(canonicalAddressBytes(params.disclosed))
     records.push(record(AddressRecord.ADDRESS_DISCLOSE, address))
-  }
-  if (params.countryInclusion) {
-    records.push(
-      record(AddressRecord.ADDRESS_COUNTRY_INCLUSION, countryListBytes(params.countryInclusion)),
-    )
-  }
-  if (params.countryExclusion) {
-    const sorted = [...params.countryExclusion].sort()
-    records.push(record(AddressRecord.ADDRESS_COUNTRY_EXCLUSION, countryListBytes(sorted)))
   }
   const selfDeclared =
     getTierForVerificationMethod(params.verificationMethod) === VerificationTier.SELF_DECLARED
@@ -158,16 +142,12 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   }
 
   const disclosed = records.get(AddressRecord.ADDRESS_DISCLOSE)
-  const inclusion = records.get(AddressRecord.ADDRESS_COUNTRY_INCLUSION)
-  const exclusion = records.get(AddressRecord.ADDRESS_COUNTRY_EXCLUSION)
   const location = records.get(AddressRecord.ADDRESS_LOCATION)
   return {
     verificationMethod,
     holderLink,
     anchors: decodeAnchors(verificationMethod, core.subarray(3)),
     ...(disclosed && { disclosed: decodeCanonicalAddress(disclosed) }),
-    ...(inclusion && { countryInclusion: decodeCountryList(inclusion) }),
-    ...(exclusion && { countryExclusion: decodeCountryList(exclusion) }),
     ...(location && { location: getAddressLocationFromBytes(location) }),
   }
 }
@@ -198,8 +178,6 @@ const CORE_LENGTH = 2 + 1 + 32 + 1 + 32 + 32 + 32
 const RECORD_LENGTHS: Record<AddressRecord, number> = {
   [AddressRecord.ADDRESS_CORE]: CORE_LENGTH,
   [AddressRecord.ADDRESS_DISCLOSE]: MAX_CANONICAL_ADDRESS_BYTES,
-  [AddressRecord.ADDRESS_COUNTRY_INCLUSION]: ADDRESS_COUNTRY_LIST_LENGTH * 3,
-  [AddressRecord.ADDRESS_COUNTRY_EXCLUSION]: ADDRESS_COUNTRY_LIST_LENGTH * 3,
   [AddressRecord.ADDRESS_LOCATION]: 21,
 }
 
@@ -235,23 +213,6 @@ function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameter
     ...numberToBytesBE(revocationRoot, 32),
   ])
 }
-
-function countryListBytes(countries: Alpha3Code[]): Uint8Array {
-  if (countries.length === 0 || countries.length > ADDRESS_COUNTRY_LIST_LENGTH) {
-    throw new Error(
-      `A country list takes 1 to ${ADDRESS_COUNTRY_LIST_LENGTH} countries, not ${countries.length}`,
-    )
-  }
-  const bytes = new Uint8Array(ADDRESS_COUNTRY_LIST_LENGTH * 3)
-  countries.forEach((country, i) => {
-    if (!/^[A-Z]{3}$/.test(country)) {
-      throw new Error(`Not an alpha-3 country code: ${country}`)
-    }
-    bytes.set(new TextEncoder().encode(country), i * 3)
-  })
-  return bytes
-}
-
 function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAnchors {
   const field = (offset: number, length: number) =>
     packBeBytesIntoField(bytes.subarray(offset, offset + length), length)
@@ -269,16 +230,4 @@ function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAn
     return { kind: "aadhaar", certificateRegistryRoot: field(0, 32) }
   }
   return { kind: "chip" }
-}
-
-function decodeCountryList(bytes: Uint8Array): Alpha3Code[] {
-  const countries: Alpha3Code[] = []
-  for (let i = 0; i < bytes.length && bytes[i] !== 0; i += 3) {
-    const country = new TextDecoder().decode(bytes.subarray(i, i + 3))
-    if (!/^[A-Z]{3}$/.test(country)) {
-      throw new Error(`Not an alpha-3 country code: ${country}`)
-    }
-    countries.push(country as Alpha3Code)
-  }
-  return countries
 }
