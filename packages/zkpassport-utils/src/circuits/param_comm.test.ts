@@ -90,9 +90,9 @@ describe("Parameter Commitments", () => {
       expect(getCommittedInputCount("facematch")).toEqual(6 + 2)
     })
 
-    test("an address proof commits its 2,048-byte buffer, as 67 fields outside the EVM", () => {
-      expect(getCommittedInputCount("address_evm")).toEqual(2048 + 3)
-      expect(getCommittedInputCount("address")).toEqual(67 + 2)
+    test("an address proof commits its 509-byte buffer, as 17 fields outside the EVM", () => {
+      expect(getCommittedInputCount("address_evm")).toEqual(509 + 3)
+      expect(getCommittedInputCount("address")).toEqual(17 + 2)
     })
   })
 
