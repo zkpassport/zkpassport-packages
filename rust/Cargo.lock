@@ -1774,6 +1774,7 @@ dependencies = [
  "ark-ff",
  "async-trait",
  "base64",
+ "blake3",
  "futures-executor",
  "futures-util",
  "getrandom 0.2.17",

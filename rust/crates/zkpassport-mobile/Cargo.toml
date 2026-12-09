@@ -36,6 +36,9 @@ ark-babyjubjub = { package = "taceo-ark-babyjubjub", version = "0.5.3" }
 ark-serde-compat = { package = "taceo-ark-serde-compat", version = "0.4", default-features = false, features = ["babyjubjub"] }
 ark-ec = "0.5"
 ark-ff = "0.5"
+# Not called here: turns off the C code of taceo-oprf-core's hash, whose global C names could clash with another
+# BLAKE3 in the client's app
+blake3 = { version = "1.8", features = ["pure"] }
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 
