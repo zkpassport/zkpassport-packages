@@ -51,6 +51,10 @@
       "import": "./dist/esm/merkle-tree/index.js",
       "require": "./dist/cjs/merkle-tree/index.cjs"
     },
+    "./mock-attestations": {
+      "import": "./dist/esm/mock-attestations/index.js",
+      "require": "./dist/cjs/mock-attestations/index.cjs"
+    },
     "./mock-passports": {
       "import": "./dist/esm/mock-passports/index.js",
       "require": "./dist/cjs/mock-passports/index.cjs"

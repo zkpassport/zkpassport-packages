@@ -1,7 +1,11 @@
 import { spawn } from "node:child_process"
 import { createServer } from "node:net"
 import { createRegistryClient, type RegistryClient } from "@zkpassport/registry"
-import { circuitVersionToBytes32, type CircuitManifest } from "@zkpassport/utils"
+import {
+  circuitVersionToBytes32,
+  type CircuitManifest,
+  type PackagedCertificatesFile,
+} from "@zkpassport/utils"
 import RegistryInstance from "registry-contracts/out/RegistryInstance.sol/RegistryInstance.json"
 import RootVerifier from "registry-contracts/out/RootVerifier.sol/RootVerifier.json"
 import SubVerifier from "registry-contracts/out/SubVerifier.sol/SubVerifier.json"
@@ -43,6 +47,14 @@ export type ChainFork = {
    * fork, sending the update as the registry's oracle
    */
   registerCircuitRoot: (manifest: CircuitManifest, registry: RegistryClient) => Promise<void>
+  /**
+   * Make `certificates`' root the latest root of the certificate registry that `registry` reads
+   * on this fork, sending the update as the registry's oracle
+   */
+  registerCertificateRoot: (
+    certificates: PackagedCertificatesFile,
+    registry: RegistryClient,
+  ) => Promise<void>
   /**
    * Make the RootVerifier at `rootVerifier` verify `version`'s outer EVM proofs with `verifiers`,
    * through a SubVerifier deployed on this fork with the OPRF key hash of `settingsFrom`'s
@@ -110,7 +122,22 @@ export async function startChainFork(forkUrl: string): Promise<ChainFork> {
   return {
     rpcUrl,
     registry: { rpcUrl },
-    registerCircuitRoot: (manifest, registry) => registerCircuitRoot(rpcUrl, manifest, registry),
+    registerCircuitRoot: async (manifest, registry) =>
+      updateRegistryRoot(rpcUrl, {
+        address: (await registry.getCircuitRegistryAddress()) as Address,
+        latestRoot: (await registry.getLatestCircuitRoot()) as Hex,
+        root: manifest.root as Hex,
+        leaves: Object.keys(manifest.circuits).length,
+        action: `Registering circuit root ${manifest.root}`,
+      }),
+    registerCertificateRoot: async (certificates, registry) =>
+      updateRegistryRoot(rpcUrl, {
+        address: (await registry.getCertificateRegistryAddress()) as Address,
+        latestRoot: (await registry.getLatestCertificateRoot()) as Hex,
+        root: certificates.root as Hex,
+        leaves: certificates.certificates.length,
+        action: `Registering certificate root ${certificates.root}`,
+      }),
     registerSubVerifier: (options) => registerSubVerifier(rpcUrl, options),
     deployCredentials: (options) => deployCredentials(rpcUrl, options),
     sendAs: (account, call) => {
@@ -161,19 +188,23 @@ export function startFetchProxy(
   return { blocked, stop: () => (globalThis.fetch = realFetch) }
 }
 
-async function registerCircuitRoot(
+/** Make `root` the latest root of the registry at `address`, sent as its oracle */
+async function updateRegistryRoot(
   rpcUrl: string,
-  manifest: CircuitManifest,
-  registry: RegistryClient,
+  {
+    address,
+    latestRoot,
+    root,
+    leaves,
+    action,
+  }: { address: Address; latestRoot: Hex; root: Hex; leaves: number; action: string },
 ) {
   const client = createAnvilClient(rpcUrl)
-  const address = (await registry.getCircuitRegistryAddress()) as Address
   const oracle = (await client.readContract({
     address,
     abi: REGISTRY_INSTANCE_ABI,
     functionName: "oracle",
   })) as Address
-  const latestRoot = (await registry.getLatestCircuitRoot()) as Hex
   const { timestamp } = await client.getBlock()
 
   await sendAs(client, oracle, async () => {
@@ -183,15 +214,9 @@ async function registerCircuitRoot(
       address,
       abi: REGISTRY_INSTANCE_ABI,
       functionName: "updateRoot",
-      args: [
-        manifest.root as Hex,
-        latestRoot,
-        timestamp,
-        BigInt(Object.keys(manifest.circuits).length),
-        zeroHash,
-      ],
+      args: [root, latestRoot, timestamp, BigInt(leaves), zeroHash],
     })
-    await waitForSuccess(client, hash, `Registering circuit root ${manifest.root}`)
+    await waitForSuccess(client, hash, action)
   })
 }
 

@@ -104,6 +104,9 @@ import {
   getOprfPublicKey,
   hashOprfPublicKey,
   Query,
+  TEST_ANDROID_ROOT_KEY_HASH,
+  TEST_APP_ATTEST_ROOT_KEY_HASH,
+  TEST_PLAY_INTEGRITY_PUBKEY_HASH,
 } from "@zkpassport/utils"
 import { type AddressLocation, getAddressLocationBytes } from "@zkpassport/utils/proof-of-address"
 import { QueryResultErrors } from "./types"
@@ -118,6 +121,49 @@ import {
   ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH,
   ZKPASSPORT_IOS_APP_ID_HASH,
 } from "./constants"
+
+/**
+ * The device attestation roots a verifier accepts per platform, and the Play Integrity keys an
+ * Android attestation may be checked with
+ */
+export type AttestationRoots = {
+  ios: readonly string[]
+  android: readonly string[]
+  playIntegrity: readonly bigint[]
+}
+
+/** Apple's and Google's roots, and Google's Play Integrity key */
+export const GENUINE_ATTESTATION_ROOTS: AttestationRoots = {
+  ios: [APPLE_APP_ATTEST_ROOT_KEY_HASH],
+  android: [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH],
+  playIntegrity: [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH],
+}
+
+/**
+ * The genuine roots and, when asked, the test roots of `@zkpassport/utils/mock-attestations`,
+ * which let tests prove attested IDs, face matches and attested addresses without a phone
+ */
+export function getAttestationRoots(acceptTestAttestations: boolean): AttestationRoots {
+  if (!acceptTestAttestations) return GENUINE_ATTESTATION_ROOTS
+  return {
+    ios: [...GENUINE_ATTESTATION_ROOTS.ios, TEST_APP_ATTEST_ROOT_KEY_HASH],
+    android: [...GENUINE_ATTESTATION_ROOTS.android, TEST_ANDROID_ROOT_KEY_HASH],
+    playIntegrity: [
+      ...GENUINE_ATTESTATION_ROOTS.playIntegrity,
+      BigInt(TEST_PLAY_INTEGRITY_PUBKEY_HASH),
+    ],
+  }
+}
+
+/**
+ * The Play Integrity key a face match or attested ID proof commits to, implied by its root: the
+ * test key for the test Android root, else the default for its app
+ */
+function getIntegrityAnchor(rootKeyLeaf: string): bigint | undefined {
+  return rootKeyLeaf === TEST_ANDROID_ROOT_KEY_HASH
+    ? BigInt(TEST_PLAY_INTEGRITY_PUBKEY_HASH)
+    : undefined
+}
 
 // Allowance for clock/timezone skew between the proving device and the verifier
 const CURRENT_DATE_FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000
@@ -2203,6 +2249,7 @@ export class PublicInputChecker {
     registryClient?: RegistryClient,
     // False for a proof of circuits before 0.23.0, which has no revocation root to check
     commitsRevocationRoot: boolean = true,
+    attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
   ) {
     const anchors = await this.checkAttestationAnchors(
       facematchCommittedInputs,
@@ -2212,6 +2259,7 @@ export class PublicInputChecker {
       originalQuery,
       registryClient,
       commitsRevocationRoot,
+      attestationRoots,
     )
     let isCorrect = anchors.isCorrect
     const queryResultErrors: Partial<QueryResultErrors> = anchors.queryResultErrors
@@ -2273,6 +2321,7 @@ export class PublicInputChecker {
     devMode?: boolean,
     timestamp?: number,
     registryClient?: RegistryClient,
+    attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
@@ -2308,9 +2357,7 @@ export class PublicInputChecker {
       const android =
         verificationMethod === VerificationMethod.ATTESTED_CAPTURE_ANDROID ||
         verificationMethod === VerificationMethod.SELF_DECLARED_ANDROID
-      const rootKeys = android
-        ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
-        : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
+      const rootKeys = android ? attestationRoots.android : attestationRoots.ios
       const committed = {
         rootKeyLeaf: toHex(anchors.rootKeyLeaf, true),
         // Any value but production's fails the production check
@@ -2327,11 +2374,11 @@ export class PublicInputChecker {
           "The address attestation's root key is not its platform's",
         )
       }
-      const integrityAnchor = android ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
-      if (anchors.integrityAnchor !== integrityAnchor) {
+      const integrityAnchors = android ? attestationRoots.playIntegrity : [0n]
+      if (!integrityAnchors.includes(anchors.integrityAnchor)) {
         fail(
           "eq",
-          toHex(integrityAnchor, true),
+          integrityAnchors.map((anchor) => toHex(anchor, true)).join(" or "),
           toHex(anchors.integrityAnchor, true),
           "Invalid address attestation integrity key",
         )
@@ -2343,6 +2390,8 @@ export class PublicInputChecker {
         timestamp,
         originalQuery,
         registryClient,
+        true,
+        attestationRoots,
       )
       isCorrect = isCorrect && attestation.isCorrect
       if (attestation.queryResultErrors.address) {
@@ -2414,22 +2463,19 @@ export class PublicInputChecker {
     originalQuery: Query = {},
     registryClient?: RegistryClient,
     commitsRevocationRoot: boolean = true,
+    attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
     const name = section === "facematch" ? "face match" : "address attestation"
-    // Check if the root key is either from Apple (iOS) or Google (Android)
-    if (
-      anchors.rootKeyLeaf !== APPLE_APP_ATTEST_ROOT_KEY_HASH &&
-      anchors.rootKeyLeaf !== GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH &&
-      anchors.rootKeyLeaf !== GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH
-    ) {
+    const ios = attestationRoots.ios.includes(anchors.rootKeyLeaf)
+    if (!ios && !attestationRoots.android.includes(anchors.rootKeyLeaf)) {
       console.warn(`Invalid ${section} root key hash`)
       isCorrect = false
       queryResultErrors[section] = {
         ...queryResultErrors[section],
         eq: {
-          expected: `${APPLE_APP_ATTEST_ROOT_KEY_HASH} (iOS) or ${GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH} (Android) or ${GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH} (Android)`,
+          expected: `${attestationRoots.ios.join(" or ")} (iOS) or ${attestationRoots.android.join(" or ")} (Android)`,
           received: anchors.rootKeyLeaf,
           message: `Invalid ${section} root key hash`,
         },
@@ -2468,7 +2514,7 @@ export class PublicInputChecker {
     }
     if (!commitsRevocationRoot) return { isCorrect, queryResultErrors }
     const revocationRoot = anchors.revocationRoot ?? "0x0"
-    if (anchors.rootKeyLeaf === APPLE_APP_ATTEST_ROOT_KEY_HASH) {
+    if (ios) {
       if (BigInt(revocationRoot) !== 0n) {
         console.warn(`An iOS ${name} has no revocation root`)
         isCorrect = false
@@ -2689,6 +2735,7 @@ export class PublicInputChecker {
     registryClient?: RegistryClient,
     allowedVerificationMethods: readonly AllowedVerificationMethod[] = DEFAULT_ALLOWED_VERIFICATION_METHODS,
     allowedAddressVerificationMethods: readonly AllowedVerificationMethod[] = allowedVerificationMethods,
+    attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
   ) {
     let commitmentIn: bigint | undefined
     let commitmentOut: bigint | undefined
@@ -2910,6 +2957,7 @@ export class PublicInputChecker {
               committedInputs,
               paramCommitments[0],
               isForEVM,
+              attestationRoots,
             )
           isCorrect = isCorrect && isCorrectAttestation
           queryResultErrors = { ...queryResultErrors, ...attestationErrors }
@@ -3315,7 +3363,7 @@ export class PublicInputChecker {
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-                undefined,
+                getIntegrityAnchor(facematchCommittedInputs.rootKeyLeaf),
                 BigInt(facematchCommittedInputs.revocationRoot ?? 0),
                 commitsRevocationRoot,
               )
@@ -3324,7 +3372,7 @@ export class PublicInputChecker {
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-                undefined,
+                getIntegrityAnchor(facematchCommittedInputs.rootKeyLeaf),
                 BigInt(facematchCommittedInputs.revocationRoot ?? 0),
                 commitsRevocationRoot,
               )
@@ -3349,6 +3397,7 @@ export class PublicInputChecker {
               bundleRootTimestamp,
               registryClient,
               commitsRevocationRoot,
+              attestationRoots,
             )
           isCorrect = isCorrect && isCorrectFacematch
           queryResultErrors = {
@@ -3385,6 +3434,7 @@ export class PublicInputChecker {
               devMode,
               bundleRootTimestamp,
               registryClient,
+              attestationRoots,
             )
             isCorrect = isCorrect && checked.isCorrect
             queryResultErrors = mergeAddressErrors(queryResultErrors, checked.queryResultErrors)
@@ -3440,7 +3490,11 @@ export class PublicInputChecker {
             }
           }
           const { isCorrect: isCorrectAttestation, queryResultErrors: attestationErrors } =
-            this.checkAttestedIdParameters(committed, committedKey === "attested_id_android")
+            this.checkAttestedIdParameters(
+              committed,
+              committedKey === "attested_id_android",
+              attestationRoots,
+            )
           isCorrect = isCorrect && isCorrectAttestation
           queryResultErrors = { ...queryResultErrors, ...attestationErrors }
           if (committedKey === "attested_id_android") {
@@ -4254,7 +4308,7 @@ export class PublicInputChecker {
           facematchCommittedInputs.environment === "development" ? 0n : 1n,
           BigInt(facematchCommittedInputs.appIdHash),
           facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-          undefined,
+          getIntegrityAnchor(facematchCommittedInputs.rootKeyLeaf),
           BigInt(facematchCommittedInputs.revocationRoot ?? 0),
           commitsRevocationRoot,
         )
@@ -4287,6 +4341,7 @@ export class PublicInputChecker {
             bundleRootTimestamp,
             registryClient,
             commitsRevocationRoot,
+            attestationRoots,
           )
         isCorrect = isCorrect && isCorrectFacematch && isCorrectScope
         queryResultErrors = {
@@ -4352,6 +4407,7 @@ export class PublicInputChecker {
             devMode,
             bundleRootTimestamp,
             registryClient,
+            attestationRoots,
           )
           isCorrect = isCorrect && checked.isCorrect
           queryResultErrors = mergeAddressErrors(queryResultErrors, checked.queryResultErrors)
@@ -4581,6 +4637,7 @@ export class PublicInputChecker {
     committedInputs: ProofResult["committedInputs"],
     attestationParamCommitment: bigint | undefined,
     isForEVM: boolean,
+    attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
@@ -4613,6 +4670,8 @@ export class PublicInputChecker {
       committed.environment === "development" ? 0n : 1n,
       BigInt(committed.appIdHash),
       committed.mode === "regular" ? 1n : 2n,
+      getIntegrityAnchor(committed.rootKeyLeaf),
+      BigInt(committed.revocationRoot ?? 0),
     )
     if (attestationParamCommitment !== expected) {
       fail(
@@ -4621,7 +4680,7 @@ export class PublicInputChecker {
         "The proof's device attestation does not match its committed parameters",
       )
     }
-    const parameters = this.checkAttestedIdParameters(committed, android)
+    const parameters = this.checkAttestedIdParameters(committed, android, attestationRoots)
     return {
       isCorrect: isCorrect && parameters.isCorrect,
       queryResultErrors: { ...queryResultErrors, ...parameters.queryResultErrors },
@@ -4633,7 +4692,11 @@ export class PublicInputChecker {
    * real device, in the production attestation environment, with a strict face match: that
    * face match is the only thing binding a camera-read ID to its holder.
    */
-  public static checkAttestedIdParameters(committed: AttestedIdCommittedInputs, android = false) {
+  public static checkAttestedIdParameters(
+    committed: AttestedIdCommittedInputs,
+    android = false,
+    attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
+  ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
     const fail = (expected: string, received: string, message: string) => {
@@ -4645,9 +4708,7 @@ export class PublicInputChecker {
       }
     }
     // Each value must come from the platform the circuit is for, so iOS and Android ones can't mix
-    const rootKeys = android
-      ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
-      : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
+    const rootKeys = android ? attestationRoots.android : attestationRoots.ios
     if (!rootKeys.includes(committed.rootKeyLeaf)) {
       fail(rootKeys.join(" or "), committed.rootKeyLeaf, "Invalid attested ID root key hash")
     }
@@ -4655,7 +4716,7 @@ export class PublicInputChecker {
     if (committed.appIdHash !== appIdHash) {
       fail(appIdHash, committed.appIdHash, "Invalid attested ID app id hash")
     }
-    const integrityAnchors = android ? [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH] : [0n]
+    const integrityAnchors = android ? attestationRoots.playIntegrity : [0n]
     if (!integrityAnchors.includes(BigInt(committed.integrityPubkeyHash))) {
       fail(
         integrityAnchors.join(" or "),

@@ -54,7 +54,12 @@ import {
   numericalCompare,
   rangeCompare,
 } from "./offline-query"
-import { PublicInputChecker, withDocumentType } from "./public-input-checker"
+import {
+  type AttestationRoots,
+  getAttestationRoots,
+  PublicInputChecker,
+  withDocumentType,
+} from "./public-input-checker"
 import { SolidityVerifier } from "./solidity-verifier"
 import { AztecVerifier, type AztecNetwork } from "./aztec-verifier"
 import { submitProof } from "./dashboard-api"
@@ -998,6 +1003,9 @@ export class ZKPassport {
    * Defaults to signed credentials only (tier 1).
    * @param allowedAddressVerificationMethods The credentials your service accepts for the holder's
    * address. Defaults to `allowedVerificationMethods`.
+   * @param acceptTestAttestations Accept device attestations made with the test roots of
+   * `@zkpassport/utils/mock-attestations`, for end-to-end tests without a phone. Only with
+   * `devMode`, and only when verifying locally.
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
@@ -1015,6 +1023,7 @@ export class ZKPassport {
     config,
     allowedVerificationMethods,
     allowedAddressVerificationMethods = allowedVerificationMethods,
+    acceptTestAttestations = false,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -1029,6 +1038,7 @@ export class ZKPassport {
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
     allowedAddressVerificationMethods?: AllowedVerificationMethod[]
+    acceptTestAttestations?: boolean
   }): Promise<VerificationResult> {
     if (!originalQuery || !queryResult) {
       throw new Error("verify() requires `originalQuery` and `queryResult`")
@@ -1055,7 +1065,13 @@ export class ZKPassport {
       oprfKeyId,
       allowedVerificationMethods,
     }
-    const localParams = { ...params, writingDirectory, config, allowedAddressVerificationMethods }
+    const localParams = {
+      ...params,
+      writingDirectory,
+      config,
+      allowedAddressVerificationMethods,
+      attestationRoots: getAttestationRoots(devMode && acceptTestAttestations),
+    }
     const apiParams = { ...params, domain: this.domain }
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
 
@@ -1099,6 +1115,7 @@ export class ZKPassport {
     config,
     allowedVerificationMethods,
     allowedAddressVerificationMethods,
+    attestationRoots,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -1111,6 +1128,7 @@ export class ZKPassport {
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
     allowedAddressVerificationMethods?: AllowedVerificationMethod[]
+    attestationRoots: AttestationRoots
   }): Promise<VerificationResult> {
     const formattedResult: QueryResult = formatQueryResultDates(queryResult)
 
@@ -1163,6 +1181,7 @@ export class ZKPassport {
         registryClient,
         allowedVerificationMethods,
         allowedAddressVerificationMethods ?? allowedVerificationMethods,
+        attestationRoots,
       )
       verificationMethod = verificationMethodFromPublicInputs
       addressVerificationMethod = addressVerificationMethodFromPublicInputs
