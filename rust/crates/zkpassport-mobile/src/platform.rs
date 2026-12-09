@@ -94,7 +94,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for ProverError {
 #[async_trait::async_trait]
 pub trait Prover: Send + Sync {
     /// Loads the setup data (SRS) from the file the core downloaded. Called before the first
-    /// proof, and again only if a later proof needs a bigger size.
+    /// proof, with a size big enough for every circuit this platform proves on the phone.
     async fn set_up(&self, srs_path: String, circuit_size: u32) -> Result<(), ProverError>;
 
     /// Makes one UltraHonk proof and returns it as noir_rs does: the first 4 bytes hold the

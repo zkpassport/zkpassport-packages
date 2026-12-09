@@ -35,6 +35,12 @@ const CLOUD_PROVER_URL: &str = "https://cloud-prover.zkpassport.id/prove";
 const RPC_TIMEOUT_SECONDS: u32 = 10;
 // The circuit is several megabytes to send and the proof takes over a minute
 const CLOUD_PROVER_TIMEOUT_SECONDS: u32 = 300;
+// The prover accepts its setup data only once per app run, so it is set up for the largest circuit this platform
+// proves on the phone, as in the ZKPassport app
+#[cfg(target_os = "android")]
+const PROVER_SETUP_CIRCUIT_SIZE: u32 = 1 << 21;
+#[cfg(not(target_os = "android"))]
+const PROVER_SETUP_CIRCUIT_SIZE: u32 = 1 << 20;
 pub(crate) const ETHEREUM: u64 = 1;
 pub(crate) const SEPOLIA: u64 = 11155111;
 
@@ -55,12 +61,13 @@ impl Platform {
         if *size_set_up >= circuit_size {
             return Ok(());
         }
-        let srs_path = self.downloads.srs_file(circuit_size).await?;
+        let size = circuit_size.max(PROVER_SETUP_CIRCUIT_SIZE);
+        let srs_path = self.downloads.srs_file(size).await?;
         self.prover
-            .set_up(srs_path.to_string_lossy().into_owned(), circuit_size)
+            .set_up(srs_path.to_string_lossy().into_owned(), size)
             .await
             .map_err(|error| ZkPassportError::Prover { reason: format!("setup: {error}") })?;
-        *size_set_up = circuit_size;
+        *size_set_up = size;
         Ok(())
     }
 }

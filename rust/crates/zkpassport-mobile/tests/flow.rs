@@ -25,8 +25,8 @@ const ETHEREUM_BLOCK_TIME: u64 = 1_790_000_000;
 const CIRCUIT_VKEY: [u8; 64] = [7; 64];
 const CIRCUIT_VKEY_HASH: &str = "0x1234";
 const PROOF_FROM_PROVER: [u8; 384] = [0x11; 384];
-const SRS_FILE_NAME: &str = "srs_g1_524289.dat";
-const SRS_FILE_LENGTH: u64 = 524_289 * 64;
+const SRS_FILE_NAME: &str = "srs_g1_1048577.dat";
+const SRS_FILE_LENGTH: u64 = 1_048_577 * 64;
 const CHIP_BASE_CIRCUITS: [&str; 3] = [
     "sig_check_dsc_tbs_700_rsa_pkcs_2048_sha256",
     "sig_check_id_data_tbs_700_rsa_pkcs_2048_sha256",
@@ -422,7 +422,7 @@ fn fast_mode_proves_each_circuit_on_the_phone() {
 
     let srs_path = phone.cache_folder.path().join(SRS_FILE_NAME);
     assert_eq!(std::fs::metadata(&srs_path).unwrap().len(), SRS_FILE_LENGTH);
-    assert_eq!(*phone.prover.set_ups.lock().unwrap(), [(srs_path.to_string_lossy().into_owned(), 500_000)]);
+    assert_eq!(*phone.prover.set_ups.lock().unwrap(), [(srs_path.to_string_lossy().into_owned(), 1 << 20)]);
 
     phone.prove(&request, test_passport(), None).unwrap();
 
@@ -655,8 +655,6 @@ fn an_id_read_by_camera_on_android_is_proved_with_the_circuit_of_the_phones_cert
     let recorded = fixture("tests/fixtures/android-camera-read-attestation.json");
     let phone = Phone::new(Setup::default());
     let android_circuit = "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256";
-    let srs_file = std::fs::File::create(phone.cache_folder.path().join("srs_g1_1048577.dat")).unwrap();
-    srs_file.set_len(1_048_577 * 64).unwrap();
     let service = Service {
         scope: "signup".into(),
         dev_mode: false,
@@ -680,7 +678,6 @@ fn an_id_read_by_camera_on_android_is_proved_with_the_circuit_of_the_phones_cert
     let result = phone.prove(&request, id, Some(face_scan)).unwrap();
 
     assert_eq!(phone.circuits_proved_on_phone(), [android_circuit, "compare_age"]);
-    assert_eq!(phone.prover.set_ups.lock().unwrap().last().unwrap().1, 958_690);
     // The values `verify()` expects of the ZKPassport app, with the empty revocation tree
     assert_eq!(
         result["proofs"][0]["committedInputs"]["attested_id_android"],
