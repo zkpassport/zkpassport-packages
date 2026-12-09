@@ -38,11 +38,7 @@ import {
   getRSAInfo,
   getRSAPSSParams,
 } from "./cms/utils"
-import {
-  AddressHolderLink,
-  type AddressParameters,
-  getAddressRequestInput,
-} from "./circuits/proof-of-address"
+import { AddressHolderLink, type AddressParameters } from "./circuits/proof-of-address"
 import { type AddressLocation, getAddressLocationBytes } from "./proof-of-address/attestation"
 import { canonicalAddressBytes, encodeAddress } from "./proof-of-address/encode"
 import {
@@ -1594,8 +1590,8 @@ export async function getFacematchCircuitInputs(
  */
 /**
  * The inputs of an address circuit that come from the ID and the request: the ID's salted values
- * and commitment, the address and the request, and for a self-declared address (tier 3) its country
- * and location reading, which a document address leaves zero. The device's attestation over the
+ * and commitment, the address and whether to disclose it, and for a self-declared address (tier 3)
+ * its location reading, which a document address leaves zero. The device's attestation over the
  * address supplies the rest. The private nullifier is hidden, so the proof carries no nullifier:
  * the circuit cannot salt one, and another proof in the bundle carries it.
  */
@@ -1607,7 +1603,7 @@ export async function getAddressCircuitInputs(
   serviceScope: bigint,
   serviceSubscope: bigint,
   currentDateTimestamp: number,
-  selfDeclared?: { country: Alpha3Code; location: AddressLocation },
+  location?: AddressLocation,
 ) {
   const idData = await getIDDataInputs(passport)
   if (!idData) throw new Error("Error getting ID data inputs")
@@ -1637,9 +1633,8 @@ export async function getAddressCircuitInputs(
     service_subscope: `0x${serviceSubscope.toString(16)}`,
     address: Binary.from(addressBytes).padEnd(MAX_CANONICAL_ADDRESS_BYTES).toNumberArray(),
     address_len: addressBytes.length,
-    country: selfDeclared ? Array.from(new TextEncoder().encode(selfDeclared.country)) : [0, 0, 0],
-    location: Array.from(getAddressLocationBytes(selfDeclared?.location)),
-    request: getAddressRequestInput(query),
+    location: Array.from(getAddressLocationBytes(location)),
+    disclose: query.address?.disclose === true,
     nullifier_secret: "0x0",
   }
 }
@@ -1687,7 +1682,7 @@ export async function getChipAddressCircuitInputs(
     sod_signature: processSodSignature(passport.sod.signerInfo.signature.toNumberArray(), passport),
     dg11: rightPadArrayWithZeros(dg11, DG11_INPUT_SIZE),
     dg11_len: dg11.length,
-    request: getAddressRequestInput(query),
+    disclose: query.address?.disclose === true,
     nullifier_secret: "0x0",
   }
 }
@@ -1723,7 +1718,7 @@ export async function getAadhaarAddressCircuitInputs(
     comm_in: commIn.toHex(),
     service_scope: `0x${serviceScope.toString(16)}`,
     service_subscope: `0x${serviceSubscope.toString(16)}`,
-    request: getAddressRequestInput(query),
+    disclose: query.address?.disclose === true,
     nullifier_secret: "0x0",
   }
 }
@@ -1731,15 +1726,17 @@ export async function getAadhaarAddressCircuitInputs(
 /**
  * What a chip or Aadhaar address proof commits to, from the inputs its circuit took: the
  * document's method, the same document, no anchor for a chip and the certificate registry root
- * for an Aadhaar QR, and the address the signed bytes carry when the request discloses it. These
- * circuits take no country list.
+ * for an Aadhaar QR, and the address the signed bytes carry when the request discloses it.
  */
 export function getSignedAddressParameters(
   inputs:
-    | Pick<Awaited<ReturnType<typeof getChipAddressCircuitInputs>>, "dg11" | "dg11_len" | "request">
+    | Pick<
+        Awaited<ReturnType<typeof getChipAddressCircuitInputs>>,
+        "dg11" | "dg11_len" | "disclose"
+      >
     | Pick<
         Awaited<ReturnType<typeof getAadhaarAddressCircuitInputs>>,
-        "qr_data" | "qr_data_length" | "certificate_registry_root" | "request"
+        "qr_data" | "qr_data_length" | "certificate_registry_root" | "disclose"
       >,
 ): AddressParameters {
   const chip = "dg11" in inputs
@@ -1755,7 +1752,7 @@ export function getSignedAddressParameters(
     anchors: chip
       ? { kind: "chip" }
       : { kind: "aadhaar", certificateRegistryRoot: BigInt(inputs.certificate_registry_root) },
-    ...(inputs.request.disclose && { disclosed: encodeAddress(evidence) }),
+    ...(inputs.disclose && { disclosed: encodeAddress(evidence) }),
   }
 }
 
