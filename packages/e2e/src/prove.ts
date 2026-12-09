@@ -5,7 +5,13 @@ import {
   AsyncOrderedMT,
   extractTBS,
   formatAddressCommittedInputs,
+  getAadhaarAddressCircuitInputs,
+  getAadhaarCircuitInputs,
+  getAadhaarOuterCircuitInputs,
+  getAadhaarOuterCircuitName,
   getAgeCircuitInputs,
+  getAttestedOuterCircuitInputs,
+  getAttestedOuterCircuitName,
   getBindCircuitInputs,
   getBitSize,
   getChipAddressCircuitInputs,
@@ -32,6 +38,8 @@ import {
   getSodSignatureAlgorithmHashAlgorithm,
   getSodSignatureAlgorithmType,
   getTBSMaxLen,
+  isAadhaarPassport,
+  isChiplessPassport,
   poseidon2,
   randomBlindingFactor,
   SanctionsBuilder,
@@ -48,6 +56,12 @@ import {
   processSodSignature,
   VerificationMethod,
 } from "@zkpassport/utils"
+import {
+  getAttestedAddressStep,
+  getAttestedIdStep,
+  getFacematchStep,
+  type SelfDeclaredAddress,
+} from "./device-attestation"
 
 const SALT = BigInt("0x" + "11".repeat(31))
 
@@ -85,6 +99,10 @@ export type ProvingOverrides = {
   certificates?: PackagedCertificatesFile
   /** The circuits release to prove with instead of the test env's */
   circuitVersion?: string
+  /** An address the user typed, which the app proves instead of the ID's own */
+  selfDeclaredAddress?: SelfDeclaredAddress
+  /** A second ID whose address the app proves, matched to the face on both portraits */
+  addressDocument?: PassportViewModel
 }
 
 /** An App Attest attestation of a face match, as the facematch_ios circuit takes it */
@@ -130,24 +148,28 @@ export async function proveSubproofs({
 }): Promise<{ subproofs: ProofResult[]; queryResult: QueryResult }> {
   const unhandled = Object.keys(query).filter(
     (field) =>
-      !["age", "nationality", "document_type", "sanctions", "bind", "address"].includes(field),
+      ![
+        "age",
+        "nationality",
+        "document_type",
+        "sanctions",
+        "bind",
+        "facematch",
+        "address",
+      ].includes(field),
   )
   if (
     unhandled.length > 0 ||
     (query.age && !query.age.gte) ||
     (query.nationality && !query.nationality.disclose) ||
-    (query.document_type && !query.document_type.disclose) ||
-    (query.address && passport.address?.verificationMethod !== VerificationMethod.ICAO_CHIP)
+    (query.document_type && !query.document_type.disclose)
   ) {
     throw new Error(
-      `Only age.gte, nationality.disclose, document_type.disclose, sanctions, bind and a chip's address are handled, got ${JSON.stringify(query)}`,
+      `Only age.gte, nationality.disclose, document_type.disclose, sanctions, bind, facematch and address are handled, got ${JSON.stringify(query)}`,
     )
   }
 
-  const packagedCerts = overrides.certificates ?? (await registry.getCertificates())
   const manifest = await registry.getCircuitManifest(undefined, { version: circuitVersion })
-  const names = await getBaseCircuitNames(passport, packagedCerts.certificates)
-
   const salts = getIntegrityToDisclosureSalts(SALT)
   const disclosureArgs = [
     salts,
@@ -157,23 +179,19 @@ export async function proveSubproofs({
     Math.floor(Date.now() / 1000),
   ] as const
 
-  const steps: ProofStep[] = [
-    {
-      name: names.dsc,
-      inputs: required(await getDSCCircuitInputs(passport, SALT, packagedCerts), names.dsc),
-    },
-    {
-      name: names.idData,
-      inputs: required(await getIDDataCircuitInputs(passport, SALT, SALT), names.idData),
-    },
-    {
-      name: names.integrity,
-      inputs: required(
-        await getIntegrityCheckCircuitInputs(passport, SALT, salts),
-        names.integrity,
-      ),
-    },
-  ]
+  // A camera-read ID's attested ID proof stands in for a chip's DSC, ID data and integrity proofs
+  const getCertificates = async () => overrides.certificates ?? (await registry.getCertificates())
+  const steps: ProofStep[] = isAadhaarPassport(passport)
+    ? [
+        {
+          name: "aadhaar_id",
+          inputs: await getAadhaarCircuitInputs(passport, salts, await getCertificates()),
+        },
+      ]
+    : isChiplessPassport(passport)
+      ? [await getAttestedIdStep(passport, salts)]
+      : await getChipBaseSteps(passport, salts, await getCertificates())
+  const baseStepCount = steps.length
 
   // Committed inputs as the app's DisclosureProofService records them
   if (query.age) {
@@ -226,9 +244,32 @@ export async function proveSubproofs({
       committedInputs: { data: query.bind },
     })
   }
-  if (query.address) {
-    const answersOnlyTheAddress = steps.length === 3
-    const [salts, , scopeHash, subscopeHash, currentDate] = disclosureArgs
+  const answersWithoutNullifier = steps.length === baseStepCount
+  // Anyone with a copy of an Aadhaar QR code could prove with it, so the app always adds a strict
+  // face match to an Aadhaar's proofs
+  if (query.facematch || isAadhaarPassport(passport)) {
+    const facematchQuery = query.facematch
+      ? query
+      : { ...query, facematch: { mode: "strict" as const } }
+    steps.push(await getFacematchStep(passport, facematchQuery, ...disclosureArgs))
+  }
+  const [, , scopeHash, subscopeHash, currentDate] = disclosureArgs
+  if (query.address && (overrides.selfDeclaredAddress || overrides.addressDocument)) {
+    steps.push(
+      await getAttestedAddressStep(
+        passport,
+        query,
+        { selfDeclared: overrides.selfDeclaredAddress, addressDocument: overrides.addressDocument },
+        salts,
+        scopeHash,
+        subscopeHash,
+        currentDate,
+      ),
+    )
+  } else if (
+    query.address &&
+    passport.address?.verificationMethod === VerificationMethod.ICAO_CHIP
+  ) {
     const inputs = await getChipAddressCircuitInputs(
       passport,
       query,
@@ -245,25 +286,58 @@ export async function proveSubproofs({
       },
       committedInputsKey: evm ? "address_evm" : "address",
     })
-    // An address proof carries no nullifier, so a disclosure proof carries the bundle's, as the
-    // app adds one when only address proofs answer the request
-    if (answersOnlyTheAddress) {
-      const discloseInputs = required(
-        await getDiscloseCircuitInputs(passport, query, ...disclosureArgs),
-        "disclose_bytes",
-      )
-      const dg1 = discloseInputs.salted_dg1.value as number[]
-      steps.push({
-        name: getDisclosureCircuitName("disclose_bytes", { evm }),
-        inputs: discloseInputs,
-        committedInputs: {
-          disclosedBytes: dg1
-            .slice(5)
-            .map((byte, index) => byte * discloseInputs.disclose_mask[index]),
-          discloseMask: discloseInputs.disclose_mask,
-        },
-      })
-    }
+  } else if (
+    query.address &&
+    passport.address?.verificationMethod === VerificationMethod.UIDAI_AADHAAR
+  ) {
+    const inputs = await getAadhaarAddressCircuitInputs(
+      passport,
+      query,
+      salts,
+      await getCertificates(),
+      scopeHash,
+      subscopeHash,
+      currentDate,
+    )
+    steps.push({
+      name: evm ? "address_aadhaar_evm" : "address_aadhaar",
+      inputs,
+      committedInputs: {
+        bytes: Array.from(formatAddressCommittedInputs(getSignedAddressParameters(inputs))),
+      },
+      committedInputsKey: evm ? "address_evm" : "address",
+    })
+  } else if (query.address) {
+    steps.push(
+      await getAttestedAddressStep(
+        passport,
+        query,
+        {},
+        salts,
+        scopeHash,
+        subscopeHash,
+        currentDate,
+      ),
+    )
+  }
+  // Face match and address proofs carry no nullifier, so a disclosure proof carries the
+  // bundle's, as the app adds one when only those answer the request
+  if (answersWithoutNullifier && (query.facematch || query.address)) {
+    const discloseInputs = required(
+      await getDiscloseCircuitInputs(passport, query, ...disclosureArgs),
+      "disclose_bytes",
+    )
+    const dg1 = discloseInputs.salted_dg1.value as number[]
+    steps.push({
+      name: getDisclosureCircuitName("disclose_bytes", { evm }),
+      inputs: discloseInputs,
+      committedInputs: {
+        disclosedBytes: dg1
+          .slice(5)
+          .map((byte, index) => byte * discloseInputs.disclose_mask[index]),
+        discloseMask: discloseInputs.disclose_mask,
+      },
+    })
   }
 
   let prover: Prover | undefined
@@ -289,7 +363,7 @@ export async function proveSubproofs({
     await prover?.destroy()
   }
 
-  return { subproofs, queryResult: getQueryResult(passport, query) }
+  return { subproofs, queryResult: getQueryResult(passport, query, overrides) }
 }
 
 /**
@@ -315,11 +389,30 @@ export async function proveOuterProof({
     const circuit = await registry.getPackagedCircuit(subproof.name as string, manifest)
     outerCircuitProofs.push(await getOuterCircuitProof(subproof, circuit, manifest))
   }
-  const [dsc, idData, integrity, ...disclosures] = outerCircuitProofs
-  const inputs = getOuterCircuitInputs(dsc, idData, integrity, disclosures, manifest.root)
+  // A camera-read ID's or an Aadhaar's outer circuit takes its one base proof in place of the
+  // chip's three
+  const attested = subproofs[0].name?.startsWith("attested_id")
+  const aadhaar = subproofs[0].name === "aadhaar_id"
+  const [dsc, idData, integrity] = outerCircuitProofs
+  const disclosures = outerCircuitProofs.slice(attested || aadhaar ? 1 : 3)
+  const inputs = attested
+    ? getAttestedOuterCircuitInputs(
+        dsc,
+        disclosures,
+        manifest.root,
+        // An attested ID uses no certificate, but the verifier checks this root as for a chip ID
+        await registry.getLatestCertificateRoot(),
+      )
+    : aadhaar
+      ? getAadhaarOuterCircuitInputs(dsc, disclosures, manifest.root)
+      : getOuterCircuitInputs(dsc, idData, integrity, disclosures, manifest.root)
 
   const circuit = await registry.getPackagedCircuit(
-    getOuterCircuitName(disclosures.length, { evm }),
+    attested
+      ? getAttestedOuterCircuitName(disclosures.length, { evm })
+      : aadhaar
+        ? getAadhaarOuterCircuitName(disclosures.length, { evm })
+        : getOuterCircuitName(disclosures.length, { evm }),
     manifest,
     // The JS vkey hash of the EVM outer circuits doesn't match their packaged one, so the SDK and
     // the app load them unvalidated too
@@ -572,7 +665,11 @@ function required<T extends object>(inputs: T | null | undefined, circuitName: s
 }
 
 /** What the app's getPassportFieldsFromQuery() reports for a query this headless app proves */
-function getQueryResult(passport: PassportViewModel, query: Query): QueryResult {
+function getQueryResult(
+  passport: PassportViewModel,
+  query: Query,
+  { selfDeclaredAddress, addressDocument }: ProvingOverrides = {},
+): QueryResult {
   const result: Record<string, unknown> = {}
   if (query.age) {
     result.age = { gte: { expected: query.age.gte as number, result: true } }
@@ -601,12 +698,21 @@ function getQueryResult(passport: PassportViewModel, query: Query): QueryResult 
   if (query.bind) {
     result.bind = query.bind
   }
+  if (query.facematch) {
+    result.facematch = { mode: query.facematch.mode ?? "regular", passed: true }
+  }
   if (query.address) {
+    const address = selfDeclaredAddress?.address ?? (addressDocument ?? passport).address!.address
     result.address = {
-      ...(query.address.disclose && { disclose: { result: passport.address!.address.text } }),
-      verificationMethod: VerificationMethod.ICAO_CHIP,
-      source: "document",
-      holderLink: "same_document",
+      ...(query.address.disclose && { disclose: { result: address.text } }),
+      verificationMethod: selfDeclaredAddress
+        ? VerificationMethod.SELF_DECLARED_IOS
+        : addressDocument || isChiplessPassport(passport)
+          ? VerificationMethod.ATTESTED_CAPTURE_IOS
+          : passport.address!.verificationMethod,
+      source: selfDeclaredAddress ? "self_declared" : "document",
+      holderLink: addressDocument ? "face_match" : "same_document",
+      ...(selfDeclaredAddress && { location: selfDeclaredAddress.location }),
     }
   }
   return result as QueryResult
@@ -640,6 +746,32 @@ function getChipAddressCircuitName(passport: PassportViewModel, { evm }: { evm: 
     passport,
   ).length
   return `address_chip_dg_${dgHash}_sig_${signatureBytes}${evm ? "_evm" : ""}`
+}
+
+/** A chip's DSC, ID data and integrity proofs */
+async function getChipBaseSteps(
+  passport: PassportViewModel,
+  salts: ReturnType<typeof getIntegrityToDisclosureSalts>,
+  packagedCerts: PackagedCertificatesFile,
+): Promise<ProofStep[]> {
+  const names = await getBaseCircuitNames(passport, packagedCerts.certificates)
+  return [
+    {
+      name: names.dsc,
+      inputs: required(await getDSCCircuitInputs(passport, SALT, packagedCerts), names.dsc),
+    },
+    {
+      name: names.idData,
+      inputs: required(await getIDDataCircuitInputs(passport, SALT, SALT), names.idData),
+    },
+    {
+      name: names.integrity,
+      inputs: required(
+        await getIntegrityCheckCircuitInputs(passport, SALT, salts),
+        names.integrity,
+      ),
+    },
+  ]
 }
 
 /**

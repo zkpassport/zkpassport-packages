@@ -37,6 +37,7 @@ const CIRCUIT_VERSION = process.env.CIRCUIT_VERSION || "0.23.0"
 const DOMAIN = "localhost"
 
 type RequestOptions = Parameters<ZKPassport["request"]>[0]
+type VerifyOptions = Parameters<ZKPassport["verify"]>[0]
 
 export type TestEnv = {
   /** The fork of Sepolia the tests run on */
@@ -58,7 +59,10 @@ export type TestEnv = {
     query: (query: QueryBuilder) => QueryBuilder
     mode?: ProofMode
     overrides?: ProvingOverrides
-    request?: Pick<RequestOptions, "scope" | "allowedAddressVerificationMethods">
+    request?: Pick<
+      RequestOptions,
+      "scope" | "allowedVerificationMethods" | "allowedAddressVerificationMethods"
+    >
   }) => Promise<HeadlessApp>
   /** The parameters a contract passes to the RootVerifier for a dev-mode outer EVM proof */
   getSolidityVerifierParameters: (options: {
@@ -66,13 +70,17 @@ export type TestEnv = {
     scope?: string
   }) => ReturnType<ZKPassport["getSolidityVerifierParameters"]>
   /** verify() in dev mode with the local verifier, reading the fork's registries */
-  verify: (options: {
-    proofs: ProofResult[]
-    queryResult: QueryResult
-    originalQuery: Query
-    /** The circuit manifest the circuits CDN serves verify(), whichever manifest it asks for */
-    circuitManifest?: CircuitManifest
-  }) => Promise<VerificationResult>
+  verify: (
+    options: {
+      proofs: ProofResult[]
+      queryResult: QueryResult
+      originalQuery: Query
+      /** The circuit manifest the circuits CDN serves verify(), whichever manifest it asks for */
+      circuitManifest?: CircuitManifest
+      /** Accept the device attestations the headless app makes with the test roots, by default */
+      acceptTestAttestations?: boolean
+    } & Pick<VerifyOptions, "allowedVerificationMethods" | "allowedAddressVerificationMethods">,
+  ) => Promise<VerificationResult>
   /** Stop everything, including the bridges of every headless app it ran */
   stop: () => Promise<void>
 }
@@ -132,7 +140,15 @@ export async function startTestEnv(): Promise<TestEnv> {
     },
     getSolidityVerifierParameters: ({ proof, scope }) =>
       zkPassport.getSolidityVerifierParameters({ proof, scope, devMode: true }),
-    verify: async ({ proofs, queryResult, originalQuery, circuitManifest }) => {
+    verify: async ({
+      proofs,
+      queryResult,
+      originalQuery,
+      circuitManifest,
+      acceptTestAttestations = true,
+      allowedVerificationMethods,
+      allowedAddressVerificationMethods,
+    }) => {
       manifestOverride = circuitManifest
 
       try {
@@ -143,6 +159,9 @@ export async function startTestEnv(): Promise<TestEnv> {
           devMode: true,
           verifierMode: "local",
           config: { rpcUrl: fork.rpcUrl },
+          acceptTestAttestations,
+          allowedVerificationMethods,
+          allowedAddressVerificationMethods,
         })
       } finally {
         manifestOverride = undefined
