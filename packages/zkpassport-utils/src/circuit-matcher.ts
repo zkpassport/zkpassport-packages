@@ -37,6 +37,8 @@ import {
   getRSAInfo,
   getRSAPSSParams,
 } from "./cms/utils"
+import { canonicalAddressBytes } from "./proof-of-address/encode"
+import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./proof-of-address/types"
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
 import { countryCodeAlpha2ToAlpha3, normalizeCountryCode } from "./country/country"
 import { computeMerkleProof } from "./merkle-tree"
@@ -1578,6 +1580,55 @@ export async function getFacematchCircuitInputs(
  * Generate circuit inputs for the oprf_auth circuit.
  * This circuit proves the blinded OPRF query was derived from the committed DG2 hash.
  */
+/**
+ * The inputs of an address circuit that come from the ID and the request, for a document address
+ * (tier 2): the ID's salted values and commitment, the address and the request. The device's
+ * attestation over the address supplies the rest. The private nullifier is hidden, so the proof
+ * carries no nullifier: the circuit cannot salt one, and another proof in the bundle carries it.
+ */
+export async function getAddressCircuitInputs(
+  passport: PassportViewModel,
+  query: Query,
+  salts: IntegrityToDisclosureSalts,
+  address: CanonicalAddress,
+  serviceScope: bigint,
+  serviceSubscope: bigint,
+  currentDateTimestamp: number,
+) {
+  const idData = await getIDDataInputs(passport)
+  if (!idData) throw new Error("Error getting ID data inputs")
+  const privateNullifier = await getPrivateNullifier(passport, idData)
+  const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
+    salts,
+    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
+    passport.passportExpiry,
+    idData.dg2_hash_normalized,
+    idData.dg2_hash_type,
+    privateNullifier.toBigInt(),
+  )
+  const addressBytes = canonicalAddressBytes(address)
+
+  return {
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      true,
+    )),
+    current_date: currentDateTimestamp,
+    comm_in: commIn.toHex(),
+    service_scope: `0x${serviceScope.toString(16)}`,
+    service_subscope: `0x${serviceSubscope.toString(16)}`,
+    address: Binary.from(addressBytes).padEnd(MAX_CANONICAL_ADDRESS_BYTES).toNumberArray(),
+    address_len: addressBytes.length,
+    location: new Array(21).fill(0),
+    disclose: query.address?.disclose === true,
+    nullifier_secret: "0x0",
+  }
+}
+
 export async function getOprfAuthCircuitInputs(
   passport: PassportViewModel,
   salts: IntegrityToDisclosureSalts,
@@ -1597,7 +1648,14 @@ export async function getOprfAuthCircuitInputs(
 
   return {
     inputs: {
-      ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+      ...(await getSaltedValuesForDisclosureCircuit(
+        passport,
+        idData,
+        privateNullifier,
+        salts,
+        false,
+        true,
+      )),
       comm_in: commIn.toHex(),
       beta: `0x${beta.toString(16)}`,
     },

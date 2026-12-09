@@ -14,6 +14,7 @@ import {
   VerificationMethod,
   VerificationTier,
 } from "../types/verification-method"
+import type { Query } from "../types"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
 /**
