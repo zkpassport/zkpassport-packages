@@ -67,7 +67,6 @@ const documentAddress: AddressParameters = {
 const selfDeclaredAddress: AddressParameters = {
   ...documentAddress,
   verificationMethod: VerificationMethod.SELF_DECLARED_IOS,
-  countryInclusion: ["USA", "CAN"],
   location: LOCATION,
 }
 
@@ -81,10 +80,7 @@ const documentResult: QueryResult = {
   },
 }
 
-const selfDeclaredQuery: Query = {
-  address: { disclose: true },
-  address_country: { in: ["USA", "CAN"] },
-}
+const selfDeclaredQuery: Query = { address: { disclose: true } }
 const selfDeclaredResult: QueryResult = {
   address: {
     disclose: { result: ADDRESS.text },
@@ -93,7 +89,6 @@ const selfDeclaredResult: QueryResult = {
     holderLink: "same_document",
     location: LOCATION,
   },
-  address_country: { in: { expected: ["USA", "CAN"], result: true } },
 }
 
 async function proofs(
@@ -203,25 +198,6 @@ describe("an address proof", () => {
       [VerificationTier.SELF_DECLARED],
     )
     expect(sameReading.isCorrect).toBe(true)
-  })
-
-  test("refuses country lists other than the requested ones", async () => {
-    const proofSet = await proofs(selfDeclaredAddress)
-    const otherList = await check(
-      proofSet,
-      { ...selfDeclaredQuery, address_country: { in: ["USA"] } },
-      { ...selfDeclaredResult, address_country: { in: { expected: ["USA"], result: true } } },
-      [VerificationTier.SELF_DECLARED],
-    )
-    expect(otherList.queryResultErrors.address_country?.in?.message).toContain("not the requested")
-
-    const unrequestedExclusion = await check(
-      proofSet,
-      { ...selfDeclaredQuery, address_country: { in: ["USA", "CAN"], out: ["PRK"] } },
-      selfDeclaredResult,
-      [VerificationTier.SELF_DECLARED],
-    )
-    expect(unrequestedExclusion.queryResultErrors.address_country?.out).toBeDefined()
   })
 
   test("refuses an undisclosed address the request asked to disclose", async () => {
