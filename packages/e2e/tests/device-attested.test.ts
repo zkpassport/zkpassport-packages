@@ -31,7 +31,6 @@ const CHIP_BASE = [
 
 const TYPED_ADDRESS = {
   address: encodeAddress({ source: "typed", lines: ["RUE DE RIVOLI 1", "75001 PARIS"] }),
-  country: "FRA" as const,
   location: {
     latitude: 48.86,
     longitude: 2.34,

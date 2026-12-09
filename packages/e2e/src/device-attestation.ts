@@ -1,7 +1,6 @@
 import {
   ADDRESS_CLIENT_DATA_MAX_LEN,
   type AddressLocation,
-  type AddressStatement,
   type AttestedDigest,
   type CanonicalAddress,
   encodeAddressClientData,
@@ -34,12 +33,9 @@ import {
   VerificationTier,
 } from "@zkpassport/utils"
 
-type Alpha3Code = Extract<AddressStatement, { country: unknown }>["country"]
-
-/** An address the user typed, with the country they picked and the location reading the app adds */
+/** An address the user typed, with the location reading the app adds */
 export type SelfDeclaredAddress = {
   address: CanonicalAddress
-  country: Alpha3Code
   location: AddressLocation
 }
 
@@ -193,9 +189,6 @@ export async function getAttestedAddressStep(
   subscopeHash: bigint,
   currentDate: number,
 ): Promise<AttestedProofStep> {
-  if (query.address_country) {
-    throw new Error("The headless app proves attested addresses without country lists")
-  }
   const address = selfDeclared?.address ?? (addressDocument ?? passport).address?.address
   if (!address) {
     throw new Error("The ID has no address")
@@ -208,7 +201,6 @@ export async function getAttestedAddressStep(
           tier: VerificationTier.SELF_DECLARED,
           address,
           identityDg1,
-          country: selfDeclared.country,
           location: selfDeclared.location,
         }
       : { tier: VerificationTier.DEVICE_ATTESTED, address, identityDg1 },
@@ -246,7 +238,7 @@ export async function getAttestedAddressStep(
         scopeHash,
         subscopeHash,
         currentDate,
-        selfDeclared && { country: selfDeclared.country, location: selfDeclared.location },
+        selfDeclared?.location,
       )),
       ...attestation.inputs,
     },
