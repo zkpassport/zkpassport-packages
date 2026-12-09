@@ -28,27 +28,6 @@ export function normalizeCountry(country: CountryName | Alpha3Code) {
   return normalizedCountry as Alpha3Code | "ZKR"
 }
 
-/** The fields a country list can apply to: the ID's, or a self-declared address's country */
-export type CountryListKey = "nationality" | "issuing_country" | "address_country"
-
-export function countryListCompare(
-  fnName: "in" | "out",
-  key: CountryListKey,
-  countries: (CountryName | Alpha3Code)[],
-  requestId: string,
-  requestIdToConfig: Record<string, Query>,
-) {
-  const value = countries.map((country) => normalizeCountry(country)) as Alpha3Code[]
-  if (key === "address_country") {
-    requestIdToConfig[requestId].address_country = {
-      ...requestIdToConfig[requestId].address_country,
-      [fnName]: value,
-    }
-  } else {
-    generalCompare(fnName, key, value, requestId, requestIdToConfig)
-  }
-}
-
 export function discloseCompare(
   key: DisclosableIDCredential | "address",
   requestId: string,
@@ -158,14 +137,16 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
       rangeCompare(key, [start, end], topic, config)
       return builder as unknown as QueryBuilder
     },
-    in: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => {
+    in: <T extends "nationality" | "issuing_country">(key: T, value: IDCredentialValue<T>[]) => {
       assertNotPolicyLocked("in")
-      countryListCompare("in", key, value, topic, config)
+      value = value.map((v) => normalizeCountry(v as CountryName)) as IDCredentialValue<T>[]
+      generalCompare("in", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
-    out: (key: CountryListKey, value: (CountryName | Alpha3Code)[]) => {
+    out: <T extends "nationality" | "issuing_country">(key: T, value: IDCredentialValue<T>[]) => {
       assertNotPolicyLocked("out")
-      countryListCompare("out", key, value, topic, config)
+      value = value.map((v) => normalizeCountry(v as CountryName)) as IDCredentialValue<T>[]
+      generalCompare("out", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
     disclose: (key: DisclosableIDCredential | "address") => {
