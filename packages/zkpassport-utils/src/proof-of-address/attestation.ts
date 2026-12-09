@@ -10,7 +10,6 @@ import {
   OctetString,
 } from "@peculiar/asn1-schema"
 import { AlgorithmIdentifier } from "@peculiar/asn1-x509"
-import type { Alpha3Code } from "i18n-iso-countries"
 import { DG1_INPUT_LENGTH, padDg1 } from "../circuits/dg1"
 import { canonicalAddressBytes } from "./encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./types"
@@ -27,9 +26,8 @@ export type AddressLocation = {
 
 /**
  * What the device attests about an address, at the tier it can prove: a document it read
- * (device-attested) or an address the user declared. A self-declared address carries what a
- * document would vouch for: the country the user picked and one location reading taken when the
- * proof was made. A document address carries neither.
+ * (device-attested) or an address the user declared. A self-declared address carries one location
+ * reading taken when the proof was made. A document address carries none.
  */
 export type AddressStatement = {
   address: CanonicalAddress
@@ -37,7 +35,7 @@ export type AddressStatement = {
   identityDg1: Uint8Array
 } & (
   | { tier: VerificationTier.DEVICE_ATTESTED }
-  | { tier: VerificationTier.SELF_DECLARED; country: Alpha3Code; location: AddressLocation }
+  | { tier: VerificationTier.SELF_DECLARED; location: AddressLocation }
 )
 
 export type AttestedDigest = {
@@ -50,15 +48,15 @@ export type SecondDocumentMatch = {
   portraitHash: AttestedDigest
 }
 
-export const ADDRESS_STATEMENT_LENGTH = 2 + MAX_CANONICAL_ADDRESS_BYTES + 3 + DG1_INPUT_LENGTH + 21
+export const ADDRESS_STATEMENT_LENGTH = 2 + MAX_CANONICAL_ADDRESS_BYTES + DG1_INPUT_LENGTH + 21
 
 /** The longest address client data: a 64-byte app version and two SHA-512 digests */
 export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
 
 /**
  * The bytes the address digest covers, in a fixed layout: the address length (2), its canonical
- * bytes zero-padded to 256, the country (3, zeros unless self-declared), the identity's padded DG1 (95) and
- * the location reading (21, zeros unless self-declared).
+ * bytes zero-padded to 256, the identity's padded DG1 (95) and the location reading (21, zeros unless
+ * self-declared).
  */
 export function getAddressStatementBytes(statement: AddressStatement): Uint8Array {
   const address = canonicalAddressBytes(statement.address)
@@ -68,11 +66,6 @@ export function getAddressStatementBytes(statement: AddressStatement): Uint8Arra
   view.setUint16(0, address.length)
   bytes.set(address, 2)
   let offset = 2 + MAX_CANONICAL_ADDRESS_BYTES
-
-  if (statement.tier === VerificationTier.SELF_DECLARED) {
-    bytes.set(alpha3Bytes(statement.country), offset)
-  }
-  offset += 3
 
   bytes.set(padDg1(statement.identityDg1), offset)
   offset += DG1_INPUT_LENGTH
@@ -183,13 +176,6 @@ function toMicroDegrees(degrees: number, limit: number): number {
     throw new Error(`Coordinate out of range: ${degrees}`)
   }
   return Math.round(degrees * 1e5)
-}
-
-function alpha3Bytes(country: Alpha3Code): Uint8Array {
-  if (!/^[A-Z]{3}$/.test(country)) {
-    throw new Error(`Not an alpha-3 country code: ${country}`)
-  }
-  return new TextEncoder().encode(country)
 }
 
 /**
