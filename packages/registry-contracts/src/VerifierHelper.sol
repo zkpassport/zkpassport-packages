@@ -12,11 +12,21 @@ pragma solidity ^0.8.30;
 import {RootRegistry} from "./RootRegistry.sol";
 import {DateUtils} from "./lib/DateUtils.sol";
 import {StringUtils} from "./lib/StringUtils.sol";
-import {InputsExtractor} from "./lib/InputsExtractor.sol";
+import {InputsExtractor, AddressInputs} from "./lib/InputsExtractor.sol";
 import {SECONDS_BETWEEN_1900_AND_1970, PublicInput, AppAttest, RegistryID} from "./lib/Constants.sol";
-import {VerificationMethods} from "./lib/VerificationMethods.sol";
-import {AttestationRevocation} from "./lib/AttestedId.sol";
-import {ProofType, DisclosedData, BoundData, FaceMatchMode, Environment, OS, NullifierType} from "./lib/Types.sol";
+import {VerificationMethods, VerificationMethod, VerificationTier} from "./lib/VerificationMethods.sol";
+import {AttestationRevocation, FaceMatch} from "./lib/AttestedId.sol";
+import {
+    ProofType,
+    DisclosedData,
+    BoundData,
+    FaceMatchMode,
+    Environment,
+    OS,
+    NullifierType,
+    AddressHolderLink,
+    AddressLocation
+} from "./lib/Types.sol";
 
 contract VerifierHelper {
     RootRegistry public immutable rootRegistry;
@@ -458,6 +468,149 @@ contract VerifierHelper {
                 && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
         if (!isAndroid || (os != OS.ANDROID && os != OS.ANY)) return false;
         return AttestationRevocation.isRootAccepted(rootRegistry, revocationRoot, block.timestamp);
+    }
+
+    /**
+     * @notice Gets the address the proof discloses, once its evidence checks out (see getAddressVerificationMethod)
+     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
+     * @param committedInputs The committed inputs
+     * @return The address, its lines joined by "\n"
+     */
+    function getAddress(uint256 timestamp, bytes calldata committedInputs) external view returns (string memory) {
+        AddressInputs memory inputs = _getCheckedAddressInputs(timestamp, committedInputs);
+        require(inputs.isDisclosed, "Address not disclosed");
+        return inputs.text;
+    }
+
+    /**
+     * @notice Gets how the address was obtained, once its evidence checks out: a chip's (100) needs
+     *         nothing more, an Aadhaar QR's (101) certificate registry root must be valid, and a device
+     *         attestation (200-399) must be the ZKPassport app's in production, with an accepted
+     *         revocation root on Android
+     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
+     * @param committedInputs The committed inputs
+     * @return The address's verification method, see lib/VerificationMethods.sol
+     */
+    function getAddressVerificationMethod(uint256 timestamp, bytes calldata committedInputs)
+        public
+        view
+        returns (uint256)
+    {
+        return _getCheckedAddressInputs(timestamp, committedInputs).verificationMethod;
+    }
+
+    /**
+     * @notice Gets how the address is tied to the ID that proves identity, once its evidence checks out
+     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
+     * @param committedInputs The committed inputs
+     * @return The same document, or another one linked by a strict face match against both portraits
+     */
+    function getAddressHolderLink(uint256 timestamp, bytes calldata committedInputs)
+        external
+        view
+        returns (AddressHolderLink)
+    {
+        return _getCheckedAddressInputs(timestamp, committedInputs).holderLink;
+    }
+
+    /**
+     * @notice Whether the address's verification method is in a list of accepted ones
+     * @param allowedVerificationMethods Exact schemes and/or whole tiers, as isVerificationMethodAllowed
+     *        takes them, plus tier 3 for an address the user entered. Empty means tier 1 only.
+     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
+     * @param committedInputs The committed inputs
+     * @return True if accepted, false otherwise
+     */
+    function isAddressVerificationMethodAllowed(
+        uint256[] memory allowedVerificationMethods,
+        uint256 timestamp,
+        bytes calldata committedInputs
+    ) public view returns (bool) {
+        return VerificationMethods.isAddressAllowed(
+            getAddressVerificationMethod(timestamp, committedInputs), allowedVerificationMethods
+        );
+    }
+
+    /**
+     * @notice Reverts unless the address's verification method is accepted, see isAddressVerificationMethodAllowed
+     */
+    function enforceAddressVerificationMethod(
+        uint256[] memory allowedVerificationMethods,
+        uint256 timestamp,
+        bytes calldata committedInputs
+    ) external view {
+        require(
+            isAddressVerificationMethodAllowed(allowedVerificationMethods, timestamp, committedInputs),
+            "Address verification method not allowed"
+        );
+    }
+
+    /**
+     * @notice Gets the approximate location an address the user entered (tier 3) carries
+     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
+     * @param committedInputs The committed inputs
+     * @return The location reading taken when the proof was made
+     */
+    function getAddressLocation(uint256 timestamp, bytes calldata committedInputs)
+        external
+        view
+        returns (AddressLocation memory)
+    {
+        AddressInputs memory inputs = _getCheckedAddressInputs(timestamp, committedInputs);
+        require(inputs.hasLocation, "Address has no location");
+        return inputs.location;
+    }
+
+    // The address inputs, once the evidence behind them checks out for their verification method
+    function _getCheckedAddressInputs(uint256 timestamp, bytes calldata committedInputs)
+        private
+        view
+        returns (AddressInputs memory inputs)
+    {
+        inputs = InputsExtractor.getAddressInputs(committedInputs);
+        uint256 method = inputs.verificationMethod;
+        uint256 tier = VerificationMethods.addressTierOf(method);
+        bool hasNoAttestation = inputs.environment == Environment.DEVELOPMENT && inputs.appIdHash == 0
+            && inputs.integrityPublicKeyHash == 0 && inputs.revocationRoot == 0;
+
+        if (method == VerificationMethod.ICAO_CHIP) {
+            require(hasNoAttestation && inputs.anchor == 0, "Invalid chip address anchors");
+        } else if (method == VerificationMethod.UIDAI_AADHAAR) {
+            require(
+                hasNoAttestation && rootRegistry.isRootValid(RegistryID.CERTIFICATE, inputs.anchor, timestamp),
+                "Invalid Aadhaar address certificate root"
+            );
+        } else if (tier == VerificationTier.DEVICE_ATTESTED || tier == VerificationTier.SELF_DECLARED) {
+            _checkAddressAttestation(method, inputs, timestamp);
+        } else {
+            revert("Address verification method not supported");
+        }
+
+        require(
+            inputs.holderLink == AddressHolderLink.SAME_DOCUMENT || tier != VerificationTier.GOVERNMENT_SIGNED,
+            "Invalid address holder link"
+        );
+        require(inputs.hasLocation == (tier == VerificationTier.SELF_DECLARED), "Invalid address location");
+    }
+
+    // A device attestation must be the ZKPassport app's in production, on the platform the method names
+    function _checkAddressAttestation(uint256 method, AddressInputs memory inputs, uint256 timestamp) private view {
+        require(
+            FaceMatch.isGenuine(inputs.anchor, inputs.environment, inputs.appIdHash, inputs.integrityPublicKeyHash),
+            "Invalid address attestation"
+        );
+        bool isIos = inputs.anchor == AppAttest.APPLE_ROOT_KEY_HASH;
+        bool isIosMethod =
+            method == VerificationMethod.ATTESTED_CAPTURE_IOS || method == VerificationMethod.SELF_DECLARED_IOS;
+        bool isAndroidMethod =
+            method == VerificationMethod.ATTESTED_CAPTURE_ANDROID || method == VerificationMethod.SELF_DECLARED_ANDROID;
+        require(isIos ? isIosMethod : isAndroidMethod, "Address verification method not supported");
+        require(
+            isIos
+                ? inputs.revocationRoot == 0
+                : AttestationRevocation.isRootAccepted(rootRegistry, inputs.revocationRoot, timestamp),
+            "Invalid address attestation revocation root"
+        );
     }
 
     /**

@@ -62,6 +62,7 @@ describe.skipIf(!localCircuitsHave(ADDRESS_CIRCUIT))(
         ],
       },
       { mode: "compressed", proofs: ["outer_count_5"] },
+      { mode: "compressed-evm", proofs: ["outer_evm_count_5"] },
     ]
 
     for (const { mode, proofs: expectedProofs } of modes) {

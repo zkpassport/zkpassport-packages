@@ -81,4 +81,33 @@ library VerificationMethods {
         }
         return false;
     }
+
+    /// @notice The tier of an address's verification method, by explicit range; tier 3 included
+    function addressTierOf(uint256 scheme) internal pure returns (uint256) {
+        if (scheme >= 300 && scheme < 400) return VerificationTier.SELF_DECLARED;
+        return tierOf(scheme);
+    }
+
+    /**
+     * @notice Whether a list of accepted address verification methods includes a scheme, as isAllowed
+     *         reads an ID's list, with tier 3 (an address the user entered) as one more tier
+     */
+    function isAddressAllowed(uint256 scheme, uint256[] memory allowedVerificationMethods)
+        internal
+        pure
+        returns (bool)
+    {
+        uint256 tier = addressTierOf(scheme);
+        if (allowedVerificationMethods.length == 0) {
+            return tier == VerificationTier.GOVERNMENT_SIGNED;
+        }
+        for (uint256 i = 0; i < allowedVerificationMethods.length; i++) {
+            uint256 entry = allowedVerificationMethods[i];
+            bool isAddressTier = isTier(entry) || entry == VerificationTier.SELF_DECLARED;
+            if (entry == scheme || (isAddressTier && entry == tier)) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

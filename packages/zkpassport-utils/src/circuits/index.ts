@@ -294,6 +294,10 @@ export function getCommittedInputCount(
       return getFacematchCommittedInputLength(commitsRevocationRoot).standard + typeAndLengthSize
     case "facematch_evm":
       return getFacematchCommittedInputLength(commitsRevocationRoot).evm + typeAndLengthSize
+    case "address":
+      return ProofTypeLength[ProofType.ADDRESS].standard + typeAndLengthSize
+    case "address_evm":
+      return ProofTypeLength[ProofType.ADDRESS].evm + typeAndLengthSize
     default:
       throw new Error(`Unknown circuit name: ${circuitName}`)
   }
