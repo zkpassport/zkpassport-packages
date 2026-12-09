@@ -37,7 +37,6 @@ import {
   getRSAInfo,
   getRSAPSSParams,
 } from "./cms/utils"
-import { getAddressRequestInput } from "./circuits/proof-of-address"
 import { canonicalAddressBytes } from "./proof-of-address/encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./proof-of-address/types"
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
@@ -1624,9 +1623,8 @@ export async function getAddressCircuitInputs(
     service_subscope: `0x${serviceSubscope.toString(16)}`,
     address: Binary.from(addressBytes).padEnd(MAX_CANONICAL_ADDRESS_BYTES).toNumberArray(),
     address_len: addressBytes.length,
-    country: [0, 0, 0],
     location: new Array(21).fill(0),
-    request: getAddressRequestInput(query),
+    disclose: query.address?.disclose === true,
     nullifier_secret: "0x0",
   }
 }
