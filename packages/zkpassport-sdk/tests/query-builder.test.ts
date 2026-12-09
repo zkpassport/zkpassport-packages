@@ -967,18 +967,12 @@ describe("Address requests", () => {
   const decode = (url: string, param: "c" | "s") =>
     JSON.parse(Buffer.from(new URL(url).searchParams.get(param)!, "base64").toString())
 
-  test("asks for the address and its country lists with the nationality verbs", async () => {
+  test("asks for the address with the disclose verb", async () => {
     const qb = await addressRequest({
       allowedAddressVerificationMethods: [VerificationTier.SELF_DECLARED],
     })
-    const result = qb
-      .disclose("address")
-      .in("address_country", ["United States", "CAN"])
-      .out("address_country", ["PRK"])
-      .done()
-    expect(decode(result.url, "c")).toEqual({
+    expect(decode(qb.disclose("address").done().url, "c")).toEqual({
       address: { disclose: true },
-      address_country: { in: ["USA", "CAN"], out: ["PRK"] },
     })
   })
 
@@ -998,32 +992,5 @@ describe("Address requests", () => {
     await expect(
       addressRequest({ allowedAddressVerificationMethods: [7 as AllowedVerificationMethod] }),
     ).rejects.toThrow("Unknown verification tier or scheme")
-  })
-
-  test("needs tier 3 accepted for a country list, falling back to the ID's methods", async () => {
-    const documentsOnly = await addressRequest({
-      allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],
-    })
-    expect(() => documentsOnly.in("address_country", ["FRA"]).done()).toThrow(
-      "An address_country list needs a self-declared address",
-    )
-
-    const byDefault = await addressRequest({})
-    expect(() => byDefault.out("address_country", ["PRK"]).done()).toThrow(
-      "An address_country list needs a self-declared address",
-    )
-
-    const fromIdList = await addressRequest({
-      allowedVerificationMethods: [
-        VerificationTier.GOVERNMENT_SIGNED,
-        VerificationTier.SELF_DECLARED,
-      ],
-    })
-    expect(() => fromIdList.out("address_country", ["PRK"]).done()).not.toThrow()
-
-    const byMethod = await addressRequest({
-      allowedAddressVerificationMethods: [VerificationMethod.SELF_DECLARED_ANDROID],
-    })
-    expect(() => byMethod.in("address_country", ["FRA"]).done()).not.toThrow()
   })
 })

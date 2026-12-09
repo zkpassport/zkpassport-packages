@@ -287,12 +287,6 @@ export type AddressConfig = {
   disclose?: boolean
 }
 
-/** The country lists a self-declared address's country must be in, or not in */
-export type AddressCountryConfig = {
-  in?: Alpha3Code[]
-  out?: Alpha3Code[]
-}
-
 export type Query = {
   [key in IDCredential]?: IDCredentialConfig
 } & {
@@ -300,7 +294,6 @@ export type Query = {
   sanctions?: SanctionsConfig
   facematch?: FacematchConfig
   address?: AddressConfig
-  address_country?: AddressCountryConfig
   policy?: string
 }
 
@@ -315,11 +308,6 @@ export type AddressResult = {
   location?: AddressLocation
 }
 
-export type AddressCountryResult = {
-  in?: { expected: Alpha3Code[]; result: boolean }
-  out?: { expected: Alpha3Code[]; result: boolean }
-}
-
 export type QueryResult = {
   [key in IDCredential]?: QueryResultValue<key>
 } & {
@@ -327,7 +315,6 @@ export type QueryResult = {
   sanctions?: SanctionsResult
   facematch?: FacematchResult
   address?: AddressResult
-  address_country?: AddressCountryResult
 }
 
 export type AgeCommittedInputs = {
