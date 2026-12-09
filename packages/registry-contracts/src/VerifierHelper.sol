@@ -546,38 +546,6 @@ contract VerifierHelper {
     }
 
     /**
-     * @notice Checks if the address's country is in the list of countries
-     * @param countryList The list of countries (needs to match exactly the list of countries in the proof)
-     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
-     * @param committedInputs The committed inputs
-     * @return True if the address's country is in the list of countries, false otherwise
-     */
-    function isAddressCountryIn(string[] memory countryList, uint256 timestamp, bytes calldata committedInputs)
-        external
-        view
-        returns (bool)
-    {
-        AddressInputs memory inputs = _getCheckedAddressInputs(timestamp, committedInputs);
-        return inputs.hasCountryInclusion && _isSameCountryList(countryList, inputs.countryInclusion);
-    }
-
-    /**
-     * @notice Checks if the address's country is not in the list of countries
-     * @param countryList The list of countries, sorted (needs to match exactly the list of countries in the proof)
-     * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
-     * @param committedInputs The committed inputs
-     * @return True if the address's country is not in the list of countries, false otherwise
-     */
-    function isAddressCountryOut(string[] memory countryList, uint256 timestamp, bytes calldata committedInputs)
-        external
-        view
-        returns (bool)
-    {
-        AddressInputs memory inputs = _getCheckedAddressInputs(timestamp, committedInputs);
-        return inputs.hasCountryExclusion && _isSameCountryList(countryList, inputs.countryExclusion);
-    }
-
-    /**
      * @notice Gets the approximate location an address the user entered (tier 3) carries
      * @param timestamp The proof's timestamp, from getProofTimestamp, at which registry roots are checked
      * @param committedInputs The committed inputs
@@ -643,18 +611,6 @@ contract VerifierHelper {
                 : AttestationRevocation.isRootAccepted(rootRegistry, inputs.revocationRoot, timestamp),
             "Invalid address attestation revocation root"
         );
-    }
-
-    function _isSameCountryList(string[] memory expected, string[] memory actual) private pure returns (bool) {
-        if (expected.length != actual.length) {
-            return false;
-        }
-        for (uint256 i = 0; i < actual.length; i++) {
-            if (!StringUtils.equals(expected[i], actual[i])) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**

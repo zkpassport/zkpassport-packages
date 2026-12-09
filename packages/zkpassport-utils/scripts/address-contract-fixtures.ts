@@ -67,8 +67,6 @@ const fixtures: Record<string, AddressParameters> = {
       integrityAnchor: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
       revocationRoot: 0xb0b0n,
     },
-    countryInclusion: ["FRA", "DEU"],
-    countryExclusion: ["USA", "CAN"],
     location: {
       latitude: 50.93753,
       longitude: -6.96028,

@@ -786,9 +786,6 @@ describe("credentialRequirementsFromQuery address", () => {
     expect(credentialRequirementsFromQuery({ address: { disclose: true } })).toEqual({
       unsupported: [{ field: "address", method: "disclose" }],
     })
-    expect(credentialRequirementsFromQuery({ address_country: { in: ["FRA"] } })).toEqual({
-      unsupported: [{ field: "address_country", method: "in" }],
-    })
   })
 })
 
