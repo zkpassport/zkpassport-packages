@@ -1,5 +1,7 @@
+import type { Alpha3Code } from "i18n-iso-countries"
 import {
   BoundData,
+  CountryName,
   IDCredential,
   IDCredentialValue,
   NumericalIDCredential,
@@ -37,6 +39,7 @@ export type QueryResultErrors = {
       | "bind"
       | "facematch"
       | "sanctions"
+      | "address"
   ]: {
     disclose?: QueryResultError<string | number | Date>
     gte?: QueryResultError<number | Date>
@@ -94,6 +97,8 @@ export type VerificationResult = {
    * signature, so it is not proof against fabricated documents.
    */
   verificationMethod?: VerificationMethod
+  /** The scheme the address was verified with, when the request asked about the address */
+  addressVerificationMethod?: VerificationMethod
   queryResultErrors?: Partial<QueryResultErrors>
 }
 
@@ -312,10 +317,10 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
     value: IDCredentialValue<T>[],
   ) => QueryBuilder
   /**
-   * Requires this attribute to be disclosed.
+   * Requires this attribute to be disclosed. `"address"` discloses the holder's whole address.
    * @param key The attribute to disclose.
    */
-  disclose: (key: DisclosableIDCredential) => QueryBuilder
+  disclose: (key: DisclosableIDCredential | "address") => QueryBuilder
   /**
    * Binds a value to the request.
    * @param key The key of the value to bind.

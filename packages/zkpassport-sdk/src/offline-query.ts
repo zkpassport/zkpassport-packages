@@ -28,6 +28,21 @@ export function normalizeCountry(country: CountryName | Alpha3Code) {
   return normalizedCountry as Alpha3Code | "ZKR"
 }
 
+export function discloseCompare(
+  key: DisclosableIDCredential | "address",
+  requestId: string,
+  requestIdToConfig: Record<string, Query>,
+) {
+  if (key === "address") {
+    requestIdToConfig[requestId].address = {
+      ...requestIdToConfig[requestId].address,
+      disclose: true,
+    }
+  } else {
+    requestIdToConfig[requestId][key] = { ...requestIdToConfig[requestId][key], disclose: true }
+  }
+}
+
 export function numericalCompare(
   fnName: "gte" | "gt" | "lte" | "lt",
   key: NumericalIDCredential,
@@ -134,12 +149,9 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
       generalCompare("out", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
-    disclose: (key: DisclosableIDCredential) => {
+    disclose: (key: DisclosableIDCredential | "address") => {
       assertNotPolicyLocked("disclose")
-      config[topic][key] = {
-        ...config[topic][key],
-        disclose: true,
-      }
+      discloseCompare(key, topic, config)
       return builder as unknown as QueryBuilder
     },
     bind: <T extends keyof BoundData>(

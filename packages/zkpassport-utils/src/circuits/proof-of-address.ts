@@ -1,11 +1,16 @@
 import { sha256 } from "@noble/hashes/sha2.js"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { ProofType, ProofTypeLength } from "."
-import { getAddressLocationBytes, type AddressLocation } from "../proof-of-address/attestation"
-import { canonicalAddressBytes } from "../proof-of-address/encode"
+import {
+  type AddressLocation,
+  getAddressLocationBytes,
+  getAddressLocationFromBytes,
+} from "../proof-of-address/attestation"
+import { canonicalAddressBytes, decodeCanonicalAddress } from "../proof-of-address/encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "../proof-of-address/types"
 import {
   getTierForVerificationMethod,
+  parseVerificationMethod,
   VerificationMethod,
   VerificationTier,
 } from "../types/verification-method"
@@ -122,6 +127,31 @@ export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecor
   return records
 }
 
+/**
+ * The parameters that committed inputs encode, the inverse of {@link formatAddressCommittedInputs}.
+ * The method decides how the core's anchors read. A verifier recomputes the commitment from what
+ * this returns, so bytes that encode the same parameters differently fail that check.
+ */
+export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParameters {
+  const records = parseAddressCommittedInputs(bytes)
+  const core = records.get(AddressRecord.ADDRESS_CORE)!
+  const verificationMethod = parseVerificationMethod((core[0] << 8) | core[1])
+  const holderLink = core[2]
+  if (!(holderLink in AddressHolderLink)) {
+    throw new Error(`Unknown address holder link: ${holderLink}`)
+  }
+
+  const disclosed = records.get(AddressRecord.ADDRESS_DISCLOSE)
+  const location = records.get(AddressRecord.ADDRESS_LOCATION)
+  return {
+    verificationMethod,
+    holderLink,
+    anchors: decodeAnchors(verificationMethod, core.subarray(3)),
+    ...(disclosed && { disclosed: decodeCanonicalAddress(disclosed) }),
+    ...(location && { location: getAddressLocationFromBytes(location) }),
+  }
+}
+
 /** The parameter commitment of an address proof: Poseidon2 over the committed inputs, packed */
 export async function getAddressParameterCommitment(params: AddressParameters): Promise<bigint> {
   return poseidon2HashAsync([
@@ -182,4 +212,22 @@ function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameter
     ...numberToBytesBE(integrityAnchor, 32),
     ...numberToBytesBE(revocationRoot, 32),
   ])
+}
+function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAnchors {
+  const field = (offset: number, length: number) =>
+    packBeBytesIntoField(bytes.subarray(offset, offset + length), length)
+  if (getTierForVerificationMethod(method) !== VerificationTier.GOVERNMENT_SIGNED) {
+    return {
+      kind: "attested",
+      rootKeyLeaf: field(0, 32),
+      environment: field(32, 1),
+      appIdHash: field(33, 32),
+      integrityAnchor: field(65, 32),
+      revocationRoot: field(97, 32),
+    }
+  }
+  if (method === VerificationMethod.UIDAI_AADHAAR) {
+    return { kind: "aadhaar", certificateRegistryRoot: field(0, 32) }
+  }
+  return { kind: "chip" }
 }

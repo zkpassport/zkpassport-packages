@@ -1,9 +1,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import {
+  type AddressCommittedInputs,
+  type AddressParameters,
   type ProofResult,
   type QueryResult,
   AADHAAR_CIRCUIT_NAME,
+  AddressHolderLink,
+  decodeAddressCommittedInputs,
+  getAddressEvmParameterCommitment,
+  getAddressParameterCommitment,
+  isAddressVerificationMethodAllowed,
+  toHex,
   getCertificateRegistryRootFromAadhaarProof,
   isAadhaarNationalityConditionAllowed,
   getCommitmentOutFromAadhaarProof,
@@ -97,6 +105,7 @@ import {
   hashOprfPublicKey,
   Query,
 } from "@zkpassport/utils"
+import { type AddressLocation, getAddressLocationBytes } from "@zkpassport/utils/proof-of-address"
 import { QueryResultErrors } from "./types"
 import { createRegistryClient, type RegistryClient } from "@zkpassport/registry"
 import {
@@ -2021,7 +2030,7 @@ export class PublicInputChecker {
   public static async checkAttestationRevocationRoot(
     root: string,
     queryResultErrors: any,
-    section: "facematch" | "attested_id",
+    section: "facematch" | "attested_id" | "address",
     devMode?: boolean,
     // Same as above, see checkCertificateRegistryRoot
     timestamp?: number,
@@ -2195,58 +2204,17 @@ export class PublicInputChecker {
     // False for a proof of circuits before 0.23.0, which has no revocation root to check
     commitsRevocationRoot: boolean = true,
   ) {
-    let isCorrect = true
-    const queryResultErrors: Partial<QueryResultErrors> = {}
-    // Validate the committed facematch parameters against the request
-    // Check if the root key is either from Apple (iOS) or Google (Android)
-    if (
-      facematchCommittedInputs.rootKeyLeaf !== APPLE_APP_ATTEST_ROOT_KEY_HASH &&
-      facematchCommittedInputs.rootKeyLeaf !== GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH &&
-      facematchCommittedInputs.rootKeyLeaf !== GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH
-    ) {
-      console.warn("Invalid facematch root key hash")
-      isCorrect = false
-      queryResultErrors.facematch = {
-        ...queryResultErrors.facematch,
-        eq: {
-          expected: `${APPLE_APP_ATTEST_ROOT_KEY_HASH} (iOS) or ${GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH} (Android) or ${GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH} (Android)`,
-          received: facematchCommittedInputs.rootKeyLeaf,
-          message: "Invalid facematch root key hash",
-        },
-      }
-    }
-    const EXPECTED_ENVIRONMENT = "production"
-    if (facematchCommittedInputs.environment !== EXPECTED_ENVIRONMENT) {
-      console.warn("Invalid facematch environment, it should be production")
-      isCorrect = false
-      queryResultErrors.facematch = {
-        ...queryResultErrors.facematch,
-        eq: {
-          expected: EXPECTED_ENVIRONMENT,
-          received: facematchCommittedInputs.environment,
-          message: "Invalid facematch environment, it should be production",
-        },
-      }
-    }
-    if (
-      facematchCommittedInputs.appIdHash !== ZKPASSPORT_IOS_APP_ID_HASH &&
-      facematchCommittedInputs.appIdHash !== ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH &&
-      facematchCommittedInputs.appIdHash !== ZKPASSPORT_ANDROID_APP_ID_HASH
-    ) {
-      console.warn(
-        "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app",
-      )
-      isCorrect = false
-      queryResultErrors.facematch = {
-        ...queryResultErrors.facematch,
-        eq: {
-          expected: `${ZKPASSPORT_IOS_APP_ID_HASH} (iOS) or ${ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH} (iOS App Clip) or ${ZKPASSPORT_ANDROID_APP_ID_HASH} (Android)`,
-          received: facematchCommittedInputs.appIdHash,
-          message:
-            "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app",
-        },
-      }
-    }
+    const anchors = await this.checkAttestationAnchors(
+      facematchCommittedInputs,
+      "facematch",
+      devMode,
+      timestamp,
+      originalQuery,
+      registryClient,
+      commitsRevocationRoot,
+    )
+    let isCorrect = anchors.isCorrect
+    const queryResultErrors: Partial<QueryResultErrors> = anchors.queryResultErrors
     const requestedMode = originalQuery.facematch?.mode
     if (
       (queryResult.facematch && facematchCommittedInputs.mode !== queryResult.facematch.mode) ||
@@ -2263,18 +2231,245 @@ export class PublicInputChecker {
         },
       }
     }
+    return { isCorrect, queryResultErrors }
+  }
+
+  /**
+   * An address proof's committed inputs, decoded, and the parameter commitment they make in the
+   * proof's hash mode. Undefined, with the error recorded, when the bytes are not well formed.
+   */
+  public static async getAddressCommitment(
+    committed: AddressCommittedInputs,
+    isForEVM: boolean,
+    queryResultErrors: Partial<QueryResultErrors>,
+  ): Promise<{ parameters: AddressParameters; commitment: bigint } | undefined> {
+    try {
+      const parameters = decodeAddressCommittedInputs(Uint8Array.from(committed.bytes))
+      const commitment = isForEVM
+        ? await getAddressEvmParameterCommitment(parameters)
+        : await getAddressParameterCommitment(parameters)
+      return { parameters, commitment }
+    } catch (error) {
+      const message = `Malformed address committed inputs: ${(error as Error).message}`
+      console.warn(message)
+      queryResultErrors.address = {
+        ...queryResultErrors.address,
+        commitment: { expected: "Address committed inputs", received: "Malformed", message },
+      }
+      return undefined
+    }
+  }
+
+  /**
+   * What an address proof committed, against the request and the reported result: a genuine
+   * attestation by the ZKPassport app on the platform its method names, the disclosed address,
+   * the country lists, how the address is tied to the holder and the location reading.
+   */
+  public static async checkAddressPublicInputs(
+    originalQuery: Query,
+    queryResult: QueryResult,
+    parameters: AddressParameters,
+    devMode?: boolean,
+    timestamp?: number,
+    registryClient?: RegistryClient,
+  ) {
+    let isCorrect = true
+    const queryResultErrors: Partial<QueryResultErrors> = {}
+    const fail = (
+      key: "eq" | "disclose" | "circuit",
+      expected: string,
+      received: string,
+      message: string,
+    ) => {
+      console.warn(message)
+      isCorrect = false
+      queryResultErrors.address = {
+        ...queryResultErrors.address,
+        [key]: { expected, received, message },
+      }
+    }
+
+    const { verificationMethod, anchors } = parameters
+    if (anchors.kind !== "attested") {
+      fail(
+        "circuit",
+        "A device-attested or self-declared address",
+        String(verificationMethod),
+        "No address circuit this SDK verifies proves this verification method",
+      )
+      return { isCorrect, queryResultErrors }
+    }
+    const android =
+      verificationMethod === VerificationMethod.ATTESTED_CAPTURE_ANDROID ||
+      verificationMethod === VerificationMethod.SELF_DECLARED_ANDROID
+    const rootKeys = android
+      ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
+      : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
+    const committed = {
+      rootKeyLeaf: toHex(anchors.rootKeyLeaf, true),
+      // Any value but production's fails the production check
+      environment: anchors.environment === 1n ? ("production" as const) : ("development" as const),
+      appIdHash: toHex(anchors.appIdHash, true),
+      revocationRoot: toHex(anchors.revocationRoot, true),
+    }
+    if (!rootKeys.includes(committed.rootKeyLeaf)) {
+      fail(
+        "eq",
+        rootKeys.join(" or "),
+        committed.rootKeyLeaf,
+        "The address attestation's root key is not its platform's",
+      )
+    }
+    const integrityAnchor = android ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
+    if (anchors.integrityAnchor !== integrityAnchor) {
+      fail(
+        "eq",
+        toHex(integrityAnchor, true),
+        toHex(anchors.integrityAnchor, true),
+        "Invalid address attestation integrity key",
+      )
+    }
+    const attestation = await this.checkAttestationAnchors(
+      committed,
+      "address",
+      devMode,
+      timestamp,
+      originalQuery,
+      registryClient,
+    )
+    isCorrect = isCorrect && attestation.isCorrect
+    if (attestation.queryResultErrors.address) {
+      queryResultErrors.address = {
+        ...attestation.queryResultErrors.address,
+        ...queryResultErrors.address,
+      }
+    }
+
+    const disclosed = parameters.disclosed?.text
+    if (!!originalQuery.address?.disclose !== (disclosed !== undefined)) {
+      fail(
+        "disclose",
+        originalQuery.address?.disclose ? "The address disclosed" : "The address undisclosed",
+        disclosed !== undefined ? "Disclosed" : "Undisclosed",
+        "The address proof does not disclose what the request asked",
+      )
+    }
+    if (queryResult.address?.disclose?.result !== disclosed) {
+      fail(
+        "disclose",
+        disclosed ?? "no address",
+        queryResult.address?.disclose?.result ?? "no address",
+        "The disclosed address does not match the one in the proof",
+      )
+    }
+
+    const selfDeclared =
+      getTierForVerificationMethod(verificationMethod) === VerificationTier.SELF_DECLARED
+    const claim = {
+      verificationMethod,
+      source: selfDeclared ? "self_declared" : "document",
+      holderLink:
+        parameters.holderLink === AddressHolderLink.FACE_MATCH ? "face_match" : "same_document",
+      location: locationBytes(parameters.location),
+    }
+    const reported = queryResult.address && {
+      verificationMethod: queryResult.address.verificationMethod,
+      source: queryResult.address.source,
+      holderLink: queryResult.address.holderLink,
+      location: locationBytes(queryResult.address.location),
+    }
+    for (const field of ["verificationMethod", "source", "holderLink", "location"] as const) {
+      if (reported?.[field] !== claim[field]) {
+        fail(
+          "eq",
+          String(claim[field]),
+          String(reported?.[field]),
+          `The address result's ${field} does not match the proof`,
+        )
+      }
+    }
+    return { isCorrect, queryResultErrors }
+  }
+
+  /**
+   * The anchors of a device attestation: a genuine Apple or Google root, the production
+   * environment, a ZKPassport app and, on Android, a revocation root the registry holds
+   */
+  private static async checkAttestationAnchors(
+    anchors: Pick<
+      FacematchCommittedInputs,
+      "rootKeyLeaf" | "environment" | "appIdHash" | "revocationRoot"
+    >,
+    section: "facematch" | "address",
+    devMode?: boolean,
+    timestamp?: number,
+    originalQuery: Query = {},
+    registryClient?: RegistryClient,
+    commitsRevocationRoot: boolean = true,
+  ) {
+    let isCorrect = true
+    const queryResultErrors: Partial<QueryResultErrors> = {}
+    const name = section === "facematch" ? "face match" : "address attestation"
+    // Check if the root key is either from Apple (iOS) or Google (Android)
+    if (
+      anchors.rootKeyLeaf !== APPLE_APP_ATTEST_ROOT_KEY_HASH &&
+      anchors.rootKeyLeaf !== GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH &&
+      anchors.rootKeyLeaf !== GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH
+    ) {
+      console.warn(`Invalid ${section} root key hash`)
+      isCorrect = false
+      queryResultErrors[section] = {
+        ...queryResultErrors[section],
+        eq: {
+          expected: `${APPLE_APP_ATTEST_ROOT_KEY_HASH} (iOS) or ${GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH} (Android) or ${GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH} (Android)`,
+          received: anchors.rootKeyLeaf,
+          message: `Invalid ${section} root key hash`,
+        },
+      }
+    }
+    const EXPECTED_ENVIRONMENT = "production"
+    if (anchors.environment !== EXPECTED_ENVIRONMENT) {
+      console.warn(`Invalid ${section} environment, it should be production`)
+      isCorrect = false
+      queryResultErrors[section] = {
+        ...queryResultErrors[section],
+        eq: {
+          expected: EXPECTED_ENVIRONMENT,
+          received: anchors.environment,
+          message: `Invalid ${section} environment, it should be production`,
+        },
+      }
+    }
+    if (
+      anchors.appIdHash !== ZKPASSPORT_IOS_APP_ID_HASH &&
+      anchors.appIdHash !== ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH &&
+      anchors.appIdHash !== ZKPASSPORT_ANDROID_APP_ID_HASH
+    ) {
+      console.warn(
+        `Invalid ${section} app id hash, the attestation should be coming from the ZKPassport app`,
+      )
+      isCorrect = false
+      queryResultErrors[section] = {
+        ...queryResultErrors[section],
+        eq: {
+          expected: `${ZKPASSPORT_IOS_APP_ID_HASH} (iOS) or ${ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH} (iOS App Clip) or ${ZKPASSPORT_ANDROID_APP_ID_HASH} (Android)`,
+          received: anchors.appIdHash,
+          message: `Invalid ${section} app id hash, the attestation should be coming from the ZKPassport app`,
+        },
+      }
+    }
     if (!commitsRevocationRoot) return { isCorrect, queryResultErrors }
-    const revocationRoot = facematchCommittedInputs.revocationRoot ?? "0x0"
-    if (facematchCommittedInputs.rootKeyLeaf === APPLE_APP_ATTEST_ROOT_KEY_HASH) {
+    const revocationRoot = anchors.revocationRoot ?? "0x0"
+    if (anchors.rootKeyLeaf === APPLE_APP_ATTEST_ROOT_KEY_HASH) {
       if (BigInt(revocationRoot) !== 0n) {
-        console.warn("An iOS face match has no revocation root")
+        console.warn(`An iOS ${name} has no revocation root`)
         isCorrect = false
-        queryResultErrors.facematch = {
-          ...queryResultErrors.facematch,
+        queryResultErrors[section] = {
+          ...queryResultErrors[section],
           revocation: {
             expected: "0",
             received: revocationRoot,
-            message: "An iOS face match has no revocation root",
+            message: `An iOS ${name} has no revocation root`,
           },
         }
       }
@@ -2282,7 +2477,7 @@ export class PublicInputChecker {
       const { isCorrect: isCorrectRevocationRoot } = await this.checkAttestationRevocationRoot(
         revocationRoot,
         queryResultErrors,
-        "facematch",
+        section,
         devMode,
         timestamp,
         originalQuery,
@@ -2464,6 +2659,10 @@ export class PublicInputChecker {
       flag("facematch", "The proof does not verify the requested FaceMatch")
     }
 
+    if (originalQuery.address && !has("address", "address_evm")) {
+      flag("address", "The proof does not verify the requested address")
+    }
+
     if (!isCorrect) {
       console.warn("The proof does not verify all the requested conditions and information")
     }
@@ -2481,6 +2680,7 @@ export class PublicInputChecker {
     devMode?: boolean,
     registryClient?: RegistryClient,
     allowedVerificationMethods: readonly AllowedVerificationMethod[] = DEFAULT_ALLOWED_VERIFICATION_METHODS,
+    allowedAddressVerificationMethods: readonly AllowedVerificationMethod[] = allowedVerificationMethods,
   ) {
     let commitmentIn: bigint | undefined
     let commitmentOut: bigint | undefined
@@ -2536,6 +2736,7 @@ export class PublicInputChecker {
       "bind",
       "exclusion_check_sanctions",
       "facematch",
+      "address",
     ]
     // Since the order is important for the commitments, we need to sort the proofs
     // by their expected order: root signature check -> ID signature check -> integrity check -> disclosure
@@ -2551,6 +2752,8 @@ export class PublicInputChecker {
     const disclosureProofNames = proofOrder.slice(5)
     // What verified the ID, read from the base proof (or the outer)
     let verificationMethod: VerificationMethod | undefined
+    // What verified the address, read from the address proof's committed inputs
+    let addressVerificationMethod: VerificationMethod | undefined
     const firstDisclosureProof = sortedProofs.find((p) =>
       disclosureProofNames.some((name) => p.name?.startsWith(name)),
     )
@@ -3143,6 +3346,40 @@ export class PublicInputChecker {
           queryResultErrors = {
             ...queryResultErrors,
             ...queryResultErrorsFacematch,
+          }
+        }
+        const outerAddress = committedInputs?.address ?? committedInputs?.address_evm
+        if (outerAddress) {
+          const address = await this.getAddressCommitment(
+            outerAddress as AddressCommittedInputs,
+            isForEVM,
+            queryResultErrors,
+          )
+          if (!address || !paramCommitments.includes(address.commitment)) {
+            const message = "This proof does not verify the address"
+            console.warn(message)
+            isCorrect = false
+            queryResultErrors.address = {
+              ...queryResultErrors.address,
+              commitment: {
+                expected: `Address parameter commitment: ${address?.commitment.toString() ?? "none"}`,
+                received: `Parameter commitments included: ${paramCommitments.join(", ")}`,
+                message,
+              },
+            }
+          }
+          if (address) {
+            addressVerificationMethod = address.parameters.verificationMethod
+            const checked = await this.checkAddressPublicInputs(
+              originalQuery,
+              queryResult,
+              address.parameters,
+              devMode,
+              bundleRootTimestamp,
+              registryClient,
+            )
+            isCorrect = isCorrect && checked.isCorrect
+            queryResultErrors = mergeAddressErrors(queryResultErrors, checked.queryResultErrors)
           }
         }
         uniqueIdentifier = getNullifierFromOuterProof(proofData, proof.version).toString(10)
@@ -4065,6 +4302,71 @@ export class PublicInputChecker {
         // but will always come with at least one other disclosure proof with a non-zero nullifier
         // uniqueIdentifier = getNullifierFromDisclosureProof(proofData).toString(10)
         // uniqueIdentifierType = getNullifierTypeFromDisclosureProof(proofData)
+      } else if (proof.name?.startsWith("address") && !proof.name?.endsWith("_evm")) {
+        commitmentIn = getCommitmentInFromDisclosureProof(proofData)
+        if (commitmentIn !== commitmentOut) {
+          const message = "Failed to check the link between the validity of the ID and the address"
+          console.warn(message)
+          isCorrect = false
+          queryResultErrors.address = {
+            ...queryResultErrors.address,
+            commitment: {
+              expected: `Commitment: ${commitmentOut}`,
+              received: `Commitment: ${commitmentIn}`,
+              message,
+            },
+          }
+        }
+        const committed = proof.committedInputs?.address as AddressCommittedInputs | undefined
+        const address = committed
+          ? await this.getAddressCommitment(committed, false, queryResultErrors)
+          : undefined
+        const paramCommitment = getParameterCommitmentFromDisclosureProof(proofData)
+        if (!address || paramCommitment !== address.commitment) {
+          const message = "The address proof does not match its committed inputs"
+          console.warn(message)
+          isCorrect = false
+          queryResultErrors.address = {
+            ...queryResultErrors.address,
+            commitment: {
+              expected: `Commitment: ${address?.commitment.toString() ?? "none"}`,
+              received: `Commitment: ${paramCommitment.toString()}`,
+              message,
+            },
+          }
+        }
+        if (address) {
+          addressVerificationMethod = address.parameters.verificationMethod
+          const checked = await this.checkAddressPublicInputs(
+            originalQuery,
+            queryResult,
+            address.parameters,
+            devMode,
+            bundleRootTimestamp,
+            registryClient,
+          )
+          isCorrect = isCorrect && checked.isCorrect
+          queryResultErrors = mergeAddressErrors(queryResultErrors, checked.queryResultErrors)
+        }
+        const scopeCheck = this.checkScopeFromDisclosureProof(
+          domain,
+          proofData,
+          queryResultErrors,
+          "address",
+          scope,
+        )
+        const dateCheck = await this.checkCurrentDate(
+          "address",
+          proofData,
+          validity ?? DEFAULT_VALIDITY,
+          queryResultErrors,
+        )
+        isCorrect = isCorrect && scopeCheck.isCorrect && dateCheck.isCorrect
+        queryResultErrors = {
+          ...queryResultErrors,
+          ...scopeCheck.queryResultErrors,
+          ...dateCheck.queryResultErrors,
+        }
       } else {
         // No check covered this proof, e.g. a standalone `_evm` disclosure proof
         console.warn(`Unexpected proof: ${proof.name}`)
@@ -4107,7 +4409,11 @@ export class PublicInputChecker {
         }
         continue
       }
-      const ownKey = p.name?.startsWith("facematch") ? "facematch" : p.name
+      const ownKey = p.name?.startsWith("facematch")
+        ? "facematch"
+        : p.name?.startsWith("address")
+          ? "address"
+          : p.name
       if (ownKey && p.committedInputs?.[ownKey as keyof typeof p.committedInputs]) {
         committedInputKeys.add(ownKey)
       }
@@ -4201,6 +4507,25 @@ export class PublicInputChecker {
         },
       }
     }
+    if (
+      addressVerificationMethod !== undefined &&
+      !isAddressVerificationMethodAllowed(
+        addressVerificationMethod,
+        allowedAddressVerificationMethods,
+      )
+    ) {
+      const message = "The service does not accept the verification method of the address"
+      console.warn(message)
+      isCorrect = false
+      queryResultErrors.address = {
+        ...queryResultErrors.address,
+        eq: {
+          expected: `Allowed address credentials: ${allowedAddressVerificationMethods.join(", ")}`,
+          received: `Verification method: ${addressVerificationMethod}`,
+          message,
+        },
+      }
+    }
     return {
       isCorrect,
       uniqueIdentifier,
@@ -4209,6 +4534,7 @@ export class PublicInputChecker {
       rootTimestamp: bundleRootTimestamp,
       circuitRegistryRoot: outerCircuitRegistryRoot,
       verificationMethod: scheme,
+      addressVerificationMethod,
     }
   }
 
@@ -4340,4 +4666,24 @@ export class PublicInputChecker {
     }
     return { isCorrect, queryResultErrors }
   }
+}
+
+// A reading as a proof encodes it, so a reported reading matches at the proof's precision
+function locationBytes(location?: AddressLocation): string {
+  try {
+    return getAddressLocationBytes(location).join(",")
+  } catch {
+    return "an invalid reading"
+  }
+}
+
+// The address checks add to the address sections other checks of the same proof already wrote to
+function mergeAddressErrors(
+  errors: Partial<QueryResultErrors>,
+  addressErrors: Partial<QueryResultErrors>,
+): Partial<QueryResultErrors> {
+  if (!addressErrors.address) {
+    return errors
+  }
+  return { ...errors, address: { ...errors.address, ...addressErrors.address } }
 }

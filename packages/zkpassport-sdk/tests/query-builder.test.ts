@@ -1,5 +1,10 @@
 import { QueryBuilder, ZKPassport as ZkPassportVerifier, NullifierType } from "../src/index"
 import { MockWebSocket } from "./helpers/mock-websocket"
+import {
+  type AllowedVerificationMethod,
+  VerificationMethod,
+  VerificationTier,
+} from "@zkpassport/utils"
 
 describe("Query Builder", () => {
   let zkPassport: ZkPassportVerifier
@@ -932,5 +937,60 @@ describe("NONE nullifier type requests", () => {
     await expect(noneRequest({ oprfKeyId: "some-oprf-key" })).rejects.toThrow(
       "An OPRF key cannot be used with the NONE unique identifier type",
     )
+  })
+})
+
+describe("Address requests", () => {
+  let zkPassport: ZkPassportVerifier
+  let originalFetch: typeof globalThis.fetch
+
+  beforeEach(() => {
+    MockWebSocket.clearHub()
+    originalFetch = globalThis.fetch
+    globalThis.fetch = (async () =>
+      new Response("{}", {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof globalThis.fetch
+    zkPassport = new ZkPassportVerifier("localhost")
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const addressRequest = (methods: {
+    allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAddressVerificationMethods?: AllowedVerificationMethod[]
+  }) => zkPassport.request({ purpose: "Testing address requests", ...methods })
+
+  const decode = (url: string, param: "c" | "s") =>
+    JSON.parse(Buffer.from(new URL(url).searchParams.get(param)!, "base64").toString())
+
+  test("asks for the address with the disclose verb", async () => {
+    const qb = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationTier.SELF_DECLARED],
+    })
+    expect(decode(qb.disclose("address").done().url, "c")).toEqual({
+      address: { disclose: true },
+    })
+  })
+
+  test("sends the address methods in the service, and none when the service sets none", async () => {
+    const withMethods = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],
+    })
+    const service = decode(withMethods.disclose("address").done().url, "s")
+    expect(service.allowedAddressVerificationMethods).toEqual([VerificationTier.DEVICE_ATTESTED])
+
+    const withoutMethods = await addressRequest({})
+    const defaulted = decode(withoutMethods.disclose("address").done().url, "s")
+    expect(defaulted.allowedAddressVerificationMethods).toBeUndefined()
+  })
+
+  test("refuses unknown address methods", async () => {
+    await expect(
+      addressRequest({ allowedAddressVerificationMethods: [7 as AllowedVerificationMethod] }),
+    ).rejects.toThrow("Unknown verification tier or scheme")
   })
 })
