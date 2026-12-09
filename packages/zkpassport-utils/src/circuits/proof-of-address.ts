@@ -1,0 +1,185 @@
+import { sha256 } from "@noble/hashes/sha2.js"
+import { poseidon2HashAsync } from "@zkpassport/poseidon2"
+import { ProofType, ProofTypeLength } from "."
+import { getAddressLocationBytes, type AddressLocation } from "../proof-of-address/attestation"
+import { canonicalAddressBytes } from "../proof-of-address/encode"
+import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "../proof-of-address/types"
+import {
+  getTierForVerificationMethod,
+  VerificationMethod,
+  VerificationTier,
+} from "../types/verification-method"
+import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
+
+/**
+ * The sub-records of an address proof's committed inputs. Each is a tag, a 2-byte length and its
+ * value; all but the core are present only when the request asks for them.
+ */
+export enum AddressRecord {
+  ADDRESS_CORE = 1,
+  ADDRESS_DISCLOSE = 2,
+  ADDRESS_LOCATION = 3,
+}
+
+/** How the address is tied to the ID that proves identity */
+export enum AddressHolderLink {
+  /** The same document supplied both */
+  SAME_DOCUMENT = 1,
+  /** A second document, linked by a strict face match against both portraits */
+  FACE_MATCH = 2,
+}
+
+/**
+ * What a verifier checks the address evidence against, by family: the device attestation's
+ * anchors, as a face match commits them; the certificate registry root an Aadhaar QR's key is
+ * in; nothing for a chip, whose data the identity proof already verified.
+ */
+export type AddressAnchors =
+  | {
+      kind: "attested"
+      rootKeyLeaf: bigint
+      environment: bigint
+      appIdHash: bigint
+      integrityAnchor: bigint
+      revocationRoot: bigint
+    }
+  | { kind: "aadhaar"; certificateRegistryRoot: bigint }
+  | { kind: "chip" }
+
+export type AddressParameters = {
+  verificationMethod: VerificationMethod
+  holderLink: AddressHolderLink
+  anchors: AddressAnchors
+  disclosed?: CanonicalAddress
+  /** The reading a self-declared address (methods 300-399) always carries; no other has one */
+  location?: AddressLocation
+}
+
+/**
+ * The committed inputs' fixed size, the same as bind's. The three sub-records take at most 418
+ * bytes. The rest is room for later ones.
+ */
+export const ADDRESS_COMMITTED_INPUTS_LENGTH = 509
+
+/** An address proof's committed inputs: its sub-records, then zeros to the fixed size */
+export function formatAddressCommittedInputs(params: AddressParameters): Uint8Array {
+  const records: Uint8Array[] = [record(AddressRecord.ADDRESS_CORE, coreBytes(params))]
+  if (params.disclosed) {
+    const address = new Uint8Array(MAX_CANONICAL_ADDRESS_BYTES)
+    address.set(canonicalAddressBytes(params.disclosed))
+    records.push(record(AddressRecord.ADDRESS_DISCLOSE, address))
+  }
+  const selfDeclared =
+    getTierForVerificationMethod(params.verificationMethod) === VerificationTier.SELF_DECLARED
+  if (selfDeclared !== (params.location !== undefined)) {
+    throw new Error("A self-declared address carries a location reading, and no other address does")
+  }
+  if (params.location) {
+    records.push(record(AddressRecord.ADDRESS_LOCATION, getAddressLocationBytes(params.location)))
+  }
+
+  const bytes = new Uint8Array(ADDRESS_COMMITTED_INPUTS_LENGTH)
+  let offset = 0
+  for (const r of records) {
+    bytes.set(r, offset)
+    offset += r.length
+  }
+  return bytes
+}
+
+/**
+ * The sub-records of committed inputs, by tag. Refuses an unknown tag, a repeated tag, a missing
+ * core or anything but zeros after the last record, so a proof carrying a sub-record this version
+ * does not know fails rather than being read without it.
+ */
+export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecord, Uint8Array> {
+  if (bytes.length !== ADDRESS_COMMITTED_INPUTS_LENGTH) {
+    throw new Error(
+      `Address committed inputs are ${bytes.length} bytes, not ${ADDRESS_COMMITTED_INPUTS_LENGTH}`,
+    )
+  }
+
+  const records = new Map<AddressRecord, Uint8Array>()
+  let offset = 0
+  while (offset < bytes.length && bytes[offset] !== 0) {
+    const tag = bytes[offset]
+    if (!(tag in AddressRecord) || records.has(tag)) {
+      throw new Error(`Unknown or repeated address sub-record: ${tag}`)
+    }
+    const length = (bytes[offset + 1] << 8) | bytes[offset + 2]
+    if (length !== RECORD_LENGTHS[tag as AddressRecord] || offset + 3 + length > bytes.length) {
+      throw new Error(`Address sub-record ${tag} has length ${length}`)
+    }
+    records.set(tag, bytes.slice(offset + 3, offset + 3 + length))
+    offset += 3 + length
+  }
+  if (bytes.subarray(offset).some((b) => b !== 0)) {
+    throw new Error("Address committed inputs have bytes after the last sub-record")
+  }
+  if (!records.has(AddressRecord.ADDRESS_CORE)) {
+    throw new Error("Address committed inputs have no core sub-record")
+  }
+  return records
+}
+
+/** The parameter commitment of an address proof: Poseidon2 over the committed inputs, packed */
+export async function getAddressParameterCommitment(params: AddressParameters): Promise<bigint> {
+  return poseidon2HashAsync([
+    BigInt(ProofType.ADDRESS),
+    BigInt(ProofTypeLength[ProofType.ADDRESS].standard),
+    ...packBeBytesIntoFields(formatAddressCommittedInputs(params), 31).map((x) => BigInt(x)),
+  ])
+}
+
+/** The EVM form of {@link getAddressParameterCommitment}: SHA-256 over type, length and inputs */
+export async function getAddressEvmParameterCommitment(params: AddressParameters): Promise<bigint> {
+  const hash = sha256(
+    new Uint8Array([
+      ProofType.ADDRESS,
+      ...numberToBytesBE(ProofTypeLength[ProofType.ADDRESS].evm, 2),
+      ...formatAddressCommittedInputs(params),
+    ]),
+  )
+  return packBeBytesIntoField(hash, 31)
+}
+
+const CORE_LENGTH = 2 + 1 + 32 + 1 + 32 + 32 + 32
+
+const RECORD_LENGTHS: Record<AddressRecord, number> = {
+  [AddressRecord.ADDRESS_CORE]: CORE_LENGTH,
+  [AddressRecord.ADDRESS_DISCLOSE]: MAX_CANONICAL_ADDRESS_BYTES,
+  [AddressRecord.ADDRESS_LOCATION]: 21,
+}
+
+function record(tag: AddressRecord, value: Uint8Array): Uint8Array {
+  if (value.length !== RECORD_LENGTHS[tag]) {
+    throw new Error(
+      `Address sub-record ${tag} is ${value.length} bytes, not ${RECORD_LENGTHS[tag]}`,
+    )
+  }
+  return new Uint8Array([tag, ...numberToBytesBE(value.length, 2), ...value])
+}
+
+// Method (2), holder link (1), then five anchors in face match's order and sizes: root key leaf
+// (32), environment (1), app id hash (32), integrity anchor (32), revocation root (32)
+function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameters): Uint8Array {
+  const [first, environment, appIdHash, integrityAnchor, revocationRoot] =
+    anchors.kind === "attested"
+      ? [
+          anchors.rootKeyLeaf,
+          anchors.environment,
+          anchors.appIdHash,
+          anchors.integrityAnchor,
+          anchors.revocationRoot,
+        ]
+      : [anchors.kind === "aadhaar" ? anchors.certificateRegistryRoot : 0n, 0n, 0n, 0n, 0n]
+  return new Uint8Array([
+    ...numberToBytesBE(verificationMethod, 2),
+    holderLink,
+    ...numberToBytesBE(first, 32),
+    ...numberToBytesBE(environment, 1),
+    ...numberToBytesBE(appIdHash, 32),
+    ...numberToBytesBE(integrityAnchor, 32),
+    ...numberToBytesBE(revocationRoot, 32),
+  ])
+}
