@@ -2276,16 +2276,15 @@ export class PublicInputChecker {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
     const fail = (
-      section: "address" | "address_country",
-      key: "eq" | "disclose" | "in" | "out" | "circuit",
+      key: "eq" | "disclose" | "circuit",
       expected: string,
       received: string,
       message: string,
     ) => {
       console.warn(message)
       isCorrect = false
-      queryResultErrors[section] = {
-        ...queryResultErrors[section],
+      queryResultErrors.address = {
+        ...queryResultErrors.address,
         [key]: { expected, received, message },
       }
     }
@@ -2293,7 +2292,6 @@ export class PublicInputChecker {
     const { verificationMethod, anchors } = parameters
     if (anchors.kind !== "attested") {
       fail(
-        "address",
         "circuit",
         "A device-attested or self-declared address",
         String(verificationMethod),
@@ -2316,7 +2314,6 @@ export class PublicInputChecker {
     }
     if (!rootKeys.includes(committed.rootKeyLeaf)) {
       fail(
-        "address",
         "eq",
         rootKeys.join(" or "),
         committed.rootKeyLeaf,
@@ -2326,7 +2323,6 @@ export class PublicInputChecker {
     const integrityAnchor = android ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
     if (anchors.integrityAnchor !== integrityAnchor) {
       fail(
-        "address",
         "eq",
         toHex(integrityAnchor, true),
         toHex(anchors.integrityAnchor, true),
@@ -2352,7 +2348,6 @@ export class PublicInputChecker {
     const disclosed = parameters.disclosed?.text
     if (!!originalQuery.address?.disclose !== (disclosed !== undefined)) {
       fail(
-        "address",
         "disclose",
         originalQuery.address?.disclose ? "The address disclosed" : "The address undisclosed",
         disclosed !== undefined ? "Disclosed" : "Undisclosed",
@@ -2361,7 +2356,6 @@ export class PublicInputChecker {
     }
     if (queryResult.address?.disclose?.result !== disclosed) {
       fail(
-        "address",
         "disclose",
         disclosed ?? "no address",
         queryResult.address?.disclose?.result ?? "no address",
@@ -2387,39 +2381,10 @@ export class PublicInputChecker {
     for (const field of ["verificationMethod", "source", "holderLink", "location"] as const) {
       if (reported?.[field] !== claim[field]) {
         fail(
-          "address",
           "eq",
           String(claim[field]),
           String(reported?.[field]),
           `The address result's ${field} does not match the proof`,
-        )
-      }
-    }
-
-    const lists = [
-      ["in", originalQuery.address_country?.in, parameters.countryInclusion],
-      ["out", originalQuery.address_country?.out, parameters.countryExclusion],
-    ] as const
-    for (const [key, requested, committedList] of lists) {
-      const expected = requested ? [...requested].sort().join(",") : undefined
-      const proven = committedList ? [...committedList].sort().join(",") : undefined
-      if (expected !== proven) {
-        fail(
-          "address_country",
-          key,
-          expected ?? "no list",
-          proven ?? "no list",
-          `The address proof's country ${key === "in" ? "inclusion" : "exclusion"} list is not the requested one`,
-        )
-      }
-      const result = queryResult.address_country?.[key]
-      if (requested && (!result?.result || result.expected.join(",") !== requested.join(","))) {
-        fail(
-          "address_country",
-          key,
-          requested.join(","),
-          result ? `${result.expected.join(",")}: ${result.result}` : "no result",
-          `The address country ${key === "in" ? "inclusion" : "exclusion"} result does not match the proof`,
         )
       }
     }
@@ -2694,10 +2659,7 @@ export class PublicInputChecker {
       flag("facematch", "The proof does not verify the requested FaceMatch")
     }
 
-    if (
-      (originalQuery.address || originalQuery.address_country) &&
-      !has("address", "address_evm")
-    ) {
+    if (originalQuery.address && !has("address", "address_evm")) {
       flag("address", "The proof does not verify the requested address")
     }
 
@@ -4720,11 +4682,8 @@ function mergeAddressErrors(
   errors: Partial<QueryResultErrors>,
   addressErrors: Partial<QueryResultErrors>,
 ): Partial<QueryResultErrors> {
-  const merged = { ...errors }
-  for (const section of ["address", "address_country"] as const) {
-    if (addressErrors[section]) {
-      merged[section] = { ...errors[section], ...addressErrors[section] }
-    }
+  if (!addressErrors.address) {
+    return errors
   }
-  return merged
+  return { ...errors, address: { ...errors.address, ...addressErrors.address } }
 }

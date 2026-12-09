@@ -34,8 +34,6 @@ const everything: AddressParameters = {
   ...coreOnly,
   verificationMethod: VerificationMethod.SELF_DECLARED_IOS,
   disclosed: encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" }),
-  countryInclusion: ["FRA", "DEU"],
-  countryExclusion: ["PRK", "IRN", "CUB"],
   location: { latitude: 50.93, longitude: 6.96, accuracyMeters: 3000, timestamp: 1796206947 },
 }
 
@@ -54,29 +52,23 @@ describe("address committed inputs", () => {
     expect(bytes.subarray(3 + 132).every((b) => b === 0)).toBe(true)
   })
 
-  test("take 1,624 bytes with every sub-record, the exclusion list sorted", () => {
+  test("take 418 bytes with every sub-record", () => {
     const records = parseAddressCommittedInputs(formatAddressCommittedInputs(everything))
     expect([...records.keys()]).toEqual([
       AddressRecord.ADDRESS_CORE,
       AddressRecord.ADDRESS_DISCLOSE,
-      AddressRecord.ADDRESS_COUNTRY_INCLUSION,
-      AddressRecord.ADDRESS_COUNTRY_EXCLUSION,
       AddressRecord.ADDRESS_LOCATION,
     ])
     const used = [...records.values()].reduce((sum, value) => sum + 3 + value.length, 0)
-    expect(used).toBe(1624)
-    const decode = (tag: AddressRecord) =>
-      new TextDecoder().decode(records.get(tag)!.subarray(0, 9))
-    expect(decode(AddressRecord.ADDRESS_COUNTRY_INCLUSION)).toBe("FRADEU\0\0\0")
-    expect(decode(AddressRecord.ADDRESS_COUNTRY_EXCLUSION)).toBe("CUBIRNPRK")
+    expect(used).toBe(418)
   })
 
-  test("are the same bytes for a request whether or not later sub-records exist", () => {
-    const withoutExclusion = { ...everything, countryExclusion: undefined }
+  test("put each present sub-record right after the one before it", () => {
     const full = formatAddressCommittedInputs(everything)
-    const partial = formatAddressCommittedInputs(withoutExclusion)
-    expect(partial.subarray(0, 997)).toEqual(full.subarray(0, 997))
-    expect(partial.subarray(997, 1021)).toEqual(full.subarray(1600, 1624))
+    const undisclosed = formatAddressCommittedInputs({ ...everything, disclosed: undefined })
+    expect(undisclosed.subarray(0, 135)).toEqual(full.subarray(0, 135))
+    expect(undisclosed.subarray(135, 159)).toEqual(full.subarray(394, 418))
+    expect(undisclosed.subarray(159).every((b) => b === 0)).toBe(true)
   })
 
   test("carry a reading exactly when the address is self-declared", () => {
@@ -97,7 +89,7 @@ describe("address committed inputs", () => {
       return bytes
     }
 
-    const unknown = withByte(after, 6)
+    const unknown = withByte(after, 4)
     unknown.set([0, 1, 9], after + 1)
     expect(() => parseAddressCommittedInputs(unknown)).toThrow("Unknown or repeated")
 
@@ -106,29 +98,11 @@ describe("address committed inputs", () => {
     expect(() => parseAddressCommittedInputs(repeated)).toThrow("Unknown or repeated")
 
     expect(() => parseAddressCommittedInputs(withByte(2, 133))).toThrow("has length 133")
-    expect(() => parseAddressCommittedInputs(withByte(2047, 1))).toThrow("after the last")
+    expect(() => parseAddressCommittedInputs(withByte(508, 1))).toThrow("after the last")
 
     const noCore = new Uint8Array(ADDRESS_COMMITTED_INPUTS_LENGTH)
     expect(() => parseAddressCommittedInputs(noCore)).toThrow("no core")
-    expect(() => parseAddressCommittedInputs(valid.subarray(0, 2047))).toThrow("not 2048")
-  })
-
-  test("refuse an empty or oversized country list and a malformed code", () => {
-    expect(() => formatAddressCommittedInputs({ ...coreOnly, countryInclusion: [] })).toThrow(
-      "1 to 200 countries",
-    )
-    expect(() =>
-      formatAddressCommittedInputs({
-        ...coreOnly,
-        countryExclusion: Array(201).fill("FRA"),
-      }),
-    ).toThrow("1 to 200 countries")
-    expect(() =>
-      formatAddressCommittedInputs({
-        ...coreOnly,
-        countryInclusion: ["fr" as "FRA"],
-      }),
-    ).toThrow("Not an alpha-3 country code")
+    expect(() => parseAddressCommittedInputs(valid.subarray(0, 508))).toThrow("not 509")
   })
 
   test("put the Aadhaar registry root first and leave a chip's anchors empty", () => {
@@ -150,11 +124,10 @@ describe("address committed inputs", () => {
 })
 
 describe("decoding address committed inputs", () => {
-  test("gives back the parameters they were formatted from, the exclusion list sorted", () => {
-    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(everything))).toEqual({
-      ...everything,
-      countryExclusion: ["CUB", "IRN", "PRK"],
-    })
+  test("gives back the parameters they were formatted from", () => {
+    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(everything))).toEqual(
+      everything,
+    )
     expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(coreOnly))).toEqual(coreOnly)
   })
 
@@ -194,7 +167,7 @@ describe("address parameter commitment", () => {
 
   test("the EVM form is SHA-256 over type, length and the committed inputs", async () => {
     const expected = packBeBytesIntoField(
-      sha256(new Uint8Array([12, 0x08, 0x00, ...formatAddressCommittedInputs(everything)])),
+      sha256(new Uint8Array([12, 0x01, 0xfd, ...formatAddressCommittedInputs(everything)])),
       31,
     )
     expect(await getAddressEvmParameterCommitment(everything)).toBe(expected)

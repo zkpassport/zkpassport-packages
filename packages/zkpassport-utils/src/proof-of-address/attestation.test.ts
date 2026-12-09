@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test"
 import { sha256 } from "@noble/hashes/sha2.js"
-import type { Alpha3Code } from "i18n-iso-countries"
 import {
   ADDRESS_CLIENT_DATA_MAX_LEN,
   ADDRESS_STATEMENT_LENGTH,
@@ -21,35 +20,26 @@ const selfDeclared = {
   tier: VerificationTier.SELF_DECLARED as const,
   address,
   identityDg1,
-  country: "DEU" as Alpha3Code,
   location: reading,
 }
 const sha256Digest = { algorithm: "sha256" as const, digest: new Uint8Array(32).fill(7) }
 
 describe("address statement", () => {
-  test("lays out length, padded address, country, padded DG1 and reading", () => {
+  test("lays out length, padded address, padded DG1 and reading", () => {
     const bytes = getAddressStatementBytes(document)
     expect(bytes.length).toBe(ADDRESS_STATEMENT_LENGTH)
-    expect(ADDRESS_STATEMENT_LENGTH).toBe(377)
+    expect(ADDRESS_STATEMENT_LENGTH).toBe(374)
     expect(Array.from(bytes.subarray(0, 4))).toEqual([0, 28, 1, 0x35])
     expect(bytes.subarray(30, 258).every((b) => b === 0)).toBe(true)
-    expect(Array.from(bytes.subarray(258, 261))).toEqual([0, 0, 0])
-    expect(bytes.subarray(261, 354).every((b) => b === 0x3c)).toBe(true)
-    expect(Array.from(bytes.subarray(354, 356))).toEqual([0, 0])
-    expect(bytes.subarray(356).every((b) => b === 0)).toBe(true)
+    expect(bytes.subarray(258, 351).every((b) => b === 0x3c)).toBe(true)
+    expect(Array.from(bytes.subarray(351, 353))).toEqual([0, 0])
+    expect(bytes.subarray(353).every((b) => b === 0)).toBe(true)
   })
 
-  test("carries the country and the reading only for a self-declared address", () => {
+  test("carries the reading only for a self-declared address", () => {
     const bytes = getAddressStatementBytes(selfDeclared)
-    expect(bytes[356]).toBe(1)
-    expect(bytes.subarray(356)).toEqual(getAddressLocationBytes(reading))
-
-    expect(Array.from(getAddressStatementBytes(selfDeclared).subarray(258, 261))).toEqual([
-      0x44, 0x45, 0x55,
-    ])
-    expect(() =>
-      getAddressStatementBytes({ ...selfDeclared, country: "de" as Alpha3Code }),
-    ).toThrow("Not an alpha-3 country code")
+    expect(bytes[353]).toBe(1)
+    expect(bytes.subarray(353)).toEqual(getAddressLocationBytes(reading))
   })
 
   test("its digest is SHA-256 of its bytes", () => {
