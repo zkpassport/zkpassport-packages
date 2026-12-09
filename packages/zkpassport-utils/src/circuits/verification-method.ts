@@ -10,6 +10,7 @@ export {
   DEFAULT_ALLOWED_VERIFICATION_METHODS,
   getTierForVerificationMethod,
   isVerificationMethodAllowed,
+  isAddressVerificationMethodAllowed,
   expandAllowedVerificationMethods,
   parseVerificationMethod,
   parseAllowedVerificationMethod,
