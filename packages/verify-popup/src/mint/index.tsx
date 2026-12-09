@@ -261,6 +261,7 @@ function VerifyStep({
         uniqueIdentifierType: options.uniqueIdentifierType,
         oprfKeyId: options.oprfKeyId,
         allowedVerificationMethods: options.allowedVerificationMethods,
+        allowedAddressVerificationMethods: options.allowedAddressVerificationMethods,
         verifierMode: options.verifierMode,
       },
       query: options.query,

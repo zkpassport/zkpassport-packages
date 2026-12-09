@@ -976,6 +976,18 @@ describe("Address requests", () => {
     })
   })
 
+  test("asks for an address without disclosing it, and keeps a disclosure asked for", async () => {
+    const qb = await addressRequest({
+      allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],
+    })
+    expect(decode(qb.address().done().url, "c")).toEqual({ address: {} })
+
+    const disclosed = await addressRequest({})
+    expect(decode(disclosed.disclose("address").address().done().url, "c")).toEqual({
+      address: { disclose: true },
+    })
+  })
+
   test("sends the address methods in the service, and none when the service sets none", async () => {
     const withMethods = await addressRequest({
       allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],

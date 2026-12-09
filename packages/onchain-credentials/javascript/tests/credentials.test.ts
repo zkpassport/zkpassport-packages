@@ -7,7 +7,7 @@ import {
   getAbiItem,
 } from "viem"
 import { NullifierType, type Query } from "@zkpassport/utils"
-import { PolicyEvaluatorV2Abi } from "../src/abi/policy-evaluator-v2"
+import { PolicyEvaluatorV3Abi } from "../src/abi/policy-evaluator-v3"
 import { sepolia } from "viem/chains"
 import {
   CredentialsClient,
@@ -71,6 +71,8 @@ const RAW_REQUIREMENTS = {
   includedNationalities: [],
   excludedNationalities: ["PRK"],
   allowedVerificationMethods: [] as bigint[],
+  addressRequired: false,
+  allowedAddressVerificationMethods: [] as bigint[],
 }
 
 const SAMPLE_REQUIREMENTS: CredentialPolicyRequirements = {
@@ -307,7 +309,7 @@ describe("CredentialsClient issue helpers", () => {
 
     // The bytes must decode back through the evaluator's own decodeProofData layout.
     const proofDataAbi = getAbiItem({
-      abi: PolicyEvaluatorV2Abi,
+      abi: PolicyEvaluatorV3Abi,
       name: "decodeProofData",
     }).outputs
     const [decoded] = decodeAbiParameters(proofDataAbi, proofData)
@@ -416,12 +418,12 @@ describe("submitIssueCall", () => {
 const SALT = "0x0000000000000000000000000000000000000000000000000000000000000007" as const
 
 const REQUIREMENTS_ABI = getAbiItem({
-  abi: PolicyEvaluatorV2Abi,
+  abi: PolicyEvaluatorV3Abi,
   name: "decodeRequirements",
 }).outputs
 
 describe("encodeCredentialPolicyRequirements", () => {
-  test("round-trips through the evaluator's schema-2 layout", () => {
+  test("round-trips through the evaluator's schema-3 layout", () => {
     const encoded = encodeCredentialPolicyRequirements(SAMPLE_REQUIREMENTS)
     const [decoded] = decodeAbiParameters(REQUIREMENTS_ABI, encoded)
     expect(decoded).toEqual({
@@ -461,6 +463,54 @@ describe("encodeCredentialPolicyRequirements verification methods", () => {
       }),
     )
     expect(without.allowedVerificationMethods).toEqual([])
+  })
+
+  test("encodes an address requirement and its verification methods", () => {
+    const [none] = decodeAbiParameters(
+      REQUIREMENTS_ABI,
+      encodeCredentialPolicyRequirements(SAMPLE_REQUIREMENTS),
+    )
+    expect(none.addressRequired).toBe(false)
+    expect(none.allowedAddressVerificationMethods).toEqual([])
+
+    const [address] = decodeAbiParameters(
+      REQUIREMENTS_ABI,
+      encodeCredentialPolicyRequirements({
+        ...SAMPLE_REQUIREMENTS,
+        address: { allowedVerificationMethods: [1, 201] },
+      }),
+    )
+    expect(address.addressRequired).toBe(true)
+    expect(address.allowedAddressVerificationMethods).toEqual([1n, 201n])
+  })
+
+  test("getRequirements decodes a schema-3 policy's address requirement", async () => {
+    const { client } = stubClient((p) => {
+      if (p.functionName === "schemaVersion") return 3n
+      if (p.functionName === "decodeRequirements")
+        return {
+          ...RAW_REQUIREMENTS,
+          addressRequired: true,
+          allowedAddressVerificationMethods: [2n],
+        }
+      throw new Error(`unexpected read ${p.functionName}`)
+    })
+    const credentials = new CredentialsClient({ client, address: REGISTRY })
+    expect(await credentials.getRequirements(SAMPLE_POLICY)).toEqual({
+      ...SAMPLE_REQUIREMENTS,
+      address: { allowedVerificationMethods: [2] },
+    })
+  })
+
+  test("getRequirements still decodes a schema-2 policy, which has no address", async () => {
+    const { allowedAddressVerificationMethods: _, addressRequired: __, ...v2 } = RAW_REQUIREMENTS
+    const { client } = stubClient((p) => {
+      if (p.functionName === "schemaVersion") return 2n
+      if (p.functionName === "decodeRequirements") return v2
+      throw new Error(`unexpected read ${p.functionName}`)
+    })
+    const credentials = new CredentialsClient({ client, address: REGISTRY })
+    expect(await credentials.getRequirements(SAMPLE_POLICY)).toEqual(SAMPLE_REQUIREMENTS)
   })
 
   test("getRequirements decodes a policy's verification methods", async () => {
@@ -723,6 +773,22 @@ describe("credentialRequirementsFromQuery", () => {
   })
 })
 
+describe("credentialRequirementsFromQuery address", () => {
+  test("carries an undisclosed address over, and refuses a disclosed one", () => {
+    expect(credentialRequirementsFromQuery({ address: {} })).toEqual({
+      requirements: {
+        minAge: 0,
+        includedNationalities: [],
+        excludedNationalities: [],
+        address: {},
+      },
+    })
+    expect(credentialRequirementsFromQuery({ address: { disclose: true } })).toEqual({
+      unsupported: [{ field: "address", method: "disclose" }],
+    })
+  })
+})
+
 describe("credentialQueryFromRequirements", () => {
   test("writes each requirement as the SDK query check that asks for it", () => {
     const query = credentialQueryFromRequirements({
@@ -766,6 +832,12 @@ describe("credentialQueryFromRequirements", () => {
         includedNationalities: [],
         excludedNationalities: [],
         facematchMode: "regular",
+      },
+      {
+        minAge: 0,
+        includedNationalities: [],
+        excludedNationalities: [],
+        address: {},
       },
     ]
     for (const requirements of cases) {

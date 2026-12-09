@@ -5,6 +5,10 @@ import { circuitVersionToBytes32, type CircuitManifest } from "@zkpassport/utils
 import RegistryInstance from "registry-contracts/out/RegistryInstance.sol/RegistryInstance.json"
 import RootVerifier from "registry-contracts/out/RootVerifier.sol/RootVerifier.json"
 import SubVerifier from "registry-contracts/out/SubVerifier.sol/SubVerifier.json"
+import InputsExtractor from "registry-contracts/out/InputsExtractor.sol/InputsExtractor.json"
+import VerifierHelper from "registry-contracts/out/VerifierHelper.sol/VerifierHelper.json"
+import PolicyEvaluatorV3 from "onchain-credentials-contracts/out/PolicyEvaluatorV3.sol/PolicyEvaluatorV3.json"
+import ZKPassportCredentials from "onchain-credentials-contracts/out/ZKPassportCredentials.sol/ZKPassportCredentials.json"
 import {
   type Abi,
   type Address,
@@ -14,6 +18,7 @@ import {
   http,
   parseEther,
   publicActions,
+  type TransactionReceipt,
   walletActions,
   zeroAddress,
   zeroHash,
@@ -21,6 +26,13 @@ import {
 import type { OuterEvmVerifier } from "./packaged-circuits"
 
 export type RegistryOverrides = NonNullable<Parameters<typeof createRegistryClient>[1]>
+
+export type ContractCall = {
+  address: Address
+  abi: Abi | readonly unknown[]
+  functionName: string
+  args: readonly unknown[]
+}
 
 export type ChainFork = {
   rpcUrl: string
@@ -34,7 +46,8 @@ export type ChainFork = {
   /**
    * Make the RootVerifier at `rootVerifier` verify `version`'s outer EVM proofs with `verifiers`,
    * through a SubVerifier deployed on this fork with the OPRF key hash of `settingsFrom`'s
-   * SubVerifier, sending everything as the RootVerifier's admin
+   * SubVerifier, and hand contracts this checkout's VerifierHelper for `version`, sending
+   * everything as the RootVerifier's admin
    */
   registerSubVerifier: (options: {
     rootVerifier: Address
@@ -42,6 +55,18 @@ export type ChainFork = {
     verifiers: OuterEvmVerifier[]
     settingsFrom: string
   }) => Promise<void>
+  /**
+   * Deploy a dev-mode PolicyEvaluatorV3 that verifies through `rootVerifier`, and a
+   * ZKPassportCredentials for `domain` that uses it, both as `admin`. Returns the credentials
+   * contract's address.
+   */
+  deployCredentials: (options: {
+    rootVerifier: Address
+    domain: string
+    admin: Address
+  }) => Promise<Address>
+  /** Send `call` as `account`, impersonated and funded, and wait for it to succeed */
+  sendAs: (account: Address, call: ContractCall) => Promise<TransactionReceipt>
   stop: () => void
 }
 
@@ -49,10 +74,18 @@ export type FetchProxy = { blocked: string[]; stop: () => void }
 
 type AnvilClient = ReturnType<typeof createAnvilClient>
 
+type LinkReference = { start: number; length: number }
+
 // A JSON import types the ABIs' fields as plain strings, not the literals viem's Abi expects
 const REGISTRY_INSTANCE_ABI = RegistryInstance.abi as Abi
 const ROOT_VERIFIER_ABI = RootVerifier.abi as Abi
 const SUB_VERIFIER_ABI = SubVerifier.abi as Abi
+const VERIFIER_HELPER_ABI = VerifierHelper.abi as Abi
+const POLICY_EVALUATOR_V3_ABI = PolicyEvaluatorV3.abi as Abi
+const ZKPASSPORT_CREDENTIALS_ABI = ZKPassportCredentials.abi as Abi
+
+// The NullifierType PolicyEvaluatorV3 requires of a policy that enforces uniqueness
+const NON_SALTED_MOCK_NULLIFIER = 2
 
 /**
  * Start Anvil with a fork of the chain at `forkUrl`, at its latest block, mining a block every
@@ -79,6 +112,21 @@ export async function startChainFork(forkUrl: string): Promise<ChainFork> {
     registry: { rpcUrl },
     registerCircuitRoot: (manifest, registry) => registerCircuitRoot(rpcUrl, manifest, registry),
     registerSubVerifier: (options) => registerSubVerifier(rpcUrl, options),
+    deployCredentials: (options) => deployCredentials(rpcUrl, options),
+    sendAs: (account, call) => {
+      const client = createAnvilClient(rpcUrl)
+      return sendAs(client, account, async () => {
+        const hash = await client.writeContract({
+          account,
+          chain: null,
+          address: call.address,
+          abi: call.abi as Abi,
+          functionName: call.functionName,
+          args: call.args,
+        })
+        return waitForSuccess(client, hash, `Sending ${call.functionName}`)
+      })
+    },
     stop: () => anvil.kill(),
   }
 }
@@ -167,6 +215,8 @@ async function registerSubVerifier(
   const versionKey = circuitVersionToBytes32(version) as Hex
   const admin = (await readRootVerifier("admin")) as Address
   const currentSubVerifier = (await readRootVerifier("subverifiers", [versionKey])) as Address
+  const currentHelper = (await readRootVerifier("helpers", [versionKey])) as Address
+  const rootRegistry = (await readRootVerifier("rootRegistry")) as Address
   const globalOPRFPubKeyHash = (await client.readContract({
     address: (await readRootVerifier("subverifiers", [
       circuitVersionToBytes32(settingsFrom),
@@ -216,7 +266,79 @@ async function registerSubVerifier(
       args: [versionKey, subVerifier],
     })
     await waitForSuccess(client, register, `Registering the SubVerifier for ${version}`)
+
+    const inputsExtractor = await deploy(
+      client,
+      admin,
+      { abi: [], bytecode: InputsExtractor.bytecode.object as Hex },
+      "the InputsExtractor library",
+    )
+    const helper = await deploy(
+      client,
+      admin,
+      {
+        abi: VERIFIER_HELPER_ABI,
+        bytecode: linkLibrary(VerifierHelper.bytecode, inputsExtractor),
+        args: [rootRegistry],
+      },
+      "the VerifierHelper",
+    )
+    const registerHelper = await client.writeContract({
+      account: admin,
+      chain: null,
+      address: rootVerifier,
+      abi: ROOT_VERIFIER_ABI,
+      functionName: currentHelper === zeroAddress ? "addHelper" : "updateHelper",
+      args: [versionKey, helper],
+    })
+    await waitForSuccess(client, registerHelper, `Registering the VerifierHelper for ${version}`)
   })
+}
+
+async function deployCredentials(
+  rpcUrl: string,
+  { rootVerifier, domain, admin }: { rootVerifier: Address; domain: string; admin: Address },
+): Promise<Address> {
+  const client = createAnvilClient(rpcUrl)
+
+  return sendAs(client, admin, async () => {
+    const evaluator = await deploy(
+      client,
+      admin,
+      {
+        abi: POLICY_EVALUATOR_V3_ABI,
+        bytecode: PolicyEvaluatorV3.bytecode.object as Hex,
+        args: [rootVerifier, true, NON_SALTED_MOCK_NULLIFIER],
+      },
+      "PolicyEvaluatorV3",
+    )
+    return deploy(
+      client,
+      admin,
+      {
+        abi: ZKPASSPORT_CREDENTIALS_ABI,
+        bytecode: ZKPassportCredentials.bytecode.object as Hex,
+        args: [domain, admin, evaluator],
+      },
+      "ZKPassportCredentials",
+    )
+  })
+}
+
+/** `bytecode` with every library placeholder it holds replaced by `library`, its only library */
+function linkLibrary(
+  bytecode: { object: string; linkReferences: Record<string, Record<string, LinkReference[]>> },
+  library: Address,
+): Hex {
+  let linked = bytecode.object
+  for (const references of Object.values(bytecode.linkReferences)) {
+    for (const { start, length } of Object.values(references).flat()) {
+      const offset = 2 + start * 2
+      linked =
+        linked.slice(0, offset) + library.slice(2).toLowerCase() + linked.slice(offset + length * 2)
+    }
+  }
+  return linked as Hex
 }
 
 function createAnvilClient(rpcUrl: string) {

@@ -14,6 +14,7 @@ import { getCredentialsAddress } from "./deployments"
 import { ZKPassportCredentialsAbi } from "./abi/zkpassport-credentials"
 import { PolicyEvaluatorV1Abi } from "./abi/policy-evaluator-v1"
 import { PolicyEvaluatorV2Abi } from "./abi/policy-evaluator-v2"
+import { PolicyEvaluatorV3Abi } from "./abi/policy-evaluator-v3"
 
 /** Structural slice of viem's PublicClient. */
 export type CredentialsReadClient = Pick<
@@ -113,6 +114,12 @@ export type CredentialPolicyRequirements = {
    * `[1, 201]` accepts tier 1 and Android camera reads. Empty or undefined means tier 1 only.
    */
   allowedVerificationMethods?: readonly number[]
+  /**
+   * The address proof the policy requires; undefined when it requires none. Its verification
+   * methods are listed as for the ID, tiers 1 and 2 only: a self-declared address commits a
+   * location reading, which `issue()` would publish. Empty or undefined means tier 1 only.
+   */
+  address?: { allowedVerificationMethods?: readonly number[] }
 }
 
 const SANCTIONS_MODES: Record<number, "normal" | "strict" | undefined> = {
@@ -133,9 +140,11 @@ const FACEMATCH_MODE_VALUES: Record<FacematchMode, number> = { regular: 1, stric
 
 // The tuple layout for createPolicy()'s and setRequirements()'s requirement bytes.
 const REQUIREMENTS_ABI = getAbiItem({
-  abi: PolicyEvaluatorV2Abi,
+  abi: PolicyEvaluatorV3Abi,
   name: "decodeRequirements",
 }).outputs
+
+const toBigInts = (values: readonly number[] | undefined) => (values ?? []).map((x) => BigInt(x))
 
 /**
  * Encode policy requirements.
@@ -155,9 +164,9 @@ export function encodeCredentialPolicyRequirements(
         : FACEMATCH_MODE_VALUES[requirements.facematchMode],
     includedNationalities: requirements.includedNationalities,
     excludedNationalities: requirements.excludedNationalities,
-    allowedVerificationMethods: (requirements.allowedVerificationMethods ?? []).map((x) =>
-      BigInt(x),
-    ),
+    allowedVerificationMethods: toBigInts(requirements.allowedVerificationMethods),
+    addressRequired: requirements.address !== undefined,
+    allowedAddressVerificationMethods: toBigInts(requirements.address?.allowedVerificationMethods),
   }
   return encodeAbiParameters(REQUIREMENTS_ABI, [value] as never)
 }
@@ -181,10 +190,10 @@ export type CredentialPolicySummary = {
 const POLICY_CREATED_EVENT = getAbiItem({ abi: ZKPassportCredentialsAbi, name: "PolicyCreated" })
 
 // The tuple layout issue()'s proofData bytes.
-const PROOF_DATA_ABI = getAbiItem({ abi: PolicyEvaluatorV2Abi, name: "decodeProofData" }).outputs
+const PROOF_DATA_ABI = getAbiItem({ abi: PolicyEvaluatorV3Abi, name: "decodeProofData" }).outputs
 
 /**
- * The verified proof as PolicyEvaluatorV2's `ProofVerificationParams` struct, which is what
+ * The verified proof as PolicyEvaluatorV3's `ProofVerificationParams` struct, which is what
  * `issue()` decodes out of its `proofData` argument. `ZKPassport.getSolidityVerifierParameters()`
  * returns this shape; deriving the params is the SDK's job, encoding them is this package's.
  */
@@ -206,7 +215,7 @@ export type IssueProofVerificationParams = {
 
 /**
  * Encode the `proofData` argument for `issue()`: the proof verification params encoded per
- * PolicyEvaluatorV2's schema-2 layout. Policies pinned to another evaluator schema need that
+ * PolicyEvaluatorV3's layout, the same in schemas 2 and 3. Policies pinned to another evaluator schema need that
  * schema's encoding instead; `getRequirements` rejects such policies before a proof request
  * is ever built.
  *
@@ -266,28 +275,36 @@ export class CredentialsClient {
    * derived from exactly what issue() will enforce.
    */
   async getRequirements(policy: CredentialPolicy): Promise<CredentialPolicyRequirements> {
-    const evaluatorRead = (functionName: string, args: readonly unknown[]) =>
+    const evaluatorRead = (
+      abi: typeof PolicyEvaluatorV2Abi | typeof PolicyEvaluatorV3Abi,
+      functionName: string,
+      args: readonly unknown[],
+    ) =>
       this.client.readContract({
         address: policy.evaluator,
-        abi: PolicyEvaluatorV2Abi,
+        abi,
         functionName,
         args,
       } as never)
 
-    const schemaVersion = (await evaluatorRead("schemaVersion", [])) as bigint
-    if (schemaVersion !== 2n) {
+    // Schema 2 policies decode with V2's layout, which has no address
+    const schemaVersion = (await evaluatorRead(PolicyEvaluatorV3Abi, "schemaVersion", [])) as bigint
+    if (schemaVersion !== 2n && schemaVersion !== 3n) {
       throw new Error(
-        `Unsupported policy evaluator schema ${schemaVersion} at ${policy.evaluator}; this SDK decodes schema 2.`,
+        `Unsupported policy evaluator schema ${schemaVersion} at ${policy.evaluator}; this SDK decodes schemas 2 and 3.`,
       )
     }
 
-    const decoded = (await evaluatorRead("decodeRequirements", [policy.requirements])) as Omit<
+    const abi = schemaVersion === 2n ? PolicyEvaluatorV2Abi : PolicyEvaluatorV3Abi
+    const decoded = (await evaluatorRead(abi, "decodeRequirements", [policy.requirements])) as Omit<
       CredentialPolicyRequirements,
-      "sanctionsMode" | "facematchMode" | "allowedVerificationMethods"
+      "sanctionsMode" | "facematchMode" | "allowedVerificationMethods" | "address"
     > & {
       sanctionsMode: number
       faceMatchMode: number
       allowedVerificationMethods: readonly bigint[]
+      addressRequired?: boolean
+      allowedAddressVerificationMethods?: readonly bigint[]
     }
 
     return {
@@ -297,6 +314,11 @@ export class CredentialsClient {
       includedNationalities: decoded.includedNationalities,
       excludedNationalities: decoded.excludedNationalities,
       allowedVerificationMethods: decoded.allowedVerificationMethods.map(Number),
+      ...(decoded.addressRequired && {
+        address: {
+          allowedVerificationMethods: (decoded.allowedAddressVerificationMethods ?? []).map(Number),
+        },
+      }),
     }
   }
 
@@ -308,7 +330,7 @@ export class CredentialsClient {
   async getDevMode(policy: CredentialPolicy): Promise<boolean> {
     return (await this.client.readContract({
       address: policy.evaluator,
-      abi: PolicyEvaluatorV2Abi,
+      abi: PolicyEvaluatorV3Abi,
       functionName: "devMode",
     } as never)) as boolean
   }
@@ -321,7 +343,7 @@ export class CredentialsClient {
   async getUniqueIdentifierType(policy: CredentialPolicy): Promise<NullifierType> {
     return (await this.client.readContract({
       address: policy.evaluator,
-      abi: PolicyEvaluatorV2Abi,
+      abi: PolicyEvaluatorV3Abi,
       functionName: "uniqueIdentifierType",
     } as never)) as NullifierType
   }
@@ -810,7 +832,12 @@ export async function submitCredentialsCall(
   )
 }
 
-export { ZKPassportCredentialsAbi, PolicyEvaluatorV1Abi, PolicyEvaluatorV2Abi }
+export {
+  ZKPassportCredentialsAbi,
+  PolicyEvaluatorV1Abi,
+  PolicyEvaluatorV2Abi,
+  PolicyEvaluatorV3Abi,
+}
 export { getCredentialsChain, getCredentialsChains, getCredentialsAddress } from "./deployments"
 export {
   credentialQueryFromRequirements,

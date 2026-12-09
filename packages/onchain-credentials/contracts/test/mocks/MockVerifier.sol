@@ -176,6 +176,19 @@ contract MockVerifierHelper is IVerifierHelper {
         require(!legacy);
         return verificationMethod;
     }
+
+    // 0: the proof carries no address
+    uint256 public addressVerificationMethod;
+
+    function setAddressVerificationMethod(uint256 scheme) external {
+        addressVerificationMethod = scheme;
+    }
+
+    function getAddressVerificationMethod(uint256 timestamp, bytes calldata) external view returns (uint256) {
+        require(addressVerificationMethod != 0, "Address proof inputs not found");
+        require(timestamp == proofTimestamp, "MockVerifierHelper: wrong address timestamp");
+        return addressVerificationMethod;
+    }
 }
 
 contract MockRootVerifier is IRootVerifier {

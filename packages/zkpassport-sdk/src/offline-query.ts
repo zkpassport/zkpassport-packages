@@ -188,6 +188,11 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
       config[topic].facematch = { mode }
       return builder as unknown as QueryBuilder
     },
+    address: () => {
+      assertNotPolicyLocked("address")
+      config[topic].address = { ...config[topic].address }
+      return builder as unknown as QueryBuilder
+    },
     raw: (query: Query) => {
       assertNotPolicyLocked("raw")
       config[topic] = query

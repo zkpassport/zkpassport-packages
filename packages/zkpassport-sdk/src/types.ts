@@ -361,6 +361,12 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
    * Best for lower security requirements that requires fast verification such as age verification.
    */
   facematch: (mode?: FacematchMode) => QueryBuilder
+  /**
+   * Requires a proof of the ID holder's address, by the verification methods the service's
+   * `allowedAddressVerificationMethods` accepts, without disclosing it. `.disclose("address")`
+   * also asks for the address itself.
+   */
+  address: () => QueryBuilder
   // @internal Seed from an already-built (serialized) Query, replacing anything
   // set so far. Used by the hosted popup.
   raw: (query: Query) => QueryBuilder<T>
