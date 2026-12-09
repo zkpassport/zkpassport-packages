@@ -342,7 +342,7 @@ export const ProofTypeLength = {
   [ProofType.SANCTIONS_EXCLUSION]: { evm: 33, standard: 2 },
   [ProofType.FACEMATCH]: { evm: 130, standard: 6 },
   [ProofType.ATTESTED_ID]: { evm: 130, standard: 6 },
-  [ProofType.ADDRESS]: { evm: 2048, standard: 67 },
+  [ProofType.ADDRESS]: { evm: 509, standard: 17 },
 }
 
 export {

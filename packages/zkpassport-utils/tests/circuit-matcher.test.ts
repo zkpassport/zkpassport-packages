@@ -1466,9 +1466,7 @@ describe("Circuit Matcher - Address", () => {
     expect(inputs.comm_in).toEqual(disclose!.comm_in)
     expect(inputs.certificate_registry_root).toBe(certs.root)
     expect(inputs.qr_data_length).toBe(signedData.length)
-    expect(
-      getSignedAddressParameters({ ...inputs, request: { ...inputs.request, disclose: false } }),
-    ).toEqual({
+    expect(getSignedAddressParameters({ ...inputs, disclose: false })).toEqual({
       verificationMethod: VerificationMethod.UIDAI_AADHAAR,
       holderLink: AddressHolderLink.SAME_DOCUMENT,
       anchors: { kind: "aadhaar", certificateRegistryRoot: BigInt(certs.root) },

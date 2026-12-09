@@ -53,12 +53,6 @@ contract AddressVerificationTest is Test {
         return inputs;
     }
 
-    function countries(string memory a, string memory b) internal pure returns (string[] memory list) {
-        list = new string[](2);
-        list[0] = a;
-        list[1] = b;
-    }
-
     function policy(uint256 entry) internal pure returns (uint256[] memory allowed) {
         allowed = new uint256[](1);
         allowed[0] = entry;
@@ -90,16 +84,11 @@ contract AddressVerificationTest is Test {
         assertEq(helper.getAddressVerificationMethod(PROOF_TIME, inputs), VerificationMethod.ATTESTED_CAPTURE_IOS);
     }
 
-    function testReadsAnEnteredAddressFromAnotherDocumentWithItsCountriesAndLocation() public view {
+    function testReadsAnEnteredAddressFromAnotherDocumentWithItsLocation() public view {
         bytes memory inputs = fixture("self-declared-android");
 
         assertEq(helper.getAddressVerificationMethod(PROOF_TIME, inputs), VerificationMethod.SELF_DECLARED_ANDROID);
         assertEq(uint8(helper.getAddressHolderLink(PROOF_TIME, inputs)), uint8(AddressHolderLink.FACE_MATCH));
-        assertTrue(helper.isAddressCountryIn(countries("FRA", "DEU"), PROOF_TIME, inputs));
-        assertFalse(helper.isAddressCountryIn(countries("DEU", "FRA"), PROOF_TIME, inputs));
-        // The exclusion list is committed sorted
-        assertTrue(helper.isAddressCountryOut(countries("CAN", "USA"), PROOF_TIME, inputs));
-        assertFalse(helper.isAddressCountryOut(countries("USA", "CAN"), PROOF_TIME, inputs));
 
         AddressLocation memory location = helper.getAddressLocation(PROOF_TIME, inputs);
         assertEq(location.latitude, 5093753);
@@ -108,10 +97,8 @@ contract AddressVerificationTest is Test {
         assertEq(location.timestamp, 1796256000);
     }
 
-    function testAnswersNoCountryListOrLocationTheProofDoesNotCarry() public {
+    function testRefusesALocationTheProofDoesNotCarry() public {
         bytes memory inputs = fixture("attested-ios");
-        assertFalse(helper.isAddressCountryIn(countries("FRA", "DEU"), PROOF_TIME, inputs));
-        assertFalse(helper.isAddressCountryOut(countries("CAN", "USA"), PROOF_TIME, inputs));
         vm.expectRevert("Address has no location");
         helper.getAddressLocation(PROOF_TIME, inputs);
     }
