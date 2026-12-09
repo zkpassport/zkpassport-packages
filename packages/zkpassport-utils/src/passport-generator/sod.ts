@@ -56,6 +56,8 @@ export function generateSod(
   signatureAlgorithm: AlgorithmIdentifier = new AlgorithmIdentifier({
     algorithm: "1.2.840.113549.1.1.11", // sha256WithRSAEncryption
   }),
+  /** Data groups after DG2 the SOD also hashes, such as DG11 */
+  otherDataGroups: { number: DataGroupNumber; value: Uint8Array }[] = [],
 ) {
   const digestAlgorithms = new DigestAlgorithmIdentifiers([
     new DigestAlgorithmIdentifier({ algorithm: getHashAlgorithmIdentifier(hashAlgorithm) }),
@@ -63,7 +65,11 @@ export function generateSod(
   const hash = HASH_FUNCTIONS[hashAlgorithm]
 
   const dg1Hash = hash(dg1.toUInt8Array())
-  const encapContentInfo = generateEncapContentInfo(dg1Hash, hashAlgorithm)
+  const encapContentInfo = generateEncapContentInfo(
+    dg1Hash,
+    hashAlgorithm,
+    otherDataGroups.map(({ number, value }) => ({ number, hash: hash(value) })),
+  )
   const eContentHash = hash(new Uint8Array(encapContentInfo.eContent!.single!.buffer))
 
   const signerInfo = new SignerInfo({
@@ -117,7 +123,11 @@ export function wrapSodInContentInfo(sod: SignedData) {
   return new ContentInfo({ contentType: id_signedData, content: AsnSerializer.serialize(sod) })
 }
 
-function generateEncapContentInfo(dg1Hash: Uint8Array, hashAlgorithm: HashAlgorithm) {
+function generateEncapContentInfo(
+  dg1Hash: Uint8Array,
+  hashAlgorithm: HashAlgorithm,
+  otherDataGroupHashes: { number: DataGroupNumber; hash: Uint8Array }[],
+) {
   const ldsSecurityObject = new LDSSecurityObject()
   ldsSecurityObject.version = LDSSecurityObjectVersion.v0
   ldsSecurityObject.hashAlgorithm = new DigestAlgorithmIdentifier({
@@ -133,6 +143,9 @@ function generateEncapContentInfo(dg1Hash: Uint8Array, hashAlgorithm: HashAlgori
       // A placeholder DG2 hash, cut to the length of the DG1 hash
       hash: new Uint8Array(64).map((_, index) => (index % 8) + 1).slice(0, dg1Hash.length).buffer,
     }),
+    ...otherDataGroupHashes.map(
+      ({ number, hash }) => new DataGroupHash({ number, hash: new Uint8Array(hash).buffer }),
+    ),
   ]
 
   return new EncapsulatedContentInfo({

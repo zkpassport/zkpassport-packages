@@ -4,9 +4,11 @@ import type { RegistryClient } from "@zkpassport/registry"
 import {
   AsyncOrderedMT,
   extractTBS,
+  formatAddressCommittedInputs,
   getAgeCircuitInputs,
   getBindCircuitInputs,
   getBitSize,
+  getChipAddressCircuitInputs,
   getCscaForPassportAsync,
   getDiscloseCircuitInputs,
   getDSCCircuitInputs,
@@ -25,6 +27,7 @@ import {
   getRSAInfo,
   getSanctionsExclusionCheckCircuitInputs,
   getServiceScopeHash,
+  getSignedAddressParameters,
   getServiceSubscopeHash,
   getSodSignatureAlgorithmHashAlgorithm,
   getSodSignatureAlgorithmType,
@@ -42,6 +45,8 @@ import {
   type Query,
   type QueryResult,
   parseDocumentType,
+  processSodSignature,
+  VerificationMethod,
 } from "@zkpassport/utils"
 
 const SALT = BigInt("0x" + "11".repeat(31))
@@ -58,7 +63,13 @@ const APPLE_APP_ATTEST_ROOT_KEY_LEAF =
 const ZKPASSPORT_IOS_APP_ID_HASH =
   "0x1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b"
 
-type ProofStep = { name: string; inputs: object; committedInputs?: unknown }
+type ProofStep = {
+  name: string
+  inputs: object
+  committedInputs?: unknown
+  /** The key the app records the committed inputs under, when not the circuit's name */
+  committedInputsKey?: string
+}
 
 type Prover = {
   prove: (
@@ -118,16 +129,18 @@ export async function proveSubproofs({
   overrides?: ProvingOverrides
 }): Promise<{ subproofs: ProofResult[]; queryResult: QueryResult }> {
   const unhandled = Object.keys(query).filter(
-    (field) => !["age", "nationality", "document_type", "sanctions", "bind"].includes(field),
+    (field) =>
+      !["age", "nationality", "document_type", "sanctions", "bind", "address"].includes(field),
   )
   if (
     unhandled.length > 0 ||
     (query.age && !query.age.gte) ||
     (query.nationality && !query.nationality.disclose) ||
-    (query.document_type && !query.document_type.disclose)
+    (query.document_type && !query.document_type.disclose) ||
+    (query.address && passport.address?.verificationMethod !== VerificationMethod.ICAO_CHIP)
   ) {
     throw new Error(
-      `Only age.gte, nationality.disclose, document_type.disclose, sanctions and bind are handled, got ${JSON.stringify(query)}`,
+      `Only age.gte, nationality.disclose, document_type.disclose, sanctions, bind and a chip's address are handled, got ${JSON.stringify(query)}`,
     )
   }
 
@@ -213,6 +226,45 @@ export async function proveSubproofs({
       committedInputs: { data: query.bind },
     })
   }
+  if (query.address) {
+    const answersOnlyTheAddress = steps.length === 3
+    const [salts, , scopeHash, subscopeHash, currentDate] = disclosureArgs
+    const inputs = await getChipAddressCircuitInputs(
+      passport,
+      query,
+      salts,
+      scopeHash,
+      subscopeHash,
+      currentDate,
+    )
+    steps.push({
+      name: getChipAddressCircuitName(passport, { evm }),
+      inputs,
+      committedInputs: {
+        bytes: Array.from(formatAddressCommittedInputs(getSignedAddressParameters(inputs))),
+      },
+      committedInputsKey: evm ? "address_evm" : "address",
+    })
+    // An address proof carries no nullifier, so a disclosure proof carries the bundle's, as the
+    // app adds one when only address proofs answer the request
+    if (answersOnlyTheAddress) {
+      const discloseInputs = required(
+        await getDiscloseCircuitInputs(passport, query, ...disclosureArgs),
+        "disclose_bytes",
+      )
+      const dg1 = discloseInputs.salted_dg1.value as number[]
+      steps.push({
+        name: getDisclosureCircuitName("disclose_bytes", { evm }),
+        inputs: discloseInputs,
+        committedInputs: {
+          disclosedBytes: dg1
+            .slice(5)
+            .map((byte, index) => byte * discloseInputs.disclose_mask[index]),
+          discloseMask: discloseInputs.disclose_mask,
+        },
+      })
+    }
+  }
 
   let prover: Prover | undefined
   const subproofs: ProofResult[] = []
@@ -229,7 +281,7 @@ export async function proveSubproofs({
         index,
         total: steps.length,
         ...(step.committedInputs
-          ? { committedInputs: { [circuit.name]: step.committedInputs } }
+          ? { committedInputs: { [step.committedInputsKey ?? circuit.name]: step.committedInputs } }
           : {}),
       } as ProofResult)
     }
@@ -549,6 +601,14 @@ function getQueryResult(passport: PassportViewModel, query: Query): QueryResult 
   if (query.bind) {
     result.bind = query.bind
   }
+  if (query.address) {
+    result.address = {
+      ...(query.address.disclose && { disclose: { result: passport.address!.address.text } }),
+      verificationMethod: VerificationMethod.ICAO_CHIP,
+      source: "document",
+      holderLink: "same_document",
+    }
+  }
   return result as QueryResult
 }
 
@@ -567,6 +627,19 @@ function getIntegrityToDisclosureSalts(salt: bigint) {
     expiryDateSalt: publicSalt,
     privateNullifierSalt: salt,
   }
+}
+
+/**
+ * The chip address circuit for a passport, as zkpassport-mobile-app's getChipAddressCircuit names
+ * it: eContent's hash and the size of the SOD signature as the base proofs take it
+ */
+function getChipAddressCircuitName(passport: PassportViewModel, { evm }: { evm: boolean }) {
+  const dgHash = passport.sod.encapContentInfo.eContent.hashAlgorithm.toLowerCase().replace("-", "")
+  const signatureBytes = processSodSignature(
+    passport.sod.signerInfo.signature.toNumberArray(),
+    passport,
+  ).length
+  return `address_chip_dg_${dgHash}_sig_${signatureBytes}${evm ? "_evm" : ""}`
 }
 
 /**
