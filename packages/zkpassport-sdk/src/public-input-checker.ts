@@ -2261,9 +2261,10 @@ export class PublicInputChecker {
   }
 
   /**
-   * What an address proof committed, against the request and the reported result: a genuine
-   * attestation by the ZKPassport app on the platform its method names, the disclosed address,
-   * the country lists, how the address is tied to the holder and the location reading.
+   * What an address proof committed, against the request and the reported result: the anchors its
+   * method rests on (a genuine attestation by the ZKPassport app on the platform the method names,
+   * or a registry root holding the Aadhaar QR's certificate; a chip address has none), the disclosed
+   * address, the country lists, how the address is tied to the holder and the location reading.
    */
   public static async checkAddressPublicInputs(
     originalQuery: Query,
@@ -2275,12 +2276,7 @@ export class PublicInputChecker {
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
-    const fail = (
-      key: "eq" | "disclose" | "circuit",
-      expected: string,
-      received: string,
-      message: string,
-    ) => {
+    const fail = (key: "eq" | "disclose", expected: string, received: string, message: string) => {
       console.warn(message)
       isCorrect = false
       queryResultErrors.address = {
@@ -2290,58 +2286,70 @@ export class PublicInputChecker {
     }
 
     const { verificationMethod, anchors } = parameters
-    if (anchors.kind !== "attested") {
-      fail(
-        "circuit",
-        "A device-attested or self-declared address",
-        String(verificationMethod),
-        "No address circuit this SDK verifies proves this verification method",
+    if (anchors.kind === "aadhaar") {
+      const root = anchors.certificateRegistryRoot.toString(16)
+      const certificate = await this.checkRegistryRoot(
+        (registry) => registry.isCertificateRootValid(root, timestamp),
+        devMode,
+        originalQuery,
+        queryResultErrors,
+        {
+          section: "address",
+          field: "certificate",
+          expected: "A valid root from ZKPassport Registry",
+          received: `Got invalid certificate registry root: ${root}`,
+          message: "The Aadhaar QR was signed by an unrecognized certificate",
+        },
+        registryClient,
       )
-      return { isCorrect, queryResultErrors }
+      isCorrect = isCorrect && certificate.isCorrect
     }
-    const android =
-      verificationMethod === VerificationMethod.ATTESTED_CAPTURE_ANDROID ||
-      verificationMethod === VerificationMethod.SELF_DECLARED_ANDROID
-    const rootKeys = android
-      ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
-      : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
-    const committed = {
-      rootKeyLeaf: toHex(anchors.rootKeyLeaf, true),
-      // Any value but production's fails the production check
-      environment: anchors.environment === 1n ? ("production" as const) : ("development" as const),
-      appIdHash: toHex(anchors.appIdHash, true),
-      revocationRoot: toHex(anchors.revocationRoot, true),
-    }
-    if (!rootKeys.includes(committed.rootKeyLeaf)) {
-      fail(
-        "eq",
-        rootKeys.join(" or "),
-        committed.rootKeyLeaf,
-        "The address attestation's root key is not its platform's",
+    if (anchors.kind === "attested") {
+      const android =
+        verificationMethod === VerificationMethod.ATTESTED_CAPTURE_ANDROID ||
+        verificationMethod === VerificationMethod.SELF_DECLARED_ANDROID
+      const rootKeys = android
+        ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
+        : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
+      const committed = {
+        rootKeyLeaf: toHex(anchors.rootKeyLeaf, true),
+        // Any value but production's fails the production check
+        environment:
+          anchors.environment === 1n ? ("production" as const) : ("development" as const),
+        appIdHash: toHex(anchors.appIdHash, true),
+        revocationRoot: toHex(anchors.revocationRoot, true),
+      }
+      if (!rootKeys.includes(committed.rootKeyLeaf)) {
+        fail(
+          "eq",
+          rootKeys.join(" or "),
+          committed.rootKeyLeaf,
+          "The address attestation's root key is not its platform's",
+        )
+      }
+      const integrityAnchor = android ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
+      if (anchors.integrityAnchor !== integrityAnchor) {
+        fail(
+          "eq",
+          toHex(integrityAnchor, true),
+          toHex(anchors.integrityAnchor, true),
+          "Invalid address attestation integrity key",
+        )
+      }
+      const attestation = await this.checkAttestationAnchors(
+        committed,
+        "address",
+        devMode,
+        timestamp,
+        originalQuery,
+        registryClient,
       )
-    }
-    const integrityAnchor = android ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
-    if (anchors.integrityAnchor !== integrityAnchor) {
-      fail(
-        "eq",
-        toHex(integrityAnchor, true),
-        toHex(anchors.integrityAnchor, true),
-        "Invalid address attestation integrity key",
-      )
-    }
-    const attestation = await this.checkAttestationAnchors(
-      committed,
-      "address",
-      devMode,
-      timestamp,
-      originalQuery,
-      registryClient,
-    )
-    isCorrect = isCorrect && attestation.isCorrect
-    if (attestation.queryResultErrors.address) {
-      queryResultErrors.address = {
-        ...attestation.queryResultErrors.address,
-        ...queryResultErrors.address,
+      isCorrect = isCorrect && attestation.isCorrect
+      if (attestation.queryResultErrors.address) {
+        queryResultErrors.address = {
+          ...attestation.queryResultErrors.address,
+          ...queryResultErrors.address,
+        }
       }
     }
 
