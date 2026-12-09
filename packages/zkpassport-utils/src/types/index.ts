@@ -7,6 +7,7 @@ import type { SOD } from "../passport"
 import type { CountryName } from "./countries"
 import type { DigestAlgorithm, SignatureAlgorithm } from "../cms/types"
 import type { AddressLocation } from "../proof-of-address/attestation"
+import type { DocumentAddress } from "../proof-of-address/types"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "@/utils"
 export type { DigestAlgorithm, SignatureAlgorithm }
@@ -60,6 +61,8 @@ export type PassportViewModel = {
   sod: SOD
   appVersion: string
   aadhaar?: AadhaarCredential
+  // The address the document carries, once the user confirmed it at scan; absent when it has none
+  address?: DocumentAddress
 }
 
 export type AadhaarCredential = {

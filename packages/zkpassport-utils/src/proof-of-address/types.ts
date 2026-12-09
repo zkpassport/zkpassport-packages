@@ -1,3 +1,5 @@
+import type { VerificationMethod } from "../types/verification-method"
+
 /**
  * The address fields read from a document, before encoding. `regula` is the `Address` field of a
  * Regula document read; `aamva` is the address elements of a US or Canadian licence barcode.
@@ -10,6 +12,15 @@ export type AddressEvidence =
 export interface CanonicalAddress {
   version: typeof CANONICAL_ADDRESS_VERSION
   text: string
+}
+
+/** The address a document carries, as the user confirmed it when the document was scanned */
+export type DocumentAddress = {
+  address: CanonicalAddress
+  /** How the address was read: the verification method of the document it came from */
+  verificationMethod: VerificationMethod
+  /** Unix time in seconds */
+  capturedAt: number
 }
 
 export const CANONICAL_ADDRESS_VERSION = 1
