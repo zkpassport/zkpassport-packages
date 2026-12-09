@@ -60,6 +60,8 @@ import {
   getAttestedAddressStep,
   getAttestedIdStep,
   getFacematchStep,
+  DEVICES,
+  type Platform,
   type SelfDeclaredAddress,
 } from "./device-attestation"
 
@@ -103,6 +105,8 @@ export type ProvingOverrides = {
   selfDeclaredAddress?: SelfDeclaredAddress
   /** A second ID whose address the app proves, matched to the face on both portraits */
   addressDocument?: PassportViewModel
+  /** The phone that attests camera reads, face matches and addresses, an iPhone by default */
+  platform?: Platform
 }
 
 /** An App Attest attestation of a face match, as the facematch_ios circuit takes it */
@@ -180,6 +184,7 @@ export async function proveSubproofs({
   ] as const
 
   // A camera-read ID's attested ID proof stands in for a chip's DSC, ID data and integrity proofs
+  const platform = overrides.platform ?? "ios"
   const getCertificates = async () => overrides.certificates ?? (await registry.getCertificates())
   const steps: ProofStep[] = isAadhaarPassport(passport)
     ? [
@@ -189,7 +194,7 @@ export async function proveSubproofs({
         },
       ]
     : isChiplessPassport(passport)
-      ? [await getAttestedIdStep(passport, salts)]
+      ? [await getAttestedIdStep(passport, salts, platform)]
       : await getChipBaseSteps(passport, salts, await getCertificates())
   const baseStepCount = steps.length
 
@@ -251,7 +256,7 @@ export async function proveSubproofs({
     const facematchQuery = query.facematch
       ? query
       : { ...query, facematch: { mode: "strict" as const } }
-    steps.push(await getFacematchStep(passport, facematchQuery, ...disclosureArgs))
+    steps.push(await getFacematchStep(passport, facematchQuery, platform, ...disclosureArgs))
   }
   const [, , scopeHash, subscopeHash, currentDate] = disclosureArgs
   if (query.address && (overrides.selfDeclaredAddress || overrides.addressDocument)) {
@@ -259,6 +264,7 @@ export async function proveSubproofs({
       await getAttestedAddressStep(
         passport,
         query,
+        platform,
         { selfDeclared: overrides.selfDeclaredAddress, addressDocument: overrides.addressDocument },
         salts,
         scopeHash,
@@ -312,6 +318,7 @@ export async function proveSubproofs({
       await getAttestedAddressStep(
         passport,
         query,
+        platform,
         {},
         salts,
         scopeHash,
@@ -668,7 +675,7 @@ function required<T extends object>(inputs: T | null | undefined, circuitName: s
 function getQueryResult(
   passport: PassportViewModel,
   query: Query,
-  { selfDeclaredAddress, addressDocument }: ProvingOverrides = {},
+  { selfDeclaredAddress, addressDocument, platform = "ios" }: ProvingOverrides = {},
 ): QueryResult {
   const result: Record<string, unknown> = {}
   if (query.age) {
@@ -706,9 +713,9 @@ function getQueryResult(
     result.address = {
       ...(query.address.disclose && { disclose: { result: address.text } }),
       verificationMethod: selfDeclaredAddress
-        ? VerificationMethod.SELF_DECLARED_IOS
+        ? DEVICES[platform].selfDeclaredMethod
         : addressDocument || isChiplessPassport(passport)
-          ? VerificationMethod.ATTESTED_CAPTURE_IOS
+          ? DEVICES[platform].attestedMethod
           : passport.address!.verificationMethod,
       source: selfDeclaredAddress ? "self_declared" : "document",
       holderLink: addressDocument ? "face_match" : "same_document",

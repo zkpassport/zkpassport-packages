@@ -11,6 +11,7 @@ import {
 import { createMockPassport } from "@zkpassport/utils/mock-passports"
 import { encodeAddress } from "@zkpassport/utils/proof-of-address"
 import { calculateCircuitRoot, PACKAGED_CERT_TYPE_UIDAI } from "@zkpassport/utils/registry"
+import { DEVICES, type Platform } from "./device-attestation"
 
 /** A copy of `proof` with one byte of its proof body flipped */
 export function withFlippedProofByte(proof: ProofResult): ProofResult {
@@ -78,7 +79,13 @@ export function createMockCameraReadId({
   documentNumber = "ZP2222222",
   portrait = "e2e camera-read portrait",
   address = "HAUPTSTRASSE 5\n10115 BERLIN",
-}: { documentNumber?: string; portrait?: string; address?: string } = {}): PassportViewModel {
+  platform = "ios",
+}: {
+  documentNumber?: string
+  portrait?: string
+  address?: string
+  platform?: Platform
+} = {}): PassportViewModel {
   const passport = createMockPassport({ documentNumber })
   return {
     ...passport,
@@ -86,10 +93,10 @@ export function createMockCameraReadId({
     sod: undefined as unknown as PassportViewModel["sod"],
     dataGroups: passport.dataGroups.filter((dg) => dg.groupNumber === 1),
     originalPhoto: Buffer.from(portrait).toString("base64"),
-    verificationMethod: VerificationMethod.ATTESTED_CAPTURE_IOS,
+    verificationMethod: DEVICES[platform].attestedMethod,
     address: {
       address: encodeAddress({ source: "regula", address }),
-      verificationMethod: VerificationMethod.ATTESTED_CAPTURE_IOS,
+      verificationMethod: DEVICES[platform].attestedMethod,
       capturedAt: Math.floor(Date.now() / 1000),
     },
   }

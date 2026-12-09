@@ -7,8 +7,10 @@ import {
   encodeAddressClientData,
 } from "@zkpassport/utils/proof-of-address"
 import {
+  attestOnAndroid,
   attestOnIos,
   getFaceMatchClientData,
+  MOCK_ANDROID_CHAIN,
   type MockAttestation,
   MockAttestationType,
 } from "@zkpassport/utils/mock-attestations"
@@ -63,26 +65,61 @@ const toField = (value: bigint) => `0x${(value % FIELD_MODULUS).toString(16)}`
 
 const STRICT = 2
 
+/** The phone the headless app attests as */
+export type Platform = "ios" | "android"
+
+type Device = {
+  attest: (
+    clientData: Uint8Array,
+    clientDataMaxLen: number,
+    currentDate: number,
+  ) => Promise<MockAttestation>
+  /** The circuit for this phone's attestation chain, e.g. facematch_ios */
+  circuit: (prefix: string) => string
+  attestedMethod: VerificationMethod
+  selfDeclaredMethod: VerificationMethod
+}
+
+/** How each phone attests, and the circuits and methods its proofs use */
+export const DEVICES: Record<Platform, Device> = {
+  ios: {
+    attest: (clientData, maxLen) => attestOnIos(clientData, maxLen),
+    circuit: (prefix) => `${prefix}_ios`,
+    attestedMethod: VerificationMethod.ATTESTED_CAPTURE_IOS,
+    selfDeclaredMethod: VerificationMethod.SELF_DECLARED_IOS,
+  },
+  android: {
+    attest: (clientData, maxLen, currentDate) =>
+      attestOnAndroid(clientData, maxLen, { currentDate }),
+    circuit: (prefix) => `${prefix}_android_${MOCK_ANDROID_CHAIN}`,
+    attestedMethod: VerificationMethod.ATTESTED_CAPTURE_ANDROID,
+    selfDeclaredMethod: VerificationMethod.SELF_DECLARED_ANDROID,
+  },
+}
+
 /**
- * The attested_id_ios proof of a camera-read ID: the iPhone's attestation of its DG1 and of the
+ * The attested ID proof of a camera-read ID: the phone's attestation of its DG1 and of the
  * portrait the face was strictly matched against, in place of a chip's three base proofs
  */
 export async function getAttestedIdStep(
   passport: PassportViewModel,
   salts: IntegrityToDisclosureSalts,
+  platform: Platform,
 ): Promise<AttestedProofStep> {
   const dg1 = passport.dataGroups.find((dg) => dg.groupNumber === 1)!.value
   const portraitHash = getPortraitHash(passport)
-  const attestation = await attestOnIos(
+  const device = DEVICES[platform]
+  const attestation = await device.attest(
     getFaceMatchClientData({
       mode: STRICT,
       digest: calculateAttestedDigest(Uint8Array.from(dg1), portraitHash),
       attestationType: MockAttestationType.ATTESTED_ID,
     }),
     169,
+    Math.floor(Date.now() / 1000),
   )
   return {
-    name: "attested_id_ios",
+    name: device.circuit("attested_id"),
     inputs: {
       ...attestation.inputs,
       salted_dg1: {
@@ -96,28 +133,31 @@ export async function getAttestedIdStep(
       portrait_hash: Array.from(portraitHash),
     },
     committedInputs: getCommittedAnchors(attestation, "strict"),
-    committedInputsKey: "attested_id_ios",
+    committedInputsKey: `attested_id_${platform}`,
   }
 }
 
-/** The facematch_ios proof the request asks for: the iPhone matched the face to the ID's portrait */
+/** The face match proof the request asks for: the phone matched the face to the ID's portrait */
 export async function getFacematchStep(
   passport: PassportViewModel,
   query: Query,
+  platform: Platform,
   ...disclosureArgs: [IntegrityToDisclosureSalts, bigint, bigint, bigint, number]
 ): Promise<AttestedProofStep> {
   const mode = query.facematch?.mode ?? "regular"
   const [salts, nullifierSecret, scopeHash, subscopeHash, currentDate] = disclosureArgs
-  const attestation = await attestOnIos(
+  const device = DEVICES[platform]
+  const attestation = await device.attest(
     getFaceMatchClientData({
       mode: mode === "regular" ? 1 : 2,
       digest: getIdentityDg2Hash(passport).digest,
       attestationType: MockAttestationType.FACE_MATCH,
     }),
     169,
+    currentDate,
   )
   return {
-    name: "facematch_ios",
+    name: device.circuit("facematch"),
     inputs: {
       ...(await getFacematchCircuitInputs(
         passport,
@@ -137,12 +177,13 @@ export async function getFacematchStep(
 }
 
 /**
- * The address_attested_ios proof of an address the iPhone attests: the ID's own, one the user
- * typed (tier 3), or a second ID's, matched to the face on both portraits
+ * The attested address proof of an address the phone attests: the ID's own, one the user typed
+ * (tier 3), or a second ID's, matched to the face on both portraits
  */
 export async function getAttestedAddressStep(
   passport: PassportViewModel,
   query: Query,
+  platform: Platform,
   {
     selfDeclared,
     addressDocument,
@@ -176,13 +217,12 @@ export async function getAttestedAddressStep(
       secondDocument: { portraitHash: getIdentityDg2Hash(addressDocument) },
     }),
   })
-  const attestation = await attestOnIos(clientData, ADDRESS_CLIENT_DATA_MAX_LEN)
+  const device = DEVICES[platform]
+  const attestation = await device.attest(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, currentDate)
   const anchors = attestation.anchors
 
   const parameters: AddressParameters = {
-    verificationMethod: selfDeclared
-      ? VerificationMethod.SELF_DECLARED_IOS
-      : VerificationMethod.ATTESTED_CAPTURE_IOS,
+    verificationMethod: selfDeclared ? device.selfDeclaredMethod : device.attestedMethod,
     holderLink: addressDocument ? AddressHolderLink.FACE_MATCH : AddressHolderLink.SAME_DOCUMENT,
     anchors: {
       kind: "attested",
@@ -196,7 +236,7 @@ export async function getAttestedAddressStep(
     ...(selfDeclared && { location: selfDeclared.location }),
   }
   return {
-    name: "address_attested_ios",
+    name: device.circuit("address_attested"),
     inputs: {
       ...(await getAddressCircuitInputs(
         passport,
