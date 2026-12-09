@@ -43,6 +43,10 @@ pub trait HttpClient: Send + Sync {
     /// Sends one request and returns the response whatever its status.
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError>;
 
+    /// Sends one request, writes the response's body straight to the file at `path` whatever its status, and returns
+    /// the status. For files too large to hold in memory, such as the prover's setup file (128 MB or more).
+    async fn download(&self, request: HttpRequest, path: String) -> Result<u16, HttpError>;
+
     /// Starts opening a WebSocket to a `wss://` URL, without waiting: a failure to connect is the error of the first
     /// `send` or `receive`. TACEO's OPRF nodes, which salt the unique identifier, answer only on a WebSocket.
     fn open_web_socket(&self, url: String) -> Arc<dyn WebSocketConnection>;

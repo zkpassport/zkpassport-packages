@@ -4,6 +4,7 @@ use crate::error::ZkPassportError;
 use crate::platform::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::collections::HashMap;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zkpassport_core::plan::sanctions_tree_url;
@@ -47,13 +48,10 @@ impl Downloads {
         }
         let mut request = get(SRS_URL.to_string());
         request.headers.insert("Range".into(), format!("bytes=0-{}", byte_count - 1));
-        let srs = self.body(request).await?;
-        if (srs.len() as u64) < byte_count {
+        if self.download(request, &path).await? < byte_count {
+            let _ = fs::remove_file(&path);
             return Err(ZkPassportError::Network { reason: "the prover setup file is incomplete".into() });
         }
-        save(&path, &srs).map_err(|error| ZkPassportError::Prover {
-            reason: format!("could not save the prover setup file: {error}"),
-        })?;
         Ok(path)
     }
 
@@ -64,15 +62,40 @@ impl Downloads {
         if let Ok(tree) = fs::read(&path) {
             return Ok(tree);
         }
-        let tree = self.body(get(sanctions_tree_url(chain_id, root).map_err(ZkPassportError::registry)?)).await?;
+        let url = sanctions_tree_url(chain_id, root).map_err(ZkPassportError::registry)?;
         // A tree is about 36 MB and every registry root has its own, so only the newest is kept
         for file in fs::read_dir(&self.cache_folder).into_iter().flatten().flatten() {
             if file.file_name().to_string_lossy().starts_with(SANCTIONS_TREE_FILE_PREFIX) {
                 let _ = fs::remove_file(file.path());
             }
         }
-        let _ = save(&path, &tree);
-        Ok(tree)
+        self.download(get(url), &path).await?;
+        fs::read(&path).map_err(cache_folder_error)
+    }
+
+    /// Downloads the body of a successful response straight into the file at `path`, and returns its size. Writes
+    /// the whole file or nothing, so a stopped app leaves no half-written file behind.
+    async fn download(&self, request: HttpRequest, path: &Path) -> Result<u64, ZkPassportError> {
+        // The app's cache can be cleared while it runs
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(cache_folder_error)?;
+        }
+        let unfinished = path.with_extension("unfinished");
+        let unfinished_path = unfinished.to_string_lossy().into_owned();
+        let host = host(&request.url).to_string();
+        let download = || self.http.download(request.clone(), unfinished_path.clone());
+        let downloaded = retry_lost_connections(&request.url, download)
+            .await
+            .and_then(|status| match status {
+                200..=299 => Ok(()),
+                _ => Err(ZkPassportError::Network { reason: format!("{host} answered with status {status}") }),
+            });
+        if let Err(error) = downloaded {
+            let _ = fs::remove_file(&unfinished);
+            return Err(error);
+        }
+        fs::rename(&unfinished, path).map_err(cache_folder_error)?;
+        Ok(fs::metadata(path).map_err(cache_folder_error)?.len())
     }
 
     /// The body of a successful response.
@@ -87,17 +110,7 @@ impl Downloads {
 
     /// Sends a request, again after a lost connection: the same request gives the same answer.
     pub async fn send(&self, request: HttpRequest) -> Result<HttpResponse, ZkPassportError> {
-        let mut tries_left = TRIES_ON_A_LOST_CONNECTION;
-        loop {
-            tries_left -= 1;
-            match self.http.send(request.clone()).await {
-                Ok(response) => return Ok(response),
-                Err(HttpError::ConnectionLost) if tries_left > 0 => {}
-                Err(error) => {
-                    return Err(ZkPassportError::Network { reason: format!("{}: {error}", host(&request.url)) })
-                }
-            }
-        }
+        retry_lost_connections(&request.url, || self.http.send(request.clone())).await
     }
 
     pub fn http_client(&self) -> &dyn HttpClient {
@@ -119,13 +132,21 @@ pub(crate) fn host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or(url)
 }
 
-/// Writes the whole file or nothing, so a stopped app leaves no half-written file behind.
-fn save(path: &Path, content: &[u8]) -> std::io::Result<()> {
-    // The app's cache can be cleared while it runs
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
+async fn retry_lost_connections<Answer, Call: Future<Output = Result<Answer, HttpError>>>(
+    url: &str,
+    call: impl Fn() -> Call,
+) -> Result<Answer, ZkPassportError> {
+    let mut tries_left = TRIES_ON_A_LOST_CONNECTION;
+    loop {
+        tries_left -= 1;
+        match call().await {
+            Ok(answer) => return Ok(answer),
+            Err(HttpError::ConnectionLost) if tries_left > 0 => {}
+            Err(error) => return Err(ZkPassportError::Network { reason: format!("{}: {error}", host(url)) }),
+        }
     }
-    let unfinished = path.with_extension("unfinished");
-    fs::write(&unfinished, content)?;
-    fs::rename(unfinished, path)
+}
+
+fn cache_folder_error(error: std::io::Error) -> ZkPassportError {
+    ZkPassportError::Prover { reason: format!("could not use the app's cache folder: {error}") }
 }

@@ -146,6 +146,12 @@ impl HttpClient for FakeServers {
         })
     }
 
+    async fn download(&self, request: HttpRequest, path: String) -> Result<u16, HttpError> {
+        let response = self.send(request).await?;
+        std::fs::write(path, response.body).unwrap();
+        Ok(response.status)
+    }
+
     fn open_web_socket(&self, url: String) -> Arc<dyn WebSocketConnection> {
         let party_id = url.strip_prefix("wss://eu.node").and_then(|rest| rest[..1].parse().ok()).unwrap();
         let nodes = self.oprf_nodes.clone();
