@@ -52,16 +52,8 @@ function compareVersions(a: string, b: string): number {
  * Throws on a malformed version.
  */
 export function hasVerificationMethod(circuitVersion?: string): boolean {
-  return isCircuitVersionAtLeast(circuitVersion, VERIFICATION_METHOD_CIRCUIT_VERSION)
-}
-
-/** A proof that states no version is read as older than any. Throws on a malformed version. */
-export function isCircuitVersionAtLeast(
-  circuitVersion: string | undefined,
-  minimum: string,
-): boolean {
   if (!circuitVersion) return false
-  return compareVersions(circuitVersion, minimum) >= 0
+  return compareVersions(circuitVersion, VERIFICATION_METHOD_CIRCUIT_VERSION) >= 0
 }
 
 /**

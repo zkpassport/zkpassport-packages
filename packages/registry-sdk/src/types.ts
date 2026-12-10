@@ -44,6 +44,7 @@ export interface RegistryClientOptions {
    * Serialised sanctions tree file URL generator
    */
   sanctionsTreeUrlGenerator?: (chainId: number, root: string) => string
+  attestationRevocationLeavesUrlGenerator?: (chainId: number, root: string) => string
 
   /**
    * Number of retries for fetching data, default is 3

@@ -12,11 +12,6 @@ import {MockRegistry} from "./MockRegistry.sol";
 import {VerificationMethod} from "../src/lib/VerificationMethods.sol";
 import {ProofType, Environment, FaceMatchMode, OS} from "../src/lib/Types.sol";
 
-// The anchor of a build signed with the debug keystore: the circuit commits whichever environment
-// the prover gives, so production must only ever pass with the production build's anchor
-bytes32 constant ANDROID_DEVELOPMENT_INTEGRITY_ANCHOR =
-    0x0621b31c7656538ef85da23172d39f6b541901280c51c2b3d5990fb0812deb8a;
-
 contract AttestedIdHarness {
     function getAttestedIdProofInputs(bytes calldata committedInputs)
         external
@@ -103,7 +98,7 @@ contract AttestedIdTest is Test {
             rootKeyHash,
             Environment.PRODUCTION,
             AppAttest.ANDROID_APP_ID_HASH,
-            AppAttest.ANDROID_INTEGRITY_ANCHOR,
+            AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
             FaceMatchMode.STRICT
         );
     }
@@ -141,7 +136,7 @@ contract AttestedIdTest is Test {
         assertEq(revocationRoot, AppAttest.EMPTY_REVOCATION_ROOT);
         assertEq(root, AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH);
         assertEq(app, AppAttest.ANDROID_APP_ID_HASH);
-        assertEq(integrity, AppAttest.ANDROID_INTEGRITY_ANCHOR);
+        assertEq(integrity, AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH);
     }
 
     function testExtractorRejectsNonFirstEntry() public {
@@ -205,7 +200,7 @@ contract AttestedIdTest is Test {
                 AppAttest.GOOGLE_RSA_ROOT_KEY_HASH,
                 Environment.PRODUCTION,
                 AppAttest.ANDROID_APP_ID_HASH,
-                AppAttest.ANDROID_INTEGRITY_ANCHOR,
+                AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
                 FaceMatchMode.STRICT
             )
         );
@@ -215,7 +210,7 @@ contract AttestedIdTest is Test {
                 AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH,
                 Environment.PRODUCTION,
                 AppAttest.ANDROID_APP_ID_HASH,
-                AppAttest.ANDROID_INTEGRITY_ANCHOR,
+                AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
                 FaceMatchMode.STRICT
             )
         );
@@ -234,7 +229,7 @@ contract AttestedIdTest is Test {
         assertFalse(harness.isValid(s, root, prod, AppAttest.ANDROID_APP_ID_HASH, 0, strict));
         assertFalse(harness.isValid(s, root, prod, bytes32(uint256(1)), 0, strict));
         // Non-zero integrity key
-        assertFalse(harness.isValid(s, root, prod, app, AppAttest.ANDROID_INTEGRITY_ANCHOR, strict));
+        assertFalse(harness.isValid(s, root, prod, app, AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH, strict));
         // Dev environment
         assertFalse(harness.isValid(s, root, Environment.DEVELOPMENT, app, 0, strict));
         // Non strict mode
@@ -242,24 +237,11 @@ contract AttestedIdTest is Test {
         assertFalse(harness.isValid(s, root, prod, app, 0, FaceMatchMode.NONE));
     }
 
-    function testIsValidAndroidRejectsProductionUnderADevelopmentBuildAnchor() public view {
-        assertFalse(
-            harness.isValid(
-                VerificationMethod.ATTESTED_CAPTURE_ANDROID,
-                AppAttest.GOOGLE_RSA_ROOT_KEY_HASH,
-                Environment.PRODUCTION,
-                AppAttest.ANDROID_APP_ID_HASH,
-                ANDROID_DEVELOPMENT_INTEGRITY_ANCHOR,
-                FaceMatchMode.STRICT
-            )
-        );
-    }
-
     function testIsValidAndroidRejectsWrongFields() public view {
         uint256 s = VerificationMethod.ATTESTED_CAPTURE_ANDROID;
         bytes32 root = AppAttest.GOOGLE_RSA_ROOT_KEY_HASH;
         bytes32 app = AppAttest.ANDROID_APP_ID_HASH;
-        bytes32 key = AppAttest.ANDROID_INTEGRITY_ANCHOR;
+        bytes32 key = AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
         Environment prod = Environment.PRODUCTION;
         FaceMatchMode strict = FaceMatchMode.STRICT;
         assertFalse(harness.isValid(s, bytes32(uint256(1)), prod, app, key, strict));
@@ -290,7 +272,7 @@ contract AttestedIdTest is Test {
                     AppAttest.GOOGLE_RSA_ROOT_KEY_HASH,
                     Environment.PRODUCTION,
                     AppAttest.ANDROID_APP_ID_HASH,
-                    AppAttest.ANDROID_INTEGRITY_ANCHOR,
+                    AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
                     FaceMatchMode.STRICT
                 )
             );
@@ -435,7 +417,7 @@ contract AttestedIdTest is Test {
             AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH,
             uint8(Environment.PRODUCTION),
             AppAttest.ANDROID_APP_ID_HASH,
-            AppAttest.ANDROID_INTEGRITY_ANCHOR,
+            AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
             uint8(FaceMatchMode.STRICT),
             revocationRoot
         );

@@ -3,14 +3,9 @@ import { ProofType, ProofTypeLength } from "."
 import { numberToBytesBE, packBeBytesIntoField } from "../utils"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { hasVerificationMethod } from "./verification-method"
-import {
-  ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR,
-  ANDROID_HARDWARE_INTEGRITY_ANCHOR,
-  usesHardwareAttestation,
-} from "./android-attestation"
 
-// What Android proofs of circuits before 0.24.0 commit as their integrity anchor: the packed
-// Poseidon2 hash of the Play Integrity public key
+// The little-endian packed and poseidon2 hashed Google Play Integrity pubkey
+// Hardcoded here since it is not expected to change
 export const GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH =
   8544227306600425492560068004835614964118871262589609739238120993689090208159n
 
@@ -39,7 +34,7 @@ export function getFacematchCommittedInputLength(commitsRevocationRoot: boolean 
  * @param environment - Environment
  * @param appIdHash - Hash of the app id
  * @param facematchMode - Facematch mode
- * @param integrityAnchor - Android only, see {@link getAndroidIntegrityAnchor}. 0 on iOS
+ * @param integrityAnchor - Android only: the Play Integrity key hash. 0 on iOS
  * @param revocationRoot - Android only: the attestation revocation tree root. 0 on iOS
  * @param commitsRevocationRoot - False for a proof of circuits before 0.23.0, see
  * {@link commitsAttestationRevocationRoot}
@@ -71,7 +66,7 @@ export async function getFacematchParameterCommitment(
  * @param environment - Environment
  * @param appIdHash - Hash of the app id
  * @param facematchMode - Facematch mode
- * @param integrityAnchor - Android only, see {@link getAndroidIntegrityAnchor}. 0 on iOS
+ * @param integrityAnchor - Android only: the Play Integrity key hash. 0 on iOS
  * @param revocationRoot - Android only: the attestation revocation tree root. 0 on iOS
  * @param commitsRevocationRoot - False for a proof of circuits before 0.23.0, see
  * {@link commitsAttestationRevocationRoot}
@@ -140,28 +135,10 @@ export async function getAttestedIdEvmParameterCommitment(
   )
 }
 
-/**
- * The integrity anchor an Android face match or attested ID proof must commit: the hardware
- * integrity anchor of the build's signing certificate, or the Play Integrity key hash for a proof
- * of circuits before 0.24.0.
- */
-export function getAndroidIntegrityAnchor(
-  circuitVersion?: string,
-  environment: "production" | "development" = "production",
-): bigint {
-  if (!usesHardwareAttestation(circuitVersion)) return GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH
-  return environment === "development"
-    ? ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR
-    : ANDROID_HARDWARE_INTEGRITY_ANCHOR
-}
-
-/** Whether an app ID hash is the Android app's */
-export const isAndroidAppIdHash = (appIdHash: bigint | string) =>
-  BigInt(appIdHash) === ANDROID_APP_ID_HASH
-
 /** The integrity anchor a face match or attested ID proof commits to when none is given */
 function defaultIntegrityAnchor(appIdHash: bigint): bigint {
-  return isAndroidAppIdHash(appIdHash) ? ANDROID_HARDWARE_INTEGRITY_ANCHOR : 0n
+  // The Play Integrity key for the Android app, nothing for iOS
+  return appIdHash === ANDROID_APP_ID_HASH ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
 }
 
 function parameterCommitment(

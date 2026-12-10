@@ -35,6 +35,7 @@ import {
   PACKAGED_CIRCUIT_URL_TEMPLATE,
   REGISTRIES_MAPPING_SIGNATURE,
   SANCTIONS_TREE_URL_TEMPLATE,
+  ATTESTATION_REVOCATION_LEAVES_URL_TEMPLATE,
 } from "./constants"
 import { RegistryRequestTimeoutError, RpcEndpointError, withTimeout } from "./errors"
 import { AztecRegistryReader } from "./aztec-registry"
@@ -96,6 +97,10 @@ export class RegistryClient {
     cid?: string,
   ) => string
   private readonly sanctionsTreeUrlGenerator: (chainId: number, root: string) => string
+  private readonly attestationRevocationLeavesUrlGenerator: (
+    chainId: number,
+    root: string,
+  ) => string
   private readonly retryCount: number
   private readonly rpcTimeoutMs: number
   private readonly fallbackRpcTimeoutMs: number
@@ -109,6 +114,7 @@ export class RegistryClient {
     circuitManifestUrlGenerator,
     packagedCircuitUrlGenerator,
     sanctionsTreeUrlGenerator,
+    attestationRevocationLeavesUrlGenerator,
     retryCount,
     fallbackRpcUrls,
     rpcTimeoutMs,
@@ -135,6 +141,8 @@ export class RegistryClient {
     this.circuitManifestUrlGenerator = circuitManifestUrlGenerator || CIRCUIT_MANIFEST_URL_TEMPLATE
     this.packagedCircuitUrlGenerator = packagedCircuitUrlGenerator || PACKAGED_CIRCUIT_URL_TEMPLATE
     this.sanctionsTreeUrlGenerator = sanctionsTreeUrlGenerator || SANCTIONS_TREE_URL_TEMPLATE
+    this.attestationRevocationLeavesUrlGenerator =
+      attestationRevocationLeavesUrlGenerator || ATTESTATION_REVOCATION_LEAVES_URL_TEMPLATE
     this.retryCount = retryCount || DEFAULT_RETRY_COUNT
     this.rpcTimeoutMs = rpcTimeoutMs || DEFAULT_RPC_TIMEOUT_MS
     this.fallbackRpcTimeoutMs = fallbackRpcTimeoutMs || DEFAULT_FALLBACK_RPC_TIMEOUT_MS
@@ -624,6 +632,27 @@ export class RegistryClient {
       root,
       timestamp,
     )
+  }
+
+  /**
+   * Get the leaves published for an Android attestation revocation root: the sorted leaves of
+   * the ordered Merkle tree, without its sentinels. The caller rebuilds the tree to prove against
+   * it, and checks the tree's root is the one it asked for.
+   *
+   * @param root The root hash to get the leaves for (defaults to latest root)
+   */
+  async getAttestationRevocationLeaves(root?: string): Promise<{ root: string; leaves: string[] }> {
+    if (!root) root = await this.getLatestAttestationRevocationRoot()
+    else root = normaliseHash(root)
+
+    const leaves = await this.fetchJson<string[]>(
+      this.attestationRevocationLeavesUrlGenerator(this.chainId, root),
+      `attestation revocation leaves for root ${root}`,
+    )
+    if (!Array.isArray(leaves) || !leaves.every((leaf) => typeof leaf === "string"))
+      throw new Error("Invalid attestation revocation leaves returned")
+    log(`Got ${leaves.length} attestation revocation leaves for root ${root}`)
+    return { root, leaves }
   }
 
   /**

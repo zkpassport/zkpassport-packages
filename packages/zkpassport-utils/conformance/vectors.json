@@ -1,5 +1,5 @@
 {
-  "description": "Conformance vectors for the ZKPassport parameter-commitment scheme (Poseidon2 variant). Every implementation of the scheme must reproduce each commitment from its params: this package's TS functions (tests/conformance.test.ts), the circuits repo's Noir libs, and downstream verifiers such as zkpassport.nr's commitment wrappers. Country lists are padded to 200 entries: inclusion lists keep their order, exclusion lists are sorted ascending first. Dates are Unix seconds, 0 meaning no bound; birthdate bounds are shifted to the circuits' 1900 epoch before hashing. Face match params are listed in the order they are hashed; iOS commits a zero integrity public key hash and revocation root; Android commits ZKPassport's hardware integrity anchor in the integrity public key hash slot, and the attestation revocation root its attestation was checked against.",
+  "description": "Conformance vectors for the ZKPassport parameter-commitment scheme (Poseidon2 variant). Every implementation of the scheme must reproduce each commitment from its params: this package's TS functions (tests/conformance.test.ts), the circuits repo's Noir libs, and downstream verifiers such as zkpassport.nr's commitment wrappers. Country lists are padded to 200 entries: inclusion lists keep their order, exclusion lists are sorted ascending first. Dates are Unix seconds, 0 meaning no bound; birthdate bounds are shifted to the circuits' 1900 epoch before hashing. Face match params are listed in the order they are hashed; iOS commits a zero integrity public key hash and revocation root; Android commits ZKPassport's Play Integrity key hash and the attestation revocation root its attestation was checked against.",
   "vectors": [
     {
       "name": "age_18_plus",
@@ -210,11 +210,11 @@
         "rootKeyLeaf": "0x16700a2d9168a194fc85f237af5829b5a2be05b8ae8ac4879ada34cf54a9c211",
         "environment": 1,
         "appIdHash": "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
-        "integrityPublicKeyHash": "0x0b4acb99cf3cc360fb1b136c6bcec0834a1eb82eb9b3cf3af124118457935f44",
+        "integrityPublicKeyHash": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
         "facematchMode": 2,
         "revocationRoot": "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
       },
-      "commitment": "0x12ec94ba4487d21dd8cdb1c73e13b5fe322a02053d7bf18b66c67a7bb70b94ac"
+      "commitment": "0x1ec0db9cde1f07c72a2fb5ce008c18bd9ad150477fef05665aba7e09bb5dfa11"
     },
     {
       "name": "attested_id_ios",
@@ -236,11 +236,11 @@
         "rootKeyLeaf": "0x16700a2d9168a194fc85f237af5829b5a2be05b8ae8ac4879ada34cf54a9c211",
         "environment": 1,
         "appIdHash": "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
-        "integrityPublicKeyHash": "0x0b4acb99cf3cc360fb1b136c6bcec0834a1eb82eb9b3cf3af124118457935f44",
+        "integrityPublicKeyHash": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
         "facematchMode": 2,
         "revocationRoot": "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
       },
-      "commitment": "0x1c6e8ea315ee471c06165a69a8c591f4d1a64369a6370b681c0c9bd33b29641d"
+      "commitment": "0x2c1191ed307fa5424b06b511082cf6df074c3777c0cb04b15cea10a9c19fc4be"
     }
   ]
 }

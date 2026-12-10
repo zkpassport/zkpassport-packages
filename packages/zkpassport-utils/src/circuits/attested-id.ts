@@ -109,16 +109,12 @@ export type CircuitRevocationProof = {
 const toHex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
 
 /**
- * Shows each certificate serial is not among the revoked ones, as the circuits'
- * `assert_serial_not_revoked` takes it. The tree is the ordered one the sanctions use (sorted
- * leaves between a 0 and a BN254_MODULUS_MINUS_ONE sentinel, zero padded), built sparsely here
+ * The ordered tree the Android circuits check against: sorted leaves between a 0 and a
+ * BN254_MODULUS_MINUS_ONE sentinel, zero padded, as the sanctions tree is. Built sparsely here
  * since a full depth 20 tree takes over a minute to hash on a phone.
  */
-export async function getAttestationRevocationProofs(
-  revokedSerials: bigint[],
-  serials: bigint[],
-): Promise<{ root: string; proofs: CircuitRevocationProof[] }> {
-  const sorted = Array.from(new Set(revokedSerials)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+export async function buildAttestationRevocationTree(leaves: bigint[]) {
+  const sorted = Array.from(new Set(leaves)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   const layers: bigint[][] = [[0n, ...sorted, BN254_MODULUS_MINUS_ONE]]
   const empty: bigint[] = [0n]
   for (let level = 0; level < ANDROID_REVOCATION_TREE_DEPTH; level++) {
@@ -130,25 +126,47 @@ export async function getAttestationRevocationProofs(
     layers.push(next)
     empty.push(await poseidon2([empty[level], empty[level]]))
   }
-  const inclusion = (index: number) => {
+  const siblingPath = (index: number) => {
     const siblings: bigint[] = []
     for (let level = 0, i = index; level < ANDROID_REVOCATION_TREE_DEPTH; level++, i >>= 1) {
       siblings.push(layers[level][i ^ 1] ?? empty[level])
     }
-    return {
-      leaf: toHex(layers[0][index]),
-      leaf_index: toHex(BigInt(index)),
-      sibling_path: siblings.map(toHex),
-    }
+    return siblings.map(toHex)
   }
-  const proofs = serials.map((serial) => {
-    const right = layers[0].findIndex((leaf) => leaf > serial)
-    if (right <= 0 || layers[0][right - 1] === serial) {
-      throw new Error(`Attestation certificate serial ${serial} is revoked`)
-    }
-    return { left: inclusion(right - 1), right: inclusion(right) }
+  const inclusion = (index: number) => ({
+    leaf: toHex(layers[0][index]),
+    leaf_index: toHex(BigInt(index)),
+    sibling_path: siblingPath(index),
   })
-  return { root: toHex(layers[ANDROID_REVOCATION_TREE_DEPTH][0]), proofs }
+  return {
+    root: toHex(layers[ANDROID_REVOCATION_TREE_DEPTH][0]),
+    /** Index of a leaf, or -1 */
+    indexOf: (leaf: bigint) => layers[0].indexOf(leaf),
+    siblingPath,
+    /** The two adjacent leaves `leaf` falls between, or undefined when the tree holds it */
+    absence: (leaf: bigint): CircuitRevocationProof | undefined => {
+      const right = layers[0].findIndex((other) => other > leaf)
+      if (right <= 0 || layers[0][right - 1] === leaf) return undefined
+      return { left: inclusion(right - 1), right: inclusion(right) }
+    },
+  }
+}
+
+/**
+ * Shows each certificate serial is not among the revoked ones, as the `assert_serial_not_revoked`
+ * of circuits before 0.24.0 takes it, whose tree holds the serials themselves.
+ */
+export async function getAttestationRevocationProofs(
+  revokedSerials: bigint[],
+  serials: bigint[],
+): Promise<{ root: string; proofs: CircuitRevocationProof[] }> {
+  const tree = await buildAttestationRevocationTree(revokedSerials)
+  const proofs = serials.map((serial) => {
+    const proof = tree.absence(serial)
+    if (!proof) throw new Error(`Attestation certificate serial ${serial} is revoked`)
+    return proof
+  })
+  return { root: tree.root, proofs }
 }
 
 export const ANDROID_ATTESTATION_STATUS_URL = "https://android.googleapis.com/attestation/status"

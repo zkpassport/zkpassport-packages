@@ -1,21 +1,25 @@
-import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { poseidon2 } from "../merkle-tree"
 import { packLeBytesAndHashPoseidon2 } from "./index"
-import { isCircuitVersionAtLeast } from "./verification-method"
+import {
+  ANDROID_REVOCATION_TREE_DEPTH,
+  buildAttestationRevocationTree,
+  type CircuitRevocationProof,
+} from "./attested-id"
 
 /**
- * From this circuit version on, the Android face match and attested ID circuits take the device's
- * state from its key attestation alone (locked bootloader, verified boot, hardware-backed key,
- * APK signer), and commit a hardware integrity anchor where older ones committed the Play
- * Integrity key hash.
+ * The attestation revocation registry publishes one ordered tree for the Android circuits. A leaf
+ * is Poseidon2(type, value), so a value of one type never stands for another.
  */
-export const HARDWARE_ATTESTATION_CIRCUIT_VERSION = "0.24.0"
-
-export function usesHardwareAttestation(circuitVersion?: string): boolean {
-  return isCircuitVersionAtLeast(circuitVersion, HARDWARE_ATTESTATION_CIRCUIT_VERSION)
-}
-
-export const ANDROID_BOOT_KEY_ALLOWLIST_DEPTH = 8
+export const AndroidAttestationLeafType = {
+  /** Serial number of an attestation certificate Google lists as revoked */
+  REVOKED_SERIAL: 1n,
+  /** Verified boot key accepted when the user installed the OS */
+  VERIFIED_BOOT_KEY: 2n,
+  /** Certificate a production build of the app is signed with */
+  APP_SIGNER_PRODUCTION: 3n,
+  /** Certificate a development build of the app is signed with */
+  APP_SIGNER_DEVELOPMENT: 4n,
+} as const
 
 /**
  * Verified boot keys of the operating systems accepted when the user installed the OS: the
@@ -76,10 +80,6 @@ export const ANDROID_VERIFIED_BOOT_KEYS: { device: string; key: string }[] = [
   { device: "Pixel 6", key: "f0a890375d1405e62ebfd87e8d3f475f948ef031bbf9ddd516d5f600a23677e8" },
 ]
 
-/** Root of the allowlist tree over {@link ANDROID_VERIFIED_BOOT_KEYS} */
-export const ANDROID_BOOT_KEY_ALLOWLIST_ROOT =
-  "0x2674bb5d25d5c954efc814aab4fc9aa6418c1f534ee0b497b45253869027e1cd"
-
 /** SHA-256 of the certificate the Play Store build of the Android app is signed with */
 export const ANDROID_APP_SIGNING_DIGEST =
   "8a85672c53dd571202fb277a908fc6bc5ebadf4cad902606550c3f5e7862af02"
@@ -88,87 +88,108 @@ export const ANDROID_APP_SIGNING_DIGEST =
 export const ANDROID_DEBUG_APP_SIGNING_DIGEST =
   "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
 
-/** What a production Android proof commits in its integrity anchor slot */
-export const ANDROID_HARDWARE_INTEGRITY_ANCHOR =
-  0x0b4acb99cf3cc360fb1b136c6bcec0834a1eb82eb9b3cf3af124118457935f44n
-
-/** What an Android proof from a development build commits in its integrity anchor slot */
-export const ANDROID_DEVELOPMENT_HARDWARE_INTEGRITY_ANCHOR =
-  0x0621b31c7656538ef85da23172d39f6b541901280c51c2b3d5990fb0812deb8an
-
-const toHex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
 const fromHex = (hex: string) =>
   Uint8Array.from(hex.replace(/^0x/, "").match(/.{2}/g) ?? [], (byte) => parseInt(byte, 16))
 
-export type BootKeyAllowlistInputs = {
-  boot_key_allowlist_root: string
+export type AndroidAttestationList = {
+  revokedSerials: bigint[]
+  verifiedBootKeys: (string | Uint8Array)[]
+  appSigners: { production: (string | Uint8Array)[]; development: (string | Uint8Array)[] }
+}
+
+/** The list the registry's tree is built from, given the serials Google lists as revoked */
+export function getAndroidAttestationList(revokedSerials: bigint[]): AndroidAttestationList {
+  return {
+    revokedSerials,
+    verifiedBootKeys: ANDROID_VERIFIED_BOOT_KEYS.map(({ key }) => key),
+    appSigners: {
+      production: [ANDROID_APP_SIGNING_DIGEST],
+      development: [ANDROID_DEBUG_APP_SIGNING_DIGEST],
+    },
+  }
+}
+
+const digestLeaf = async (type: bigint, digest: string | Uint8Array) =>
+  poseidon2([
+    type,
+    await packLeBytesAndHashPoseidon2(typeof digest === "string" ? fromHex(digest) : digest),
+  ])
+
+/** The leaves of the registry's tree, as they are published next to its root */
+export async function getAndroidAttestationLeaves(list: AndroidAttestationList): Promise<bigint[]> {
+  const { REVOKED_SERIAL, VERIFIED_BOOT_KEY, APP_SIGNER_PRODUCTION, APP_SIGNER_DEVELOPMENT } =
+    AndroidAttestationLeafType
+  const leaves = await Promise.all([
+    ...list.revokedSerials.map((serial) => poseidon2([REVOKED_SERIAL, serial])),
+    ...list.verifiedBootKeys.map((key) => digestLeaf(VERIFIED_BOOT_KEY, key)),
+    ...list.appSigners.production.map((digest) => digestLeaf(APP_SIGNER_PRODUCTION, digest)),
+    ...list.appSigners.development.map((digest) => digestLeaf(APP_SIGNER_DEVELOPMENT, digest)),
+  ])
+  return Array.from(new Set(leaves)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+export type AndroidAttestationTreeInputs = {
+  revocation_root: string
+  /** One per intermediate certificate, from the root down */
+  revocation_proofs: CircuitRevocationProof[]
+  app_signer_index: string
+  app_signer_path: string[]
   boot_key_index: string
   boot_key_path: string[]
 }
 
-/**
- * The allowlist tree over a set of verified boot keys: each leaf is the packed Poseidon2 hash of
- * a key, sorted, zero padded.
- */
-export async function buildBootKeyAllowlist(bootKeys: string[]) {
-  const leaves = await Promise.all(bootKeys.map((key) => packLeBytesAndHashPoseidon2(fromHex(key))))
-  if (leaves.length > 2 ** ANDROID_BOOT_KEY_ALLOWLIST_DEPTH) {
-    throw new Error("Too many verified boot keys for the allowlist tree")
-  }
-  const layers: bigint[][] = [[...leaves].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))]
-  const empty: bigint[] = [0n]
-  for (let level = 0; level < ANDROID_BOOT_KEY_ALLOWLIST_DEPTH; level++) {
-    const nodes = layers[level]
-    const next: bigint[] = []
-    for (let i = 0; i < nodes.length; i += 2) {
-      next.push(await poseidon2([nodes[i], nodes[i + 1] ?? empty[level]]))
-    }
-    layers.push(next)
-    empty.push(await poseidon2([empty[level], empty[level]]))
-  }
-  const root =
-    layers[ANDROID_BOOT_KEY_ALLOWLIST_DEPTH][0] ?? empty[ANDROID_BOOT_KEY_ALLOWLIST_DEPTH]
+/** The registry's tree over its published leaves, and the inputs the Android circuits take */
+export async function buildAndroidAttestationTree(leaves: bigint[]) {
+  const tree = await buildAttestationRevocationTree(leaves)
+  const position = (index: number) => ({
+    index: `0x${Math.max(index, 0).toString(16).padStart(64, "0")}`,
+    path:
+      index < 0
+        ? Array.from({ length: ANDROID_REVOCATION_TREE_DEPTH }, () => `0x${"0".repeat(64)}`)
+        : tree.siblingPath(index),
+  })
 
   /**
-   * The circuit inputs for a device's verified boot key. A key that is not on the list gets an
-   * unused path: the circuit reads it only when the OS is user-installed, and then rejects it.
+   * Throws when a certificate of the device's chain is revoked or the app's signing certificate
+   * is not accepted for the environment. A boot key the tree does not hold gets an unused path:
+   * the circuit reads it only when the OS is user-installed, and then rejects it.
    */
-  const getInputs = async (bootKey: Uint8Array): Promise<BootKeyAllowlistInputs> => {
-    const index = layers[0].indexOf(await packLeBytesAndHashPoseidon2(bootKey))
-    const siblings: bigint[] = []
-    for (let level = 0, i = Math.max(index, 0); level < ANDROID_BOOT_KEY_ALLOWLIST_DEPTH; level++) {
-      siblings.push(index < 0 ? 0n : (layers[level][i ^ 1] ?? empty[level]))
-      i >>= 1
+  const getCircuitInputs = async (device: {
+    intermediateSerials: bigint[]
+    appSigningDigest: Uint8Array
+    environment: "production" | "development"
+    verifiedBootKey: Uint8Array
+  }): Promise<AndroidAttestationTreeInputs> => {
+    const { REVOKED_SERIAL, VERIFIED_BOOT_KEY, APP_SIGNER_PRODUCTION, APP_SIGNER_DEVELOPMENT } =
+      AndroidAttestationLeafType
+    const revocationProofs: CircuitRevocationProof[] = []
+    for (const serial of device.intermediateSerials) {
+      const proof = tree.absence(await poseidon2([REVOKED_SERIAL, serial]))
+      if (!proof) throw new Error(`Attestation certificate serial ${serial} is revoked`)
+      revocationProofs.push(proof)
     }
+    const signerIndex = tree.indexOf(
+      await digestLeaf(
+        device.environment === "production" ? APP_SIGNER_PRODUCTION : APP_SIGNER_DEVELOPMENT,
+        device.appSigningDigest,
+      ),
+    )
+    if (signerIndex < 0) {
+      throw new Error(`App signing certificate is not accepted for ${device.environment}`)
+    }
+    const signer = position(signerIndex)
+    const bootKey = position(
+      tree.indexOf(await digestLeaf(VERIFIED_BOOT_KEY, device.verifiedBootKey)),
+    )
     return {
-      boot_key_allowlist_root: toHex(root),
-      boot_key_index: toHex(BigInt(Math.max(index, 0))),
-      boot_key_path: siblings.map(toHex),
+      revocation_root: tree.root,
+      revocation_proofs: revocationProofs,
+      app_signer_index: signer.index,
+      app_signer_path: signer.path,
+      boot_key_index: bootKey.index,
+      boot_key_path: bootKey.path,
     }
   }
 
-  return { root: toHex(root), getInputs }
-}
-
-/** The circuit inputs for a device's verified boot key, against the accepted allowlist */
-export async function getBootKeyAllowlistInputs(
-  bootKey: Uint8Array,
-): Promise<BootKeyAllowlistInputs> {
-  const allowlist = await buildBootKeyAllowlist(ANDROID_VERIFIED_BOOT_KEYS.map(({ key }) => key))
-  return allowlist.getInputs(bootKey)
-}
-
-/**
- * The integrity anchor the Android circuits commit: the boot key allowlist the device was checked
- * against and the digest of the certificate the APK is signed with.
- */
-export async function getHardwareIntegrityAnchor(
-  bootKeyAllowlistRoot: string | bigint,
-  appSigningDigest: string | Uint8Array,
-): Promise<bigint> {
-  const digest = typeof appSigningDigest === "string" ? fromHex(appSigningDigest) : appSigningDigest
-  return poseidon2HashAsync([
-    BigInt(bootKeyAllowlistRoot),
-    await packLeBytesAndHashPoseidon2(digest),
-  ])
+  return { root: tree.root, getCircuitInputs }
 }
