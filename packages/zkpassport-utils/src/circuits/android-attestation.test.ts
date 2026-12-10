@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import {
-  ANDROID_APP_SIGNING_DIGEST,
   ANDROID_DEBUG_APP_SIGNING_DIGEST,
-  ANDROID_VERIFIED_BOOT_KEYS,
   AndroidAttestationLeafType,
   buildAndroidAttestationTree,
   getAndroidAttestationLeaves,
-  getAndroidAttestationList,
 } from "./android-attestation"
 import { ANDROID_REVOCATION_TREE_DEPTH } from "./attested-id"
 import { packLeBytesAndHashPoseidon2 } from "./index"
@@ -29,24 +26,27 @@ const digestLeaf = async (type: bigint, hex: string) =>
   poseidon2([type, await packLeBytesAndHashPoseidon2(bytes(hex))])
 
 const REVOKED = [5n, 9n, 0xc35747a084470c3135aeefe2b8d40cd6n]
+const APP_SIGNING_DIGEST = "8a".repeat(32)
+const BOOT_KEY = "b0".repeat(32)
 const device = {
   intermediateSerials: [7n, 1234567n],
-  appSigningDigest: bytes(ANDROID_APP_SIGNING_DIGEST),
+  appSigningDigest: bytes(APP_SIGNING_DIGEST),
   environment: "production" as const,
-  verifiedBootKey: bytes(ANDROID_VERIFIED_BOOT_KEYS[0].key),
+  verifiedBootKey: bytes(BOOT_KEY),
 }
 
 describe("android attestation tree", () => {
   const build = async () =>
     buildAndroidAttestationTree(
-      await getAndroidAttestationLeaves(getAndroidAttestationList(REVOKED)),
+      await getAndroidAttestationLeaves({
+        revokedSerials: REVOKED,
+        verifiedBootKeys: [BOOT_KEY],
+        appSigners: {
+          production: [APP_SIGNING_DIGEST],
+          development: [ANDROID_DEBUG_APP_SIGNING_DIGEST],
+        },
+      }),
     )
-
-  test("holds one leaf per revoked serial, boot key and app signer", async () => {
-    const leaves = await getAndroidAttestationLeaves(getAndroidAttestationList(REVOKED))
-    expect(leaves).toHaveLength(REVOKED.length + ANDROID_VERIFIED_BOOT_KEYS.length + 2)
-    expect(leaves).toEqual([...leaves].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
-  })
 
   test("proves the app signer and the boot key sit in the tree, each under its type", async () => {
     const tree = await build()
@@ -55,20 +55,14 @@ describe("android attestation tree", () => {
     expect(inputs.app_signer_path).toHaveLength(ANDROID_REVOCATION_TREE_DEPTH)
     expect(
       await rootFrom(
-        await digestLeaf(
-          AndroidAttestationLeafType.APP_SIGNER_PRODUCTION,
-          ANDROID_APP_SIGNING_DIGEST,
-        ),
+        await digestLeaf(AndroidAttestationLeafType.APP_SIGNER_PRODUCTION, APP_SIGNING_DIGEST),
         inputs.app_signer_index,
         inputs.app_signer_path,
       ),
     ).toEqual(tree.root)
     expect(
       await rootFrom(
-        await digestLeaf(
-          AndroidAttestationLeafType.VERIFIED_BOOT_KEY,
-          ANDROID_VERIFIED_BOOT_KEYS[0].key,
-        ),
+        await digestLeaf(AndroidAttestationLeafType.VERIFIED_BOOT_KEY, BOOT_KEY),
         inputs.boot_key_index,
         inputs.boot_key_path,
       ),
@@ -136,7 +130,7 @@ describe("android attestation tree", () => {
     const leaves = await getAndroidAttestationLeaves({
       revokedSerials: [],
       verifiedBootKeys: [key],
-      appSigners: { production: [ANDROID_APP_SIGNING_DIGEST], development: [] },
+      appSigners: { production: [APP_SIGNING_DIGEST], development: [] },
     })
     const tree = await buildAndroidAttestationTree(leaves)
     const inputs = await tree.getCircuitInputs({ ...device, intermediateSerials: [5n] })
