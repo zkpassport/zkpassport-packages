@@ -92,7 +92,7 @@ export function getRegistryClientOptions(
   config: VerificationConfig | undefined,
 ): RegistryClientOptions {
   if (!config) return {}
-  const { circuitsUrl, ...options } = config
+  const { circuitsUrl, registryChain: _registryChain, ...options } = config
   if (!circuitsUrl) return options
   const base = circuitsUrl.replace(/\/+$/, "")
   return {
@@ -1084,7 +1084,7 @@ export class ZKPassport {
     let verificationMethod: VerificationMethod | undefined
     try {
       const registryClient = createRegistryClient(
-        getChainFromQuery(originalQuery, devMode),
+        config?.registryChain ?? getChainFromQuery(originalQuery, devMode),
         getRegistryClientOptions(config),
       )
       const {

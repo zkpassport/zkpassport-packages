@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import { createRegistryClient } from "@zkpassport/registry"
+import { createRegistryClient, type RegistryClient } from "@zkpassport/registry"
 import {
   getChainFromQuery,
   NullifierType,
@@ -99,7 +99,11 @@ describe("verify() registry chain", () => {
     ].map((url) => new URL(url).href)
   }
 
-  async function verifyOuterEvmProof(originalQuery: Query, devMode: boolean) {
+  async function verifyOuterEvmProof(
+    originalQuery: Query,
+    devMode: boolean,
+    registryChain?: SupportedChain,
+  ) {
     const zkPassport = new ZKPassport("example.com")
     return zkPassport.verify({
       proofs,
@@ -107,6 +111,7 @@ describe("verify() registry chain", () => {
       queryResult,
       devMode,
       verifierMode: "local",
+      config: registryChain ? { registryChain } : undefined,
     })
   }
 
@@ -132,6 +137,24 @@ describe("verify() registry chain", () => {
 
       expect(verified).toBe(true)
       expect(fetchedUrls).toEqual(getChainUrls(getChainFromQuery(originalQuery, devMode)))
+    }
+  })
+
+  test("verifies on config.registryChain in place of the chain the query implies", async () => {
+    const originalQuery: Query = { age: { gte: 18 } }
+
+    for (const [registryChain, devMode] of [
+      ["ethereum_sepolia", false],
+      ["base", true],
+    ] as const) {
+      fetchedUrls = []
+
+      const { verified } = await verifyOuterEvmProof(originalQuery, devMode, registryChain)
+
+      expect(verified).toBe(true)
+      expect(fetchedUrls).toEqual(getChainUrls(registryChain))
+      const registryClient = publicInputCheckerSpy.mock.lastCall?.[8] as RegistryClient | undefined
+      expect(registryClient?.getRpcUrl()).toBe(createRegistryClient(registryChain).getRpcUrl())
     }
   })
 })
