@@ -12,6 +12,7 @@ import { calculateCircuitRoot } from "@zkpassport/utils/registry"
 import { encodeFunctionResult } from "viem"
 import ZKPassportVerifierAbi from "../src/assets/abi/ZKPassportVerifier.json"
 import * as bbVerifier from "../src/bb-verifier"
+import { VERIFIER_API_BASE_URL } from "../src/constants"
 import { ZKPassport } from "../src/index"
 import { PublicInputChecker } from "../src/public-input-checker"
 
@@ -156,5 +157,28 @@ describe("verify() registry chain", () => {
       const registryClient = publicInputCheckerSpy.mock.lastCall?.[8] as RegistryClient | undefined
       expect(registryClient?.getRpcUrl()).toBe(createRegistryClient(registryChain).getRpcUrl())
     }
+  })
+
+  test("never falls back to the hosted verifier, which checks the query's chain, when config.registryChain is set", async () => {
+    publicInputCheckerSpy.mockResolvedValue({
+      isCorrect: false,
+      uniqueIdentifier: undefined,
+      uniqueIdentifierType: undefined,
+      queryResultErrors: {},
+      rootTimestamp: undefined,
+      circuitRegistryRoot: circuitRoot,
+      verificationMethod: 100,
+    })
+
+    const { verified } = await new ZKPassport("example.com").verify({
+      proofs,
+      originalQuery: { age: { gte: 18 } },
+      queryResult,
+      verifierMode: "auto",
+      config: { registryChain: "ethereum_sepolia" },
+    })
+
+    expect(verified).toBe(false)
+    expect(fetchedUrls.filter((url) => url.startsWith(VERIFIER_API_BASE_URL))).toEqual([])
   })
 })
