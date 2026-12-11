@@ -7,7 +7,7 @@ import { ZKPassport } from "../src/index"
 import { PublicInputChecker } from "../src/public-input-checker"
 
 describe("verify() fast-mode circuit root", () => {
-  const circuitVersion = "0.21.0"
+  const circuitVersion = "0.21.1"
   const disclosureProofName = "disclose_bytes"
   const disclosureCircuitHash = "0x0000000000000000000000000000000000000000000000000000000000000001"
   const proofs: ProofResult[] = [

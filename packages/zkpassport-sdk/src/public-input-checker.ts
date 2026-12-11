@@ -93,9 +93,12 @@ import {
   getOprfPkHashFromDisclosureProof,
   getOprfPkHashFromOuterProof,
   OPRF_DEFAULT_KEY_ID,
+  DEFAULT_OPRF_PUB_KEY_HASH,
   getOprfPublicKey,
   hashOprfPublicKey,
   Query,
+  IDCredential,
+  IDCredentialConfig,
 } from "@zkpassport/utils"
 import { QueryResultErrors } from "./types"
 import { createRegistryClient, type RegistryClient } from "@zkpassport/registry"
@@ -1760,7 +1763,10 @@ export class PublicInputChecker {
       queryResult.nationality.in &&
       queryResult.nationality.in.result
     ) {
-      if (!queryResult.nationality.in.expected?.every((country) => countryList.includes(country))) {
+      if (
+        countryList.length !== queryResult.nationality.in.expected?.length ||
+        !queryResult.nationality.in.expected?.every((country) => countryList.includes(country))
+      ) {
         console.warn("Nationality inclusion list does not match the one from the query results")
         isCorrect = false
         queryResultErrors.nationality = {
@@ -1819,6 +1825,7 @@ export class PublicInputChecker {
       queryResult.issuing_country.in.result
     ) {
       if (
+        countryList.length !== queryResult.issuing_country.in.expected?.length ||
         !queryResult.issuing_country.in.expected?.every((country) => countryList.includes(country))
       ) {
         console.warn("Issuing country inclusion list does not match the one from the query results")
@@ -4117,6 +4124,20 @@ export class PublicInputChecker {
     isCorrect = isCorrect && isQueryComplete
     queryResultErrors = { ...queryResultErrors, ...completenessErrors }
 
+    // Some checks above only run when the result says the condition held
+    for (const [field, config] of Object.entries(originalQuery)) {
+      if (["bind", "sanctions", "facematch", "policy"].includes(field) || !config) continue
+      const result = queryResult[field as IDCredential] as Record<string, any> | undefined
+      for (const op of ["eq", "gte", "gt", "lte", "lt", "range", "in", "out", "disclose"]) {
+        const requested = (config as IDCredentialConfig)[op as keyof IDCredentialConfig]
+        if (requested === undefined || requested === false) continue
+        if (op === "disclose" ? result?.disclose === undefined : result?.[op]?.result !== true) {
+          console.warn(`The result does not satisfy the requested ${field} ${op}`)
+          isCorrect = false
+        }
+      }
+    }
+
     // Verify OPRF public key if the proof uses a salted nullifier
     if (
       isCorrect &&
@@ -4125,8 +4146,11 @@ export class PublicInputChecker {
         uniqueIdentifierType === NullifierType.SALTED_MOCK)
     ) {
       try {
-        const oprfPk = await getOprfPublicKey(oprfKeyId ?? OPRF_DEFAULT_KEY_ID)
-        const expectedPkHash = await hashOprfPublicKey(oprfPk)
+        const keyId = oprfKeyId ?? OPRF_DEFAULT_KEY_ID
+        const expectedPkHash =
+          keyId === OPRF_DEFAULT_KEY_ID
+            ? DEFAULT_OPRF_PUB_KEY_HASH
+            : await hashOprfPublicKey(await getOprfPublicKey(keyId))
 
         const proofPkHash = oprfPublicKeyHash
         if (proofPkHash === undefined || proofPkHash !== expectedPkHash) {
