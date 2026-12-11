@@ -99,6 +99,8 @@ import {
   Query,
   IDCredential,
   IDCredentialConfig,
+  getDiscloseMask,
+  type PassportViewModel,
 } from "@zkpassport/utils"
 import { QueryResultErrors } from "./types"
 import { createRegistryClient, type RegistryClient } from "@zkpassport/registry"
@@ -137,6 +139,19 @@ export function withDocumentType(query: Query): Query {
   return { ...query, document_type: { ...query.document_type, disclose: true } }
 }
 
+/** Whether the disclosure is made of bytes and reveals every requested field, names without gaps */
+function disclosesRequestedFields(bytes?: number[], mask?: number[], query: Query = {}): boolean {
+  if (bytes?.length !== 90 || mask?.length !== 90) return false
+  if (!bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return false
+  if (!mask.every((b) => b === 0 || b === 1)) return false
+  const document = { mrz: "<".repeat(bytes[0] === 80 ? 88 : 90) } as PassportViewModel
+  const fields = Object.fromEntries(Object.entries(query).filter(([key]) => !key.endsWith("name")))
+  const required = getDiscloseMask(document, fields)
+  const nameWindow = getDiscloseMask(document, { fullname: { disclose: true } })
+  const nameMask = mask.filter((_, i) => nameWindow[i]).join("")
+  return required.every((bit, i) => !bit || mask[i] === 1) && !/10+1/.test(nameMask)
+}
+
 export class PublicInputChecker {
   public static checkDiscloseBytesPublicInputs(
     proof: ProofResult,
@@ -152,6 +167,20 @@ export class PublicInputChecker {
     const disclosedBytes =
       (proof.committedInputs?.disclose_bytes as DiscloseCommittedInputs)?.disclosedBytes ??
       (proof.committedInputs?.disclose_bytes_evm as DiscloseCommittedInputs)?.disclosedBytes
+    const discloseMask =
+      (proof.committedInputs?.disclose_bytes as DiscloseCommittedInputs)?.discloseMask ??
+      (proof.committedInputs?.disclose_bytes_evm as DiscloseCommittedInputs)?.discloseMask
+    if (!disclosesRequestedFields(disclosedBytes, discloseMask, originalQuery)) {
+      console.warn("The disclosed data does not reveal all the requested fields")
+      isCorrect = false
+      queryResultErrors.document_type = {
+        disclose: {
+          expected: "All requested fields disclosed",
+          received: `Mask ${discloseMask?.join("")}`,
+          message: "The disclosed data does not reveal all the requested fields",
+        },
+      }
+    }
     const layout = disclosedBytes?.[0]
       ? String.fromCharCode(disclosedBytes[0]) === "P"
         ? "passport"
