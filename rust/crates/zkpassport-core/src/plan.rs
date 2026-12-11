@@ -37,6 +37,13 @@ pub fn packaged_circuit_url(chain_id: u64, hash: &str) -> Result<String, String>
     Ok(format!("{base}/by-hash/{hash}.json"))
 }
 
+/// The manifest of the circuit release with this registry root. Fails for a chain the core does
+/// not support.
+pub fn manifest_url_by_root(chain_id: u64, root: &str) -> Result<String, String> {
+    let base = Network::of_chain(chain_id)?.circuits_url;
+    Ok(format!("{base}/by-root/{root}/manifest.json"))
+}
+
 #[derive(Deserialize)]
 pub struct ManifestEntry {
     pub hash: String,

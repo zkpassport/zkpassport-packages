@@ -132,6 +132,8 @@ struct DisclosureCase {
     chain: String,
     #[serde(default)]
     custom_data: String,
+    #[serde(default)]
+    beta: String,
     expected: serde_json::Value,
 }
 
@@ -858,6 +860,10 @@ fn disclosure_builders_match_ts() {
                 };
                 disclosure::get_bind_circuit_inputs(&input, &bound, &salts, z, z, z, 1789000000, None)
             }
+            "oprf_auth" => disclosure::get_oprf_auth_circuit_inputs(&input, &salts, &dec(&case.beta))
+                .map(|(inputs, private_nullifier)| {
+                    json!({ "inputs": inputs, "privateNullifier": private_nullifier.to_string() })
+                }),
             other => panic!("unknown disclosure kind {other}"),
         }
         .unwrap_or_else(|e| panic!("{}: {e}", case.label));
@@ -984,6 +990,7 @@ fn end_to_end_input_generation_matches_ts() {
             query: &query,
             evm: false,
             nullifier_secret: BigUint::from(0u8),
+            oprf_proof: None,
             hide_nullifier: false,
             service_scope: dec(&age_case.service_scope),
             service_subscope: dec(&age_case.service_subscope),
@@ -1112,6 +1119,7 @@ fn aadhaar_inputs_match_ts() {
             query: &json!({ "age": { "gte": 18 } }),
             evm: false,
             nullifier_secret: BigUint::from(0u8),
+            oprf_proof: None,
             hide_nullifier: false,
             service_scope: input_gen::scope_hash("demo.zkpassport.id"),
             service_subscope: BigUint::from(0u8),

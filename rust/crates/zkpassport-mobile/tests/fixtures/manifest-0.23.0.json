@@ -1,0 +1,58 @@
+{
+  "version": "0.23.0",
+  "root": "0x002ec7a7f7faa8aa6507eec1920a6b775114de2c5a9d9c608fce9223d5cc6321",
+  "circuits": {
+    "sig_check_dsc_tbs_700_rsa_pkcs_2048_sha256": {
+      "hash": "0x1bb55934b79f989a4f5bd0d0a8a961ff2badc12c2ac9ad75046fae98765f0173",
+      "size": 112871
+    },
+    "sig_check_id_data_tbs_700_rsa_pkcs_2048_sha256": {
+      "hash": "0x2dd62b4a28f7d5c3ddd43542ba0f125b2cec87f0738f790b3e326c46cc6bc067",
+      "size": 125041
+    },
+    "data_check_integrity_sa_sha256_dg_sha256": {
+      "hash": "0x0e3a81be4bdc2b798f0e1131be14d3e1ae62ae5c28b097e1ef20e4e79d61e9ee",
+      "size": 77901
+    },
+    "compare_age": {
+      "hash": "0x1e5b5641378cef37ce255ac8e37dc3ca32d0ce4dfcf7d3d542dbf6371d0eeb2b",
+      "size": 80053
+    },
+    "compare_age_evm": {
+      "hash": "0x228fb1ee0dc30a3d431a3a314fae43d647bd6a9b6b111b2ad4c05c5753b69e71",
+      "size": 83951
+    },
+    "disclose_bytes": {
+      "hash": "0x0a26cf48da8a1d2707475d2e11a8d26d5df9935d7851ec9aaee9ae9e3c4a36a6",
+      "size": 73706
+    },
+    "exclusion_check_sanctions": {
+      "hash": "0x037fdf879307301ee86913f700de222cfc4614980a8deb15fc0799ee3f912b6c",
+      "size": 121211
+    },
+    "oprf_auth": {
+      "hash": "0x0b8c8be5990e83a79a34652133566b5326a9c68996f71e0a0ef89c04f3cd4fcf",
+      "size": 11950
+    },
+    "facematch_ios": {
+      "hash": "0x17920f3c040e2788ea7358a273f4de6047de6528a34cfedd925e9111cf7fc1ad",
+      "size": 678651
+    },
+    "aadhaar_id": {
+      "hash": "0x2755c9c56272f8fb6bb9bf86a418be3679deb75f79d6e0f9f262a2e0800889dd",
+      "size": 412979
+    },
+    "attested_id_ios": {
+      "hash": "0x20add99f7aadc81000336e6e26c75dbc4f790b3e0ad9a61956696bed3c5db72b",
+      "size": 729894
+    },
+    "outer_evm_count_4": {
+      "hash": "0x0345a25899029830ed562e47667bb6da8c07e5355e5a4d18d7b4a0507dd1b890",
+      "size": 3014439
+    },
+    "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256": {
+      "hash": "0x155b5b8ee22baf4adb904d297e7ac2d59b35911f23c320802ca19798ff8613b4",
+      "size": 958690
+    }
+  }
+}
