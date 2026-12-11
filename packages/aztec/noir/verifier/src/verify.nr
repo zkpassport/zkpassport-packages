@@ -319,6 +319,22 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
     }
 }
 
+/// The registry for an app that deploys its own in TXE and on a local network, to pass to
+/// `verify_zkpassport_proof_with_registry` or `verify_device_attested_proof_with_registry`:
+/// `local_registry` in TXE and on a local network (L1 chain id 31337, any rollup version), and
+/// ZKPassport's registry on the Aztec testnet and mainnet, ignoring `local_registry`.
+///
+/// Use it when the app's local network registry isn't at `LOCAL_NETWORK_REGISTRY_ADDRESS`, such as
+/// on a local network of another Aztec version than this library's, whose test accounts, the
+/// registry's admin and operator, have other addresses.
+///
+/// On any other network it fails with "no default ZKPassport registry on this network", as
+/// `verify_zkpassport_proof` does. It never returns `local_registry` outside TXE and local
+/// networks.
+pub fn registry_or(context: &mut PrivateContext, local_registry: AztecAddress) -> AztecAddress {
+    default_registry_or(context.chain_id(), context.version(), local_registry)
+}
+
 /// Verify a zkPassport outer proof of an ID its issuer signed (tier 1) end-to-end, against
 /// ZKPassport's registry on this network.
 ///
@@ -341,8 +357,9 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
 /// Aadhaar doesn't prove. It has another unique identifier than its holder's passport.
 ///
 /// In TXE and on a local network this is the local network registry, see
-/// `zkpassport_registry_contract::local_network_registry`. Use
-/// `verify_zkpassport_proof_with_registry` on a network without a ZKPassport registry.
+/// `zkpassport_registry_contract::local_network_registry`. An app that deploys its own registry
+/// there passes `registry_or(context, its_registry)` to `verify_zkpassport_proof_with_registry`.
+/// On another network without a ZKPassport registry, use `verify_zkpassport_proof_with_registry`.
 pub fn verify_zkpassport_proof<let K: u32, let D: u32, let B: u32, let F: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
@@ -373,8 +390,9 @@ pub fn verify_zkpassport_proof_for_user<let K: u32, let D: u32, let F: u32>(
 
 /// `verify_zkpassport_proof` against the registry at `registry`.
 ///
-/// For a network without a ZKPassport registry, such as a local network or TXE tests, or an app
-/// that trusts a registry of its own.
+/// For a network without a ZKPassport registry, or an app that trusts a registry of its own. An app
+/// that deploys its own registry in TXE or on a local network passes `registry_or(context,
+/// its_registry)`, which keeps ZKPassport's registry on the testnet and mainnet.
 pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32>(
     context: &mut PrivateContext,
     registry: AztecAddress,
@@ -776,6 +794,20 @@ pub(crate) fn default_registry(chain_id: Field, version: Field) -> AztecAddress 
     registry.unwrap()
 }
 
+pub(crate) fn default_registry_or(
+    chain_id: Field,
+    version: Field,
+    local_registry: AztecAddress,
+) -> AztecAddress {
+    let registry = default_registry(chain_id, version);
+    // REGISTRY_DEPLOYMENTS maps only TXE and local networks to the local network registry
+    if registry == LOCAL_NETWORK_REGISTRY_ADDRESS {
+        local_registry
+    } else {
+        registry
+    }
+}
+
 // The checks this library adds to the core's. A proof made for no domain (0) would pass in every
 // app that also left it at 0, with the same unique identifier in each.
 fn assert_service_policy(
@@ -825,12 +857,13 @@ fn parse_disclose_payload(payload: [Field; 180]) -> Disclosure {
 
 mod test {
     use crate::verify::{
-        ANVIL_CHAIN_ID, assert_service_policy, default_registry, Disclosure,
+        ANVIL_CHAIN_ID, assert_service_policy, default_registry, default_registry_or, Disclosure,
         emit_custom_uniqueness_nullifier, MAINNET_CHAIN_ID, MAINNET_REGISTRY_ADDRESS,
-        MAINNET_VERSION, parse_disclose_payload, scope_hash, ServiceConfig, TESTNET_CHAIN_ID,
-        TESTNET_REGISTRY_ADDRESS, TESTNET_VERSION, TXE_CHAIN_ID, TXE_VERSION, UniqueIdentifier,
-        VerifiedProof,
+        MAINNET_VERSION, parse_disclose_payload, registry_or, scope_hash, ServiceConfig,
+        TESTNET_CHAIN_ID, TESTNET_REGISTRY_ADDRESS, TESTNET_VERSION, TXE_CHAIN_ID, TXE_VERSION,
+        UniqueIdentifier, VerifiedProof,
     };
+    use aztec::protocol::{address::AztecAddress, traits::FromField};
     use aztec::test::helpers::test_environment::TestEnvironment;
     use zkpassport::constants::{
         NULLIFIER_TYPE_NON_SALTED, NULLIFIER_TYPE_NON_SALTED_MOCK, NULLIFIER_TYPE_NONE,
@@ -1145,6 +1178,39 @@ mod test {
     fn a_local_network_of_any_version_uses_the_local_network_registry() {
         assert_eq(default_registry(ANVIL_CHAIN_ID, 1), LOCAL_NETWORK_REGISTRY_ADDRESS);
         assert_eq(default_registry(ANVIL_CHAIN_ID, 2), LOCAL_NETWORK_REGISTRY_ADDRESS);
+    }
+
+    global APP_REGISTRY: AztecAddress = AztecAddress::from_field(0xa99);
+
+    #[test]
+    fn the_testnet_and_mainnet_ignore_the_apps_registry() {
+        assert_eq(
+            default_registry_or(TESTNET_CHAIN_ID, TESTNET_VERSION, APP_REGISTRY),
+            TESTNET_REGISTRY_ADDRESS,
+        );
+        assert_eq(
+            default_registry_or(MAINNET_CHAIN_ID, MAINNET_VERSION, APP_REGISTRY),
+            MAINNET_REGISTRY_ADDRESS,
+        );
+    }
+
+    #[test]
+    fn a_local_network_of_any_version_uses_the_apps_registry() {
+        assert_eq(default_registry_or(ANVIL_CHAIN_ID, 1, APP_REGISTRY), APP_REGISTRY);
+        assert_eq(default_registry_or(ANVIL_CHAIN_ID, 2, APP_REGISTRY), APP_REGISTRY);
+    }
+
+    #[test(should_fail_with = "no default ZKPassport registry on this network")]
+    fn another_rollup_on_chain_1_does_not_get_the_apps_registry() {
+        let _ = default_registry_or(TXE_CHAIN_ID, TXE_VERSION + 1, APP_REGISTRY);
+    }
+
+    #[test]
+    unconstrained fn registry_or_finds_the_apps_registry_in_txe() {
+        let env = TestEnvironment::new();
+        env.private_context(|context| {
+            assert_eq(registry_or(context, APP_REGISTRY), APP_REGISTRY);
+        });
     }
 
     // The conformance disclose payload: a TD3 mask disclosing only the nationality, "AUS"

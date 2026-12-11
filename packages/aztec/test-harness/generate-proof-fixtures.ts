@@ -95,7 +95,19 @@ const SALTED = FIXTURE_KIND === "sanctions_facematch"
 const AGE_MIN = 18
 const AGE_MAX = 0 // 0 == "no upper bound" per the compare_age circuit
 
-// The address the proof is bound to (the bind subproof's user_address): the third initial test\n// account of Aztec 6.1.0's local network, so a contract can send a note to it there.\nconst BIND_ADDRESS =\n  process.env.BIND_ADDRESS ?? "0x2cee46865852292c6e664f1ee81a6969abc7ac8792c12a32df9f339762d8107b"\nassert(/^0x[0-9a-fA-F]{64}$/.test(BIND_ADDRESS), `BIND_ADDRESS is 32 bytes of 0x hex (got ${BIND_ADDRESS})`)\n\n// The chain the proof is bound to: a local network started with Aztec 6.1.0.\nconst BIND_CHAIN_ID = Number(process.env.BIND_CHAIN_ID ?? 2941362139)\nassert(\n  Number.isSafeInteger(BIND_CHAIN_ID) && BIND_CHAIN_ID >= 0 && BIND_CHAIN_ID < 2 ** 32,\n  `BIND_CHAIN_ID is a chain id of at most 4 bytes (got ${process.env.BIND_CHAIN_ID})`,\n)\n
+// The address the proof is bound to (the bind subproof's user_address): the third initial test
+// account of Aztec 6.1.0's local network, so a contract can send a note to it there.
+const BIND_ADDRESS =
+  process.env.BIND_ADDRESS ?? "0x2cee46865852292c6e664f1ee81a6969abc7ac8792c12a32df9f339762d8107b"
+assert(/^0x[0-9a-fA-F]{64}$/.test(BIND_ADDRESS), `BIND_ADDRESS is 32 bytes of 0x hex (got ${BIND_ADDRESS})`)
+
+// The chain the proof is bound to: a local network started with Aztec 6.1.0.
+const BIND_CHAIN_ID = Number(process.env.BIND_CHAIN_ID ?? 2941362139)
+assert(
+  Number.isSafeInteger(BIND_CHAIN_ID) && BIND_CHAIN_ID >= 0 && BIND_CHAIN_ID < 2 ** 32,
+  `BIND_CHAIN_ID is a chain id of at most 4 bytes (got ${process.env.BIND_CHAIN_ID})`,
+)
+
 // The domain and the scope within it the proof is made for, as a ServiceConfig names them. The
 // disclose fixture has neither (0), the scope the core tests and the bb harness verify it with.
 const SERVICE_DOMAIN = process.env.SERVICE_DOMAIN ?? (SALTED ? "zk.money" : "example.com")
