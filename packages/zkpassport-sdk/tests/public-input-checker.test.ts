@@ -21,6 +21,7 @@ import {
   NullifierType,
   EMPTY_ATTESTATION_REVOCATION_ROOT,
   DEFAULT_OPRF_PUB_KEY,
+  DisclosedData,
 } from "@zkpassport/utils"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
@@ -3764,7 +3765,7 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
 
     test("the reported query passes end to end", () => {
       const { isCorrect } = PublicInputChecker.checkDiscloseBytesPublicInputs(
-        makeDiscloseProofFromMrz(germanPassportMRZ, [5, 44], [54, 57], [57, 63]),
+        makeDiscloseProofFromMrz(germanPassportMRZ, [0, 2], [5, 44], [54, 57], [57, 63]),
         {
           firstname: { disclose: true },
           lastname: { disclose: true },
@@ -3780,6 +3781,52 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
       )
       expect(isCorrect).toBe(true)
     })
+  })
+
+  const checkForged = (
+    mask: number[],
+    disclosedBytes: number[],
+    field: "birthdate" | "firstname" | "nationality",
+    layout: "passport" | "id_card",
+  ) => {
+    const parsed = DisclosedData.fromDisclosedBytes(disclosedBytes, layout)
+    const value = {
+      birthdate: parsed.dateOfBirth,
+      firstname: parsed.firstName,
+      nationality: parsed.nationality,
+    }[field]
+    return PublicInputChecker.checkDiscloseBytesPublicInputs(
+      {
+        name: "disclose_bytes",
+        proof: "",
+        total: 1,
+        committedInputs: {
+          disclose_bytes: { discloseMask: mask, disclosedBytes } as DiscloseCommittedInputs,
+        },
+      },
+      { [field]: { disclose: true } },
+      { [field]: { disclose: { result: value } } } as QueryResult,
+    ).isCorrect
+  }
+
+  test("rejects a birthdate with a hidden digit", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 58, 63)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "birthdate", "passport")).toBe(false)
+  })
+
+  test("rejects a name with a hidden letter", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 5, 44)
+    mask[20] = 0
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "firstname", "passport")).toBe(false)
+  })
+
+  test("rejects a disclosed value that is not a byte", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 45, 48).fill(1, 54, 57)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    bytes[0] += 256
+    expect(checkForged(mask, bytes, "nationality", "id_card")).toBe(false)
   })
 
   describe("id cards (TD1)", () => {
