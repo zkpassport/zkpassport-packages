@@ -2,11 +2,18 @@ import { getOffsetInArray } from "@/utils"
 import { PassportViewModel } from ".."
 import { normalizeCountryCode } from "../country/country"
 
+/** Where the separator ends a name, or the end of the name field if it does not appear within it */
+function getNameEndIndex(mrz: string, separator: string[], start: number): number {
+  const nameFieldEnd = mrz.length == 90 ? 90 : 44
+  const index = getOffsetInArray(mrz.slice(0, nameFieldEnd).split(""), separator, start)
+  return index === -1 ? nameFieldEnd : index
+}
+
 export function getFirstNameRange(passport: PassportViewModel): [number, number] {
   const mrz = passport?.mrz
   const isIDCard = mrz.length == 90
   const lastNameStartIndex = isIDCard ? 60 : 5
-  let firstNameStartIndex = getOffsetInArray(mrz.split(""), ["<", "<"], lastNameStartIndex) + 2
+  let firstNameStartIndex = getNameEndIndex(mrz, ["<", "<"], lastNameStartIndex) + 2
   let isWithoutFullNameSeparator = false
   // If the character at firstNameStartIndex is an angle bracket (<), it means the passport has no full name separator
   // as we have hit the < right padding (e.g. Malaysian passports)
@@ -15,10 +22,10 @@ export function getFirstNameRange(passport: PassportViewModel): [number, number]
     firstNameStartIndex < mrz.length &&
     mrz[firstNameStartIndex] === "<"
   ) {
-    firstNameStartIndex = getOffsetInArray(mrz.split(""), ["<"], lastNameStartIndex) + 1
+    firstNameStartIndex = getNameEndIndex(mrz, ["<"], lastNameStartIndex) + 1
     isWithoutFullNameSeparator = true
   }
-  const firstNameEndIndex = getOffsetInArray(mrz.split(""), ["<"], firstNameStartIndex)
+  const firstNameEndIndex = getNameEndIndex(mrz, ["<"], firstNameStartIndex)
   // Subtract 2 from the start index to include the two angle brackets
   return [firstNameStartIndex - (isWithoutFullNameSeparator ? 1 : 2), firstNameEndIndex]
 }
@@ -43,9 +50,9 @@ export function getLastNameRange(passport: PassportViewModel): [number, number] 
   const mrz = passport?.mrz
   const isIDCard = mrz.length == 90
   const lastNameStartIndex = isIDCard ? 60 : 5
-  const lastNameEndIndex = getOffsetInArray(mrz.split(""), ["<", "<"], lastNameStartIndex)
+  const lastNameEndIndex = getNameEndIndex(mrz, ["<", "<"], lastNameStartIndex)
   // Add 2 to the end index to include the two angle brackets
-  return [lastNameStartIndex, lastNameEndIndex + 2]
+  return [lastNameStartIndex, Math.min(lastNameEndIndex + 2, isIDCard ? 90 : 44)]
 }
 
 export function getFullNameRange(passport: PassportViewModel): [number, number] {

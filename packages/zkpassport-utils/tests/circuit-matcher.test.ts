@@ -45,6 +45,7 @@ import {
   OPRF_ZERO_PROOF,
   DisclosedData,
   getDisclosedBytesFromMrzAndMask,
+  type PassportViewModel,
 } from "../src"
 import { DSC } from "../src/passport/dsc"
 import { AsnParser } from "@peculiar/asn1-schema"
@@ -424,6 +425,14 @@ describe("Circuit Matcher - RSA", () => {
   it("should get the correct full name range", () => {
     const result = getFullNameRange(PASSPORTS.john)
     expect(result).toEqual([5, 44])
+  })
+
+  it("should keep name ranges within the name field when the name fills it", () => {
+    const mrz =
+      "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFLI" +
+      "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<<02"
+    expect(getLastNameRange({ mrz } as PassportViewModel)[1]).toBeLessThanOrEqual(44)
+    expect(getFirstNameRange({ mrz } as PassportViewModel)[1]).toBeLessThanOrEqual(44)
   })
 
   it("should get the correct disclose circuit inputs", async () => {

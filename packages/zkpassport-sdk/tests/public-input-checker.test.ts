@@ -20,6 +20,8 @@ import {
   hashOprfPublicKey,
   NullifierType,
   EMPTY_ATTESTATION_REVOCATION_ROOT,
+  DEFAULT_OPRF_PUB_KEY,
+  DisclosedData,
 } from "@zkpassport/utils"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
@@ -723,6 +725,15 @@ describe("PublicInputChecker - originalQuery validation", () => {
         ["FRA", "ITA"],
       )
       expect(hasOriginalQueryError(queryResultErrors.nationality, "in")).toBe(true)
+    })
+
+    test("fails when the proof's country list is larger than the requested one", () => {
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        { nationality: { in: ["FRA"] } },
+        { nationality: { in: { expected: ["FRA"], result: true } } },
+        ["FRA", "ZKR"],
+      )
+      expect(isCorrect).toBe(false)
     })
   })
 
@@ -2195,6 +2206,27 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       )
       expect(isCorrect).toBe(false)
     })
+
+    test("fails when the result for a requested condition is false or missing", async () => {
+      const chain = [
+        makeDSCProof(1n, commitment1),
+        makeIDDataProof(commitment1, commitment2),
+        makeIntegrityProof(commitment2, commitment3),
+      ]
+      for (const [proof, age] of [
+        [await makeAgeDisclosureProof(commitment3), { gte: { expected: 60, result: false } }],
+        [await makeAgeDisclosureProof(commitment3, { minAge: 0 }), {}],
+      ] as const) {
+        const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+          domain,
+          [...chain, proof],
+          { age: { gte: 60 } },
+          { age } as QueryResult,
+          86400 * 365,
+        )
+        expect(isCorrect).toBe(false)
+      }
+    })
   })
 
   describe("non-outer proof path - scope validation", () => {
@@ -2952,7 +2984,7 @@ describe("PublicInputChecker - checkPublicInputs", () => {
     const domain = "example.com"
     const domainScopeHash = getServiceScopeHash(domain)
     const todayTs = BigInt(getTodayTimestamp())
-    const legitOprfKey = { x: 1n, y: 2n }
+    const legitOprfKey = DEFAULT_OPRF_PUB_KEY
     const attackerOprfKey = { x: 3n, y: 4n }
     const legitNullifier = 111n
     const attackerNullifier = 222n
@@ -3057,6 +3089,17 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       expect(isCorrect).toBe(true)
       expect(uniqueIdentifier).toBe(legitNullifier.toString(10))
       expect(uniqueIdentifierType).toBe(NullifierType.SALTED)
+    })
+
+    test("fails when the first OPRF node serves another key", async () => {
+      fetchSpy.mockImplementation((async () =>
+        Response.json({
+          key: [attackerOprfKey.x.toString(), attackerOprfKey.y.toString()],
+          epoch: 0,
+        })) as unknown as typeof fetch)
+      const { isCorrect } = await check([await makeAgeProof(attacker)])
+
+      expect(isCorrect).toBe(false)
     })
 
     test("fails when a second proof of the same type uses another OPRF key", async () => {
@@ -3722,7 +3765,7 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
 
     test("the reported query passes end to end", () => {
       const { isCorrect } = PublicInputChecker.checkDiscloseBytesPublicInputs(
-        makeDiscloseProofFromMrz(germanPassportMRZ, [5, 44], [54, 57], [57, 63]),
+        makeDiscloseProofFromMrz(germanPassportMRZ, [0, 2], [5, 44], [54, 57], [57, 63]),
         {
           firstname: { disclose: true },
           lastname: { disclose: true },
@@ -3738,6 +3781,52 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
       )
       expect(isCorrect).toBe(true)
     })
+  })
+
+  const checkForged = (
+    mask: number[],
+    disclosedBytes: number[],
+    field: "birthdate" | "firstname" | "nationality",
+    layout: "passport" | "id_card",
+  ) => {
+    const parsed = DisclosedData.fromDisclosedBytes(disclosedBytes, layout)
+    const value = {
+      birthdate: parsed.dateOfBirth,
+      firstname: parsed.firstName,
+      nationality: parsed.nationality,
+    }[field]
+    return PublicInputChecker.checkDiscloseBytesPublicInputs(
+      {
+        name: "disclose_bytes",
+        proof: "",
+        total: 1,
+        committedInputs: {
+          disclose_bytes: { discloseMask: mask, disclosedBytes } as DiscloseCommittedInputs,
+        },
+      },
+      { [field]: { disclose: true } },
+      { [field]: { disclose: { result: value } } } as QueryResult,
+    ).isCorrect
+  }
+
+  test("rejects a birthdate with a hidden digit", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 58, 63)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "birthdate", "passport")).toBe(false)
+  })
+
+  test("rejects a name with a hidden letter", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 5, 44)
+    mask[20] = 0
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "firstname", "passport")).toBe(false)
+  })
+
+  test("rejects a disclosed value that is not a byte", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 45, 48).fill(1, 54, 57)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    bytes[0] += 256
+    expect(checkForged(mask, bytes, "nationality", "id_card")).toBe(false)
   })
 
   describe("id cards (TD1)", () => {
