@@ -20,6 +20,7 @@ import {
   hashOprfPublicKey,
   NullifierType,
   EMPTY_ATTESTATION_REVOCATION_ROOT,
+  DEFAULT_OPRF_PUB_KEY,
 } from "@zkpassport/utils"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
@@ -723,6 +724,15 @@ describe("PublicInputChecker - originalQuery validation", () => {
         ["FRA", "ITA"],
       )
       expect(hasOriginalQueryError(queryResultErrors.nationality, "in")).toBe(true)
+    })
+
+    test("fails when the proof's country list is larger than the requested one", () => {
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        { nationality: { in: ["FRA"] } },
+        { nationality: { in: { expected: ["FRA"], result: true } } },
+        ["FRA", "ZKR"],
+      )
+      expect(isCorrect).toBe(false)
     })
   })
 
@@ -2195,6 +2205,27 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       )
       expect(isCorrect).toBe(false)
     })
+
+    test("fails when the result for a requested condition is false or missing", async () => {
+      const chain = [
+        makeDSCProof(1n, commitment1),
+        makeIDDataProof(commitment1, commitment2),
+        makeIntegrityProof(commitment2, commitment3),
+      ]
+      for (const [proof, age] of [
+        [await makeAgeDisclosureProof(commitment3), { gte: { expected: 60, result: false } }],
+        [await makeAgeDisclosureProof(commitment3, { minAge: 0 }), {}],
+      ] as const) {
+        const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+          domain,
+          [...chain, proof],
+          { age: { gte: 60 } },
+          { age } as QueryResult,
+          86400 * 365,
+        )
+        expect(isCorrect).toBe(false)
+      }
+    })
   })
 
   describe("non-outer proof path - scope validation", () => {
@@ -2952,7 +2983,7 @@ describe("PublicInputChecker - checkPublicInputs", () => {
     const domain = "example.com"
     const domainScopeHash = getServiceScopeHash(domain)
     const todayTs = BigInt(getTodayTimestamp())
-    const legitOprfKey = { x: 1n, y: 2n }
+    const legitOprfKey = DEFAULT_OPRF_PUB_KEY
     const attackerOprfKey = { x: 3n, y: 4n }
     const legitNullifier = 111n
     const attackerNullifier = 222n
@@ -3057,6 +3088,17 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       expect(isCorrect).toBe(true)
       expect(uniqueIdentifier).toBe(legitNullifier.toString(10))
       expect(uniqueIdentifierType).toBe(NullifierType.SALTED)
+    })
+
+    test("fails when the first OPRF node serves another key", async () => {
+      fetchSpy.mockImplementation((async () =>
+        Response.json({
+          key: [attackerOprfKey.x.toString(), attackerOprfKey.y.toString()],
+          epoch: 0,
+        })) as unknown as typeof fetch)
+      const { isCorrect } = await check([await makeAgeProof(attacker)])
+
+      expect(isCorrect).toBe(false)
     })
 
     test("fails when a second proof of the same type uses another OPRF key", async () => {
