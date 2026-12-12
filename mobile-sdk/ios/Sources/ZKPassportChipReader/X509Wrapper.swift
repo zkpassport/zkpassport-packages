@@ -1,4 +1,4 @@
-import OpenSSL
+import ZKPassportOpenSSL
 import Foundation
 
 @available(iOS 13, macOS 10.15, *)

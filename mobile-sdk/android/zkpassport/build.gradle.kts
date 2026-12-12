@@ -18,7 +18,7 @@ android {
         compose = true
     }
 
-    // The Kotlin generated from the Rust crate, written by sdk/scripts/setup-android.sh (gitignored)
+    // The Kotlin generated from the Rust crate, written by mobile-sdk/scripts/setup-android.sh (gitignored)
     sourceSets["main"].kotlin.srcDir("src/main/generated")
 
     publishing {
@@ -26,7 +26,7 @@ android {
     }
 }
 
-// Not on Maven Central yet. `./gradlew :zkpassport:publish` writes the library to sdk/android/build/maven,
+// Not on Maven Central yet. `./gradlew :zkpassport:publish` writes the library to mobile-sdk/android/build/maven,
 // where the React Native example finds it.
 publishing {
     publications {

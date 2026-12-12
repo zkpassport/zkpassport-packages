@@ -19,5 +19,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "zkpassport-android"
-include(":zkpassport", ":camera-read", ":host")
-project(":host").projectDir = file("../examples/android-host")
+include(":zkpassport", ":camera-read")

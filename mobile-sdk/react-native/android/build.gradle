@@ -24,8 +24,8 @@ android {
 }
 
 dependencies {
-  // The Android SDK. It is not published yet: `./gradlew :zkpassport:publish` in sdk/android builds it into
-  // sdk/android/build/maven, which the app adds as a Maven repository.
+  // The Android SDK. It is not published yet: `./gradlew :zkpassport:publish` in mobile-sdk/android builds it into
+  // mobile-sdk/android/build/maven, which the app adds as a Maven repository.
   implementation "id.zkpassport:zkpassport-sdk:0.0.0"
   // `./gradlew :camera-read:publish`. Regula's own libraries come from Regula's Maven repository.
   if (regulaLicence) implementation "id.zkpassport:zkpassport-camera-read:0.0.0"

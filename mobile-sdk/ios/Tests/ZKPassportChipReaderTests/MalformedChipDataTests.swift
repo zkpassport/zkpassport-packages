@@ -1,6 +1,6 @@
 import XCTest
-import OpenSSL
-@testable import PassportReader
+import ZKPassportOpenSSL
+@testable import ZKPassportChipReader
 
 final class MalformedChipDataTests: XCTestCase {
 

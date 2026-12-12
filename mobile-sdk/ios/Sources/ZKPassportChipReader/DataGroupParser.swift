@@ -1,4 +1,4 @@
-import OpenSSL
+import ZKPassportOpenSSL
 
 @available(iOS 13, macOS 10.15, *)
 class DataGroupParser {

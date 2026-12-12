@@ -1,5 +1,5 @@
 import Foundation
-import OpenSSL
+import ZKPassportOpenSSL
 import CryptoTokenKit
 
 @available(iOS 13, macOS 10.15, *)

@@ -1,5 +1,5 @@
 import Foundation
-import OpenSSL
+import ZKPassportOpenSSL
 
 // Format of SOD: ASN1 - Signed Data  (taken from rfc5652 - https://tools.ietf.org/html/rfc5652):
 // The SOD is a CMS container of type Signed-data

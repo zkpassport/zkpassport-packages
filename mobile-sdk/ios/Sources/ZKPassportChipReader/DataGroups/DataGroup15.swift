@@ -1,5 +1,5 @@
 import Foundation
-import OpenSSL
+import ZKPassportOpenSSL
 
 @available(iOS 13, macOS 10.15, *)
 public class DataGroup15 : DataGroup {

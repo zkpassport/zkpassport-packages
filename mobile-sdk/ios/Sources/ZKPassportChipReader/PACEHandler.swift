@@ -1,5 +1,5 @@
 import Foundation
-import OpenSSL
+import ZKPassportOpenSSL
 import CryptoTokenKit
 
 #if !os(macOS)

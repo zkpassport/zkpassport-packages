@@ -1,5 +1,5 @@
 import Foundation
-import OpenSSL
+import ZKPassportOpenSSL
 
 public enum PACEMappingType {
     case GM  // Generic Mapping

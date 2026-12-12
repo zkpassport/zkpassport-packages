@@ -1,5 +1,17 @@
 const fs = require("fs")
+const { createRequire } = require("module")
 const path = require("path")
+
+// expo comes from the app. Linked from a checkout outside the app, as in the example app, this file finds it only
+// through the app's folder.
+function requireFromApp(id) {
+  try {
+    return require(id)
+  } catch {
+    return createRequire(path.join(process.cwd(), "package.json"))(id)
+  }
+}
+
 const {
   AndroidConfig,
   IOSConfig,
@@ -9,11 +21,11 @@ const {
   withInfoPlist,
   withPodfileProperties,
   withXcodeProject,
-} = require("expo/config-plugins")
+} = requireFromApp("expo/config-plugins")
 const { name, version } = require("./package.json")
 
 // The chip applications iOS lets the app talk to, and the texts below: those of the iOS test app
-// (sdk/examples/ios-host)
+// (the example repo's iOS app)
 const CHIP_APPLICATION_IDS = [
   "A0000002471001",
   "A0000002472001",
@@ -37,14 +49,14 @@ const CHIP_APPLICATION_IDS = [
   "D2500000044164E86C650101",
 ]
 
-// Regula's frameworks are dynamic libraries (versions in sdk/ios/Package.swift). Xcode links and copies a Swift
+// Regula's frameworks are dynamic libraries (versions in mobile-sdk/ios/Package.swift). Xcode links and copies a Swift
 // package's frameworks into the app only for the app's own packages, not for a pod's, so the app does it itself.
 // Regula does not start unless DocumentReaderCore is loaded, and only a link loads it.
 const REGULA_FRAMEWORKS = ["DocumentReader", "DocumentReaderCore", "RegulaCommon"]
 const EMBED_REGULA_PHASE = "Embed Regula frameworks"
 // DocumentReaderCore exports its own OpenSSL. Linked to the app, it would take the app's OpenSSL calls and the chip
 // check would fail. Force-loading the OpenSSL of the SDK's chip reader keeps them ours, as in the ZKPassport app.
-const FORCE_LOAD_OUR_OPENSSL = '"-Wl,-force_load,$(BUILT_PRODUCTS_DIR)/OpenSSL.framework/OpenSSL"'
+const FORCE_LOAD_OUR_OPENSSL = '"-Wl,-force_load,$(BUILT_PRODUCTS_DIR)/ZKPassportOpenSSL.framework/ZKPassportOpenSSL"'
 
 /**
  * Sets what the iOS SDK needs from the app: the NFC entitlement, the chip applications, App Attest for the face

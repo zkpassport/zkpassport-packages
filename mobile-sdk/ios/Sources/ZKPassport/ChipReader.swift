@@ -1,6 +1,6 @@
 import CoreNFC
 import Foundation
-import PassportReader
+import ZKPassportChipReader
 
 /// Reads an ID's chip over NFC with the App Clip's retries: other readings of document number characters the
 /// camera may have confused, and another try when iOS has not yet closed the previous NFC session.

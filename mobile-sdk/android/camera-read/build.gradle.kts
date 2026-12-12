@@ -19,8 +19,8 @@ android {
     }
 }
 
-// Not on Maven Central yet. `./gradlew :camera-read:publish` writes the library to sdk/android/build/maven, next to
-// the SDK, where the React Native example finds it.
+// Not on Maven Central yet. `./gradlew :camera-read:publish` writes the library to mobile-sdk/android/build/maven,
+// next to the SDK, where the React Native example finds it.
 publishing {
     publications {
         register<MavenPublication>("release") {

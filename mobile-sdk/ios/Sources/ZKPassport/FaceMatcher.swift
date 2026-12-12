@@ -8,7 +8,7 @@ import Vision
 // the live capture are embedded here — neither leaves the device. Model is NOT
 // bundled (clip size budget). Expected I/O: one image input + one MultiArray output.
 //
-// Parity with the full app (modules/facematch/rust/src/facematch.rs): same ArcFace
+// Parity with the full app (mobile-sdk/facematch/src/facematch.rs): same ArcFace
 // weights, normalization (x-127.5)/127.5 baked into the model, threshold 0.5, AND the
 // same 5-point similarity-warp alignment to 112×112 (umeyama + REF_5PTS) so the clip's
 // embeddings match the app's and the app's threshold transfers. Landmarks come from

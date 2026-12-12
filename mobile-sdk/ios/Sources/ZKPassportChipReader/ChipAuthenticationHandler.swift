@@ -1,5 +1,5 @@
 import Foundation
-import OpenSSL
+import ZKPassportOpenSSL
 
 #if !os(macOS)
 import CoreNFC

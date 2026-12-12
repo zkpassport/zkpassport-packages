@@ -35,7 +35,7 @@ internal class ChipNotReachedException(cause: Exception) : Exception(cause)
 internal object ChipReader {
     private const val TIMEOUT_MILLISECONDS = 8_000
 
-    /** A chip slowed down by failed tries needed 10 s for PACE (mobile PR #404). */
+    /** A chip slowed down by failed tries needed 10 s for PACE. */
     private const val PACE_TIMEOUT_MILLISECONDS = 30_000
 
     /**
