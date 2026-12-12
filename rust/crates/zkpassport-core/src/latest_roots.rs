@@ -86,7 +86,7 @@ pub fn latest_roots_request(chain_id: u64) -> Result<LatestRootsRequest, String>
 
 /// Reads the roots from the reply to [`latest_roots_request`]. The reply
 /// comes from the network, so anything but three well-formed roots is an error.
-pub fn parse_latest_roots(reply: &str) -> Result<LatestRoots, String> {
+fn parse_latest_roots(reply: &str) -> Result<LatestRoots, String> {
     let answers: Vec<Value> =
         serde_json::from_str(reply).map_err(|e| format!("registry reply is not valid: {e}"))?;
     let root_of = |registry_id: u64| {
