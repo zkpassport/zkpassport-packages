@@ -1,78 +1,119 @@
-# ZKPassport mobile SDK (v0)
+# ZKPassport mobile SDK
 
-Work in progress, not published. It lets a company's own app prove passport facts without the ZKPassport app.
+Lets an app prove facts about a user's ID, such as "18 or older", without the ZKPassport app. The SDK shows its
+own screens: what is asked, the ID scan and chip read, a face scan when needed, and the proofs. The app sends the
+proofs to its server, which checks them with `verify()` from `@zkpassport/sdk`.
+
+Work in progress: not published yet. Build it from source as described below.
 
 | Folder | What it is |
 |---|---|
 | `ios/` | Swift package: `ZKPassport`, and `ZKPassportCameraRead` (optional: reads an ID without a chip with Regula) |
 | `android/` | Android libraries: `zkpassport`, and `camera-read` (optional: reads an ID without a chip with Regula) |
-| `react-native/` | Expo module `@zkpassport/react-native`, a thin layer over the two native SDKs |
-| `examples/ios-host/`, `examples/android-host/`, `examples/react-native-host/` | Example apps that play a client's app |
-| `examples/server/` | Example server that plays a client's server |
-| `scripts/setup-ios.sh`, `scripts/setup-android.sh` | Build the Rust core into the Swift package or the Android library |
+| `react-native/` | Expo module `@zkpassport/react-native`, a thin layer over the iOS and Android SDKs |
+| `facematch/` | The face library (Rust), built into the Android library |
+| `scripts/` | Build the Rust core (`rust/crates/zkpassport-mobile`) and the native libraries into the SDK |
 
-## Run it on an iPhone
+Example apps for iOS, Android and React Native, and an example server, are in
+[zkpassport-mobile-sdk-example](https://github.com/zkpassport/zkpassport-mobile-sdk-example).
 
-1. `sdk/scripts/setup-ios.sh <path to zkpassport-packages>` builds the Rust core from that checkout into the Swift
-   package (a few minutes the first time). Run it again when the core changes, then choose Product > Clean
-   Build Folder in Xcode. In a new clone, also run `scripts/build-openssl-ios.sh` once: it builds the OpenSSL
-   the chip reader needs, and without it Xcode fails with "Could not resolve package dependencies".
-2. `cd sdk/examples/server && npm install && npm run dev` starts the server and prints its address. An ID without
-   a chip needs a newer `verify()` than the npm release: in the packages checkout run
-   `bun install --linker hoisted && bunx turbo run build --filter=@zkpassport/sdk...`
-   (without the flat layout, Node can fail to find viem's dependencies when the SDK calls the contract), then start the
-   server with `ZKPASSPORT_SDK=<packages checkout>/packages/zkpassport-sdk npm run dev`.
-3. Open `sdk/examples/ios-host/ZKPassportHost.xcodeproj` and pick your iPhone. In Product > Scheme > Edit Scheme >
-   Run, set Build Configuration to Release, then press Run. Changes in `sdk/ios` are picked up on the next run.
-4. In the app, tap "Check registry", enter the server address and tap "Check server". The first time, iOS asks
-   to allow local network access.
-5. The app builds each request itself. The server checks the proofs against its own copy of the same check
-   (`checks` in `server.mjs`, `Check` in `ContentView.swift`): change both together.
+## Build from source
 
-The Mac and the iPhone must be on the same Wi-Fi. Logs show in the Xcode console.
+You need Rust (through rustup), and Xcode for iOS or the Android NDK and JDK 17 for Android. The scripts add the
+Rust targets they need.
 
-Face match, salted ids, Aadhaar and IDs without a chip work only when the app runs as the ZKPassport app:
-`verify()` and our checker for TACEO's servers accept a face match only from our apps, and Regula's licence is
-bound to that app's id. In Edit Scheme > Run, set Build Configuration to `CameraReadDemo`: the app then runs as
-`app.zkpassport.zkpassport` with the licence in `assets/regula/`. Delete the ZKPassport app from the iPhone first.
+- **iOS**: `mobile-sdk/scripts/setup-ios.sh` builds the chip reader's OpenSSL (once), the Rust core for iPhone and
+  simulator, and its Swift code. Then add `mobile-sdk/ios` to the app as a local Swift package.
+- **Android**: `mobile-sdk/scripts/setup-android.sh` builds the Rust core and the face library for 64-bit ARM, and
+  the Kotlin code. It uses `ANDROID_NDK_HOME`, or the newest NDK under `ANDROID_HOME`. Then add
+  `mobile-sdk/android` to the app's build with Gradle's `includeBuild` (see `android/settings.gradle.kts` in the
+  example repo), or write the libraries to `mobile-sdk/android/build/maven` with
+  `./gradlew :zkpassport:publish :camera-read:publish`.
+- **React Native**: run both scripts and the Gradle `publish` above. Then add
+  `"@zkpassport/react-native": "file:<path>/mobile-sdk/react-native"` to the app's `package.json`, and the full path
+  of `mobile-sdk/android/build/maven` to `extraMavenRepos` in `expo-build-properties`.
 
-## Run it on an Android phone
+Run the script again when the Rust core changes. In Xcode, then choose Product > Clean Build Folder.
 
-1. `sdk/scripts/setup-android.sh <path to zkpassport-packages>` builds the Rust core into the Android library. It
-   needs the Android NDK. Run it again when the core changes.
-2. Start the example server as in step 2 above.
-3. Connect the phone with USB debugging on, then `cd sdk/android && ./gradlew :host:installDebug`.
-4. In the app "SDK Host", tap "Check registry", enter the server address and tap "Check server". On the
-   emulator the Mac's address is `http://10.0.2.2:3000`.
+## Use it
 
-The phone must be a 64-bit ARM phone with Android 8.0 or newer, on the same Wi-Fi as the Mac.
+Create one `ZKPassport` for the client's domain, build a request, and start it. The request is built in the app:
+the server checks the proofs against its own copy of the same query and service.
 
-The face match checks need Google's answer for the ZKPassport app, which our API can read: install with
-`./gradlew :host:installDebug -PfaceMatchDemo` (the app then runs as `app.zkpassport.zkpassport`). Uninstall the
-ZKPassport app first: its signing key differs. These checks still fail: Google marks a build installed from a
-computer as "development", and `verify()` and our checker for TACEO's servers accept only "production".
+```swift
+import ZKPassport
 
-## Run it from React Native
+let zkPassport = ZKPassport(domain: "example.com")
+let request = try zkPassport.createRequest(
+    query: Query(age: AgeBounds(min: 18)),
+    service: Service(scope: "signup", uniqueIdentifierType: .nonSalted)
+)
+let result = try await request.start(from: viewController) // throws CancellationError when the user closes it
+// result.json: send it to your server
+```
 
-`react-native/` gives JavaScript the same three names as the native SDKs: `new ZKPassport(domain)`,
-`createRequest` and `request.start()`. The check runs on the native SDKs' own screens. The example app
-`examples/react-native-host/` proves age 18+ and shows the proofs.
+```kotlin
+val zkPassport = ZKPassport(context, domain = "example.com")
+val request = zkPassport.createRequest(
+    query = Query(age = AgeBounds(min = 18u)),
+    service = Service(scope = "signup", uniqueIdentifierType = UniqueIdentifierType.NON_SALTED),
+)
+val result = request.start(activity)
+// result.json: send it to your server
+```
 
-1. Run both setup scripts (step 1 of the two sections above). Then build the Android SDK into a local Maven
-   folder: `cd sdk/android && ./gradlew :zkpassport:publish`. Run it again when `sdk/android` or the core changes.
-2. Start the example server as in step 2 above.
-3. `cd sdk/examples/react-native-host && npm install && npx expo prebuild`.
-4. iPhone: open `ios/SDKHostRN.xcworkspace` in Xcode. In Product > Scheme > Edit Scheme > Run, set Build
-   Configuration to Release (prebuild sets Debug, which needs Metro), then Run. Android phone: `npm run android`.
-5. In the app "SDK Host RN", enter the server address, tap "Check server", then "Prove age 18+".
+```ts
+import { ZKPassport } from "@zkpassport/react-native"
 
-What an app needs to use the module:
+const zkPassport = new ZKPassport("example.com")
+const request = await zkPassport.createRequest({
+  query: { age: { min: 18 } },
+  service: { scope: "signup", uniqueIdentifierType: "non-salted" },
+})
+const { proofs, queryResult } = await request.start()
+```
 
-- `"@zkpassport/react-native"` in the `plugins` of its Expo config. On iOS it sets the NFC entitlement, the chip
-  applications, the NFC, camera and Face ID texts, and App Attest for the face match.
-- Android: `minSdkVersion` 26 and a 64-bit ARM build.
-- For IDs without a chip: the plugin option `regulaLicence` (the path of the licence file) and, on Android,
-  Regula's Maven repository in `extraMavenRepos` (see `examples/react-native-host/app.config.js`).
+The result is `{ "proofs": [...], "queryResult": {...} }`, the form `verify()` takes. `createRequest` also takes the
+id of a policy from the ZKPassport dashboard in place of a query.
 
-The example does not start on the iOS simulator: there OpenSSL is a dynamic framework, and nothing copies it
-into the app. On an iPhone OpenSSL is linked into the app itself.
+## What the app needs
+
+**iOS** (iOS 16.4 or newer)
+- Entitlements: NFC tag reading (`com.apple.developer.nfc.readersession.formats` with `TAG`), and App Attest
+  (`com.apple.developer.devicecheck.appattest-environment`) for the face match.
+- Info.plist: `NFCReaderUsageDescription`, `NSCameraUsageDescription`, and the chip applications in
+  `com.apple.developer.nfc.readersession.iso7816.select-identifiers` (the list is in `react-native/app.plugin.js`).
+
+**Android** (Android 8.0 or newer, 64-bit ARM only)
+- The repositories JitPack (for the prover) and, for `camera-read`, Regula's Maven repository. The library adds the
+  NFC, camera and internet permissions itself.
+
+**React Native**
+- `"@zkpassport/react-native"` in the `plugins` of the Expo config. On iOS it sets the entitlements and texts above.
+- Android: `minSdkVersion` 26 and `buildArchs: ["arm64-v8a"]` through `expo-build-properties`.
+
+**IDs without a chip**: the `ZKPassportCameraRead` product or the `camera-read` library, a Regula licence that lists
+the app's id, and a `RegulaCameraReader` passed to `start`. In React Native, the plugin option `regulaLicence` (the
+licence file's path) and Regula's Maven repository in `extraMavenRepos`.
+
+Test on a real phone: reading a chip needs NFC.
+
+## Privacy
+
+The SDK keeps no ID data on the phone. Its cache holds only public downloads: the prover's setup file and the
+sanctions list. The app gets only `proofs` and `queryResult`, the fields its request disclosed, never the raw ID.
+Every check reads the ID again.
+
+## Limits
+
+- Face match, IDs without a chip and salted ids verify only from a build that runs as the ZKPassport app
+  (`app.zkpassport.zkpassport`): our services do not accept other apps yet. Any other app gets chip proofs only.
+- On Android, a face match from a build installed from a computer counts as "development", and `verify()` refuses it.
+- iOS apps download Regula's packages (about 110 MB) even without the camera read, because the Swift package lists
+  them.
+
+## Licence
+
+The chip reader in `ios/Sources/ZKPassportChipReader` is based on
+[NFCPassportReader](https://github.com/AndyQ/NFCPassportReader) by Andy Qua, under the MIT licence: see its
+`LICENSE` file.
