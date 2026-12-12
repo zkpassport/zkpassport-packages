@@ -25,8 +25,7 @@ public protocol CameraIDReader {
 }
 
 extension ZKPassport.Document {
-    /// A camera read is not saved on the phone, so it needs no summary.
     init(_ read: ZKPassport.CameraRead) {
-        self.init(id: .cameraRead(mrz: read.mrz, portrait: read.portrait), faceImage: read.portrait, summary: "")
+        self.init(id: .cameraRead(mrz: read.mrz, portrait: read.portrait), faceImage: read.portrait)
     }
 }

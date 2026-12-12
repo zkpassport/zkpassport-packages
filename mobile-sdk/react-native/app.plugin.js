@@ -60,8 +60,8 @@ const FORCE_LOAD_OUR_OPENSSL = '"-Wl,-force_load,$(BUILT_PRODUCTS_DIR)/ZKPasspor
 
 /**
  * Sets what the iOS SDK needs from the app: the NFC entitlement, the chip applications, App Attest for the face
- * match, and the texts iOS shows when it asks for NFC, the camera and Face ID. A text or App Attest environment the
- * app already has is kept. Android needs nothing: the Android SDK's own manifest is merged into the app.
+ * match, and the texts iOS shows when it asks for NFC and the camera. A text or App Attest environment the app
+ * already has is kept. Android needs nothing: the Android SDK's own manifest is merged into the app.
  *
  * `regulaLicence` adds the camera read of an ID without a chip: the path of our Regula licence file, from the
  * app's folder. The licence must list the app's id. Regula adds about 64 MB. On Android, Regula's libraries come
@@ -74,7 +74,6 @@ function withZKPassport(config, { regulaLicence } = {}) {
     const selectIdentifiers = "com.apple.developer.nfc.readersession.iso7816.select-identifiers"
     infoPlist[selectIdentifiers] = [...new Set([...(infoPlist[selectIdentifiers] ?? []), ...CHIP_APPLICATION_IDS])]
     infoPlist.NFCReaderUsageDescription ??= "Reads the chip in your passport to check it."
-    infoPlist.NSFaceIDUsageDescription ??= "Unlocks the ID saved on this phone."
     infoPlist.NSCameraUsageDescription ??=
       "Reads your passport's photo page, and matches your face to the passport photo on this phone."
     return config

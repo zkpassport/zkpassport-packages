@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 extension Request {
-    /// Runs the whole check on the SDK's screens: what is asked, the ID (saved, scanned and read from its
-    /// chip, or an Aadhaar QR code), a face scan when needed, and the proofs. Returns the proofs for the
+    /// Runs the whole check on the SDK's screens: what is asked, the ID (scanned and read from its chip, or an
+    /// Aadhaar QR code), a face scan when needed, and the proofs. Returns the proofs for the
     /// client's server. Throws `CancellationError` when the user closes it. With a `cameraReader`, a request
     /// whose service accepts IDs read by camera also offers an ID without a chip.
     @MainActor
@@ -94,7 +94,6 @@ struct VerificationFlowView: View {
 
     private enum Step {
         case consent
-        case savedDocument(ZKPassport.Document)
         case chooseIDType
         case scanMRZ
         case typeDetails(refused: MrzScan?)
@@ -119,14 +118,6 @@ struct VerificationFlowView: View {
             case .consent:
                 RequestView(consent: request.consent(), onConfirm: chooseDocument,
                             onClose: { finish(.failure(CancellationError())) })
-            case .savedDocument(let document):
-                message(title: "Use your saved ID?", text: document.summary) {
-                    // As in the App Clip: only the phone's owner may reuse the saved ID
-                    primaryButton("Continue") {
-                        Task { if await Biometrics.authenticate(reason: "Unlock your saved ID") { continueWith(document) } }
-                    }
-                    secondaryButton("Scan a different ID", action: scanNewID)
-                }
             case .chooseIDType:
                 ZStack(alignment: .topLeading) {
                     IDTypeList(offered: offeredIdTypes, onChoose: scan)
@@ -189,20 +180,9 @@ struct VerificationFlowView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// The saved ID when it can answer the request. A face match needs the photo, which older saved IDs lack.
-    private func chooseDocument() {
-        if let saved = ZKPassport.savedDocument, request.acceptedIdTypes().contains(.chip),
-           request.facematchMode(id: saved.id) == nil || saved.faceImage != nil {
-            if request.facematchMode(id: saved.id) != nil { FaceMatcher.prepareModel() }
-            step = .savedDocument(saved)
-        } else {
-            scanNewID()
-        }
-    }
-
     private var offeredIdTypes: [IdType] { request.offeredIdTypes(cameraReader: cameraReader) }
 
-    private func scanNewID() {
+    private func chooseDocument() {
         let offered = offeredIdTypes
         if offered.count == 1 {
             scan(offered[0])
@@ -248,7 +228,6 @@ struct VerificationFlowView: View {
         }
     }
 
-    /// An Aadhaar is not saved on the phone.
     private func useAadhaar(_ aadhaar: AadhaarQr) {
         guard let faceImage = aadhaar.faceImage else {
             step = .failed(ZKPassport.FaceScanError(
@@ -256,7 +235,7 @@ struct VerificationFlowView: View {
             return
         }
         continueWith(ZKPassport.Document(id: .aadhaar(signedData: aadhaar.signedData, signature: aadhaar.signature),
-                                         faceImage: faceImage, summary: aadhaar.name))
+                                         faceImage: faceImage))
     }
 
     private func continueWith(_ document: ZKPassport.Document) {

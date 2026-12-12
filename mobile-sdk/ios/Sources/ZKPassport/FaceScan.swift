@@ -41,7 +41,7 @@ extension ZKPassport {
         /// The faceprint of the ID's photo, which the camera matches the live face against.
         private func loadIdPhotoFaceprint() async {
             guard let faceImage = document.faceImage else {
-                return onScan(.failure(FaceScanError(reason: "This ID was saved without its photo. Scan it again.")))
+                return onScan(.failure(FaceScanError(reason: "We couldn't read the photo on this ID's chip, which the face check needs.")))
             }
             do {
                 idPhotoFaceprint = try await FaceMatcher().embed(faceImage)
