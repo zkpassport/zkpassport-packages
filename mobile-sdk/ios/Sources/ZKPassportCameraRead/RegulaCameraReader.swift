@@ -1,0 +1,106 @@
+import DocumentReader
+import UIKit
+import ZKPassport
+
+// Every document of every country, with the authenticity checks a phone can run
+private let databaseID = "FullAuthLight"
+
+/// Reads a passport or ID card without a chip with Regula's Document Reader, and checks that it is a real
+/// document with the rules of the ZKPassport app. It changes the settings of Regula's shared reader and replaces
+/// a database the app loaded for its own scans.
+public final class RegulaCameraReader: CameraIDReader {
+    private let licence: Data
+
+    /// `licence` is the content of our Regula licence file. Regula accepts it only in an app whose bundle id it lists.
+    public init(licence: Data) {
+        self.licence = licence
+    }
+
+    @MainActor
+    public func read(from presenter: UIViewController,
+                     onStatus: @escaping @MainActor (String) -> Void) async throws -> ZKPassport.CameraRead {
+        let twoSided = try await askIfTwoSided(from: presenter)
+        try await prepareReader(onStatus: onStatus)
+        let results = try await ScanSession(twoSided: twoSided).run(from: presenter)
+        let rejections = results.rejections(twoSided: twoSided)
+        guard rejections.isEmpty else {
+            results.logRefusal(rejections)
+            throw CameraReadError(rejections)
+        }
+        guard let portrait = results.portraitField?.value.pngData() else { throw CameraReadError([.portraitMissing]) }
+        return ZKPassport.CameraRead(mrz: results.joinedMRZ, portrait: portrait)
+    }
+
+    // A card has its portrait on the front and its MRZ on the back, so both sides are read
+    @MainActor
+    private func askIfTwoSided(from presenter: UIViewController) async throws -> Bool {
+        try await withCheckedThrowingContinuation { continuation in
+            let sheet = UIAlertController(title: "What do you want to scan?", message: nil,
+                                          preferredStyle: .actionSheet)
+            sheet.addAction(UIAlertAction(title: "Passport", style: .default) { _ in
+                continuation.resume(returning: false)
+            })
+            sheet.addAction(UIAlertAction(title: "ID card", style: .default) { _ in
+                continuation.resume(returning: true)
+            })
+            sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+                continuation.resume(throwing: CancellationError())
+            })
+            // An iPad shows the sheet as a popover, which needs a place to point at
+            sheet.popoverPresentationController?.sourceView = presenter.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(origin: presenter.view.center, size: .zero)
+            presenter.present(sheet, animated: true)
+        }
+    }
+
+    @MainActor
+    private func prepareReader(onStatus: @escaping @MainActor (String) -> Void) async throws {
+        let reader = DocReader.shared
+        if !reader.isDocumentReaderIsReady || reader.version?.database.databaseID != databaseID {
+            try await loadDatabaseAndStart(onStatus: onStatus)
+            // Regula keeps the database it loaded first, so another one is removed before ours can load
+            if let loaded = reader.version?.database.databaseID, loaded != databaseID {
+                _ = try? await reader.removeDatabase()
+                reader.deinitializeReader()
+                try await loadDatabaseAndStart(onStatus: onStatus)
+            }
+        }
+        guard reader.availableScenarios.contains(where: { $0.identifier == RGL_SCENARIO_FULL_AUTH }) else {
+            throw CameraReadError([.authenticityUnavailable])
+        }
+    }
+
+    @MainActor
+    private func loadDatabaseAndStart(onStatus: @escaping @MainActor (String) -> Void) async throws {
+        let reader = DocReader.shared
+        onStatus("Almost ready...")
+        try await regulaStep(failure: "The document database could not be loaded") { completion in
+            reader.prepareDatabase(databaseID: databaseID, progressHandler: { progress in
+                let percent = Int(progress.fractionCompleted * 100)
+                Task { @MainActor in onStatus("Loading… \(percent)%") }
+            }, completion: completion)
+        }
+        onStatus("Almost ready...")
+        let config = DocReader.Config(license: licence)
+        // The licence ships with the app, so there is nothing to fetch online
+        config.licenseUpdateCheck = false
+        try await regulaStep(failure: "The document reader could not start") { completion in
+            reader.initializeReader(config: config, completion: completion)
+        }
+    }
+}
+
+// Regula reports the result of a start-up step once, as a flag and its own error
+@MainActor
+private func regulaStep(failure: String,
+                        _ step: (@escaping @Sendable (Bool, Error?) -> Void) -> Void) async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        step { succeeded, error in
+            if succeeded {
+                continuation.resume()
+            } else {
+                continuation.resume(throwing: CameraReadError(failure, regulaError: error))
+            }
+        }
+    }
+}
