@@ -450,6 +450,10 @@ describe("loadCoverage", () => {
         ...remote.countries.ZWE,
         documents: [{ ...remote.countries.ZWE.documents[0], nationality: "anything" }],
       }),
+      withCountry({
+        ...remote.countries.ZWE,
+        documents: [{ ...remote.countries.ZWE.documents[0], chipVerifiable: "no" }],
+      }),
       { ...remote, documentTypes: { ...remote.documentTypes, id_card: { name: "x" } } },
     ]
     for (const table of malformed) {
@@ -552,6 +556,53 @@ describe("decideVerificationPaths for cards", () => {
     )
     expect(decision.outcome).toBe("unsupported")
     expect(decision.refusedByPolicy).toEqual([])
+  })
+
+  describe("an ID card whose chips our certificates don't sign, though they sign the passports'", () => {
+    const uncovered = table({
+      TST: country([
+        passport({ name: "ePassport (2022)", from: 2022, chip: true }),
+        card({ name: "Id Card (2021)", from: 2021, chip: true, chipVerifiable: false }),
+        card({ name: "Id Card (2024)", from: 2024, chip: true, chipVerifiable: false }),
+      ]),
+    })
+
+    test("is read by camera", () => {
+      const decision = decideVerificationPaths(uncovered, {
+        country: "TST",
+        documentType: "id_card",
+        issueYear: 2024,
+        allowedVerificationMethods: ANY,
+        supportedSchemes: IOS,
+      })
+      expect(decision.chipVerifiable).toBe(false)
+      expect(decision.outcome).toBe("proceed")
+      expect(methods(decision)).toEqual([`camera:${VerificationMethod.ATTESTED_CAPTURE_IOS}`])
+    })
+
+    test("is refused before any scan by a policy that accepts chips only", () => {
+      const decision = decideVerificationPaths(uncovered, {
+        country: "TST",
+        documentType: "id_card",
+        allowedVerificationMethods: SIGNED_ONLY,
+        supportedSchemes: IOS,
+      })
+      expect(decision.outcome).toBe("rejected_by_policy")
+      expect(methods({ ...decision, paths: decision.refusedByPolicy })).toEqual([
+        `camera:${VerificationMethod.ATTESTED_CAPTURE_IOS}`,
+      ])
+    })
+
+    test("leaves the country's passports on the chip", () => {
+      const decision = decideVerificationPaths(uncovered, {
+        country: "TST",
+        documentType: "passport",
+        allowedVerificationMethods: SIGNED_ONLY,
+        supportedSchemes: IOS,
+      })
+      expect(decision.outcome).toBe("proceed")
+      expect(methods(decision)).toEqual([`nfc:${VerificationMethod.ICAO_CHIP}`])
+    })
   })
 
   test("a residence permit with a verifiable chip is read over NFC first", () => {
