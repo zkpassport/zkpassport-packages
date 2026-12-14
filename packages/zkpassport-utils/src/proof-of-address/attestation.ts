@@ -124,6 +124,10 @@ export function encodeAddressClientData(params: {
   identityDg2Hash: AttestedDigest
   secondDocument?: SecondDocumentMatch
 }): Uint8Array {
+  if (params.secondDocument && params.statement.tier !== VerificationTier.DEVICE_ATTESTED) {
+    throw new Error("Only a document address comes from a second document")
+  }
+
   const attestation = new AddressAttestation({
     tier: params.statement.tier,
     addressDigest: new OctetString(getAddressStatementDigest(params.statement)),
@@ -205,7 +209,7 @@ class SecondDocumentMatchAsn {
  *   tier             VerificationTier,        -- deviceAttested(2) | selfDeclared(3)
  *   addressDigest    OCTET STRING (SIZE(32)), -- SHA-256 of the address statement
  *   identityDg2Hash  DigestInfo,
- *   secondDocument   [0] SecondDocumentMatch OPTIONAL
+ *   secondDocument   [0] SecondDocumentMatch OPTIONAL -- deviceAttested only
  * }
  * ```
  */
