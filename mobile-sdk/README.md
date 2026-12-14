@@ -76,12 +76,19 @@ let result = try await request.start(from: viewController) // throws Cancellatio
 ```
 
 ```kotlin
+import id.zkpassport.sdk.ZKPassport
+import id.zkpassport.sdk.core.AgeBounds
+import id.zkpassport.sdk.core.Query
+import id.zkpassport.sdk.core.Service
+import id.zkpassport.sdk.core.UniqueIdentifierType
+import id.zkpassport.sdk.start
+
 val zkPassport = ZKPassport(context, domain = "example.com")
 val request = zkPassport.createRequest(
     query = Query(age = AgeBounds(min = 18u)),
     service = Service(scope = "signup", uniqueIdentifierType = UniqueIdentifierType.NON_SALTED),
 )
-val result = request.start(activity)
+val result = request.start(activity) // suspends; throws CancellationException when the user closes it
 // result.json: send it to your server
 ```
 
