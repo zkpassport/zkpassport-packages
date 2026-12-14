@@ -6,9 +6,8 @@ plugins {
 group = 'id.zkpassport'
 version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
 
-// The Android SDK: the release of this package's version from JitPack, or, when this package is installed from a
-// zkpassport-packages checkout, the libraries `./gradlew :zkpassport:publish :camera-read:publish` in
-// mobile-sdk/android builds into mobile-sdk/android/build/maven, which the app adds as a Maven repository.
+// The Android SDK of this package's version from JitPack. Installed from a checkout, the package takes the local build
+// instead (`./gradlew :zkpassport:publish :camera-read:publish` writes it to mobile-sdk/android/build/maven).
 def fromCheckout = file('../../android/settings.gradle.kts').exists()
 def sdkLibrary = { String name ->
   fromCheckout ? "id.zkpassport:${name}:0.0.0" : "com.github.zkpassport.zkpassport-packages:${name}:mobile-sdk-v${version}"
