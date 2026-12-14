@@ -20,11 +20,11 @@ let package = Package(
         .package(url: "https://github.com/regulaforensics/DocumentReaderFullAuth-Swift-Package.git", exact: "9.11.22081"),
     ],
     targets: [
-        // The Rust crate zkpassport-mobile and the Swift generated from it, built by scripts/setup-ios.sh (gitignored)
+        // The Rust crate zkpassport-mobile and the Swift generated from it (mobile-sdk/scripts/setup-ios.sh)
         .binaryTarget(name: "ZKPassportMobileFFI", path: "Binaries/ZKPassportMobileFFI.xcframework"),
         .target(name: "ZKPassportMobile", dependencies: ["ZKPassportMobileFFI"]),
-        // Static-libcrypto OpenSSL, built by scripts/build-openssl-ios.sh (gitignored). Its own names keep it apart
-        // from other OpenSSL copies in the app
+        // Static-libcrypto OpenSSL (mobile-sdk/scripts/build-openssl-ios.sh). Its own names keep it apart from other
+        // OpenSSL copies in the app
         .binaryTarget(name: "ZKPassportOpenSSL", path: "Binaries/ZKPassportOpenSSL.xcframework"),
         // The App Clip's chip reader, based on NFCPassportReader (MIT, see its LICENSE)
         .target(

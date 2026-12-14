@@ -5,3 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.1.20" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
 }
+
+// JitPack names the libraries com.github.<owner>.<repo>:<artifactId>:<tag or commit>
+val onJitPack = System.getenv("JITPACK") == "true"
+allprojects {
+    group = if (onJitPack) "${System.getenv("GROUP")}.${System.getenv("ARTIFACT")}" else "id.zkpassport"
+    version = if (onJitPack) System.getenv("VERSION") else "0.0.0"
+}

@@ -1,0 +1,47 @@
+#!/bin/bash
+# Builds release mobile-sdk-v<version> (version in mobile-sdk/VERSION) from the current commit into
+# mobile-sdk/build/release: the files of the GitHub release, and the Swift package for zkpassport/zkpassport-swift,
+# whose binary targets point at that release.
+# Usage: mobile-sdk/scripts/build-release.sh
+set -euo pipefail
+SDK_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(cat "$SDK_DIR/VERSION")"
+TAG="mobile-sdk-v$VERSION"
+RELEASE_URL="https://github.com/zkpassport/zkpassport-packages/releases/download/$TAG"
+OUT="$SDK_DIR/build/release"
+SWIFT_PACKAGE="$OUT/zkpassport-swift"
+
+cd "$SDK_DIR/.."
+if [ -n "$(git status --porcelain -- rust mobile-sdk)" ]; then
+  echo "rust/ or mobile-sdk/ has uncommitted changes: a release is built from a commit"
+  exit 1
+fi
+
+sh "$SDK_DIR/scripts/setup-ios.sh"
+sh "$SDK_DIR/scripts/setup-android.sh"
+
+rm -rf "$OUT" && mkdir -p "$SWIFT_PACKAGE"
+(cd "$SDK_DIR/android/zkpassport/src/main" && zip -qr "$OUT/zkpassport-android.zip" jniLibs generated)
+
+git archive HEAD mobile-sdk/ios/Package.swift mobile-sdk/ios/Sources mobile-sdk/ios/Tests |
+  tar -x -C "$SWIFT_PACKAGE" --strip-components 2
+cp -R "$SDK_DIR/ios/Sources/ZKPassportMobile" "$SWIFT_PACKAGE/Sources/"
+for FRAMEWORK in ZKPassportMobileFFI ZKPassportOpenSSL; do
+  (cd "$SDK_DIR/ios/Binaries" && ditto -c -k --keepParent "$FRAMEWORK.xcframework" "$OUT/$FRAMEWORK.xcframework.zip")
+  CHECKSUM="$(swift package compute-checksum "$OUT/$FRAMEWORK.xcframework.zip")"
+  sed -i '' "s#path: \"Binaries/$FRAMEWORK.xcframework\"#url: \"$RELEASE_URL/$FRAMEWORK.xcframework.zip\", checksum: \"$CHECKSUM\"#" \
+    "$SWIFT_PACKAGE/Package.swift"
+done
+if grep -q 'path: "Binaries/' "$SWIFT_PACKAGE/Package.swift"; then
+  echo "Package.swift still points at a local binary"
+  exit 1
+fi
+cat > "$SWIFT_PACKAGE/README.md" <<README
+# ZKPassport for iOS
+
+The Swift package of the ZKPassport mobile SDK, version $VERSION. It is released from
+[zkpassport-packages](https://github.com/zkpassport/zkpassport-packages/tree/$TAG/mobile-sdk): make changes there, not
+here. Install steps and the API are in that readme.
+README
+
+echo "Built $TAG from $(git rev-parse HEAD) into $OUT"

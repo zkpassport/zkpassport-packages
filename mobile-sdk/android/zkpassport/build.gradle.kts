@@ -31,9 +31,7 @@ android {
 publishing {
     publications {
         register<MavenPublication>("release") {
-            groupId = "id.zkpassport"
             artifactId = "zkpassport-sdk"
-            version = "0.0.0"
             afterEvaluate { from(components["release"]) }
         }
     }

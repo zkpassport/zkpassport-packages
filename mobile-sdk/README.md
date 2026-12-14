@@ -4,7 +4,7 @@ Lets an app prove facts about a user's ID, such as "18 or older", without the ZK
 own screens: what is asked, the ID scan and chip read, a face scan when needed, and the proofs. The app sends the
 proofs to its server, which checks them with `verify()` from `@zkpassport/sdk`.
 
-Work in progress: not published yet. Build it from source as described below.
+Early version: the API can still change. React Native is not published yet; build it from source.
 
 | Folder | What it is |
 |---|---|
@@ -16,6 +16,29 @@ Work in progress: not published yet. Build it from source as described below.
 
 Example apps for iOS, Android and React Native, and an example server, are in
 [zkpassport-mobile-sdk-example](https://github.com/zkpassport/zkpassport-mobile-sdk-example).
+
+## Install
+
+**iOS**: add the Swift package `https://github.com/zkpassport/zkpassport-swift` (in Xcode: File > Add Package
+Dependencies), exact version `0.1.0`, and its product `ZKPassport`.
+
+```swift
+.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.0")
+```
+
+**Android**: add JitPack to the repositories in `settings.gradle.kts`, then the library.
+
+```kotlin
+maven("https://jitpack.io")
+```
+
+```kotlin
+implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.0")
+```
+
+For IDs without a chip, also add the product `ZKPassportCameraRead` (iOS) or
+`com.github.zkpassport.zkpassport-packages:zkpassport-camera-read:mobile-sdk-v0.1.0` with Regula's Maven repository
+`https://maven.regulaforensics.com/RegulaDocumentReader` (Android).
 
 ## Build from source
 

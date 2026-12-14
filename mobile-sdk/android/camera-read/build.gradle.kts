@@ -24,9 +24,7 @@ android {
 publishing {
     publications {
         register<MavenPublication>("release") {
-            groupId = "id.zkpassport"
             artifactId = "zkpassport-camera-read"
-            version = "0.0.0"
             afterEvaluate { from(components["release"]) }
         }
     }
