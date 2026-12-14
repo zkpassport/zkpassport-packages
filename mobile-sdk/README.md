@@ -17,11 +17,11 @@ Early version: the API can still change. React Native is not published yet; buil
 ## Install
 
 **iOS**: add the Swift package `https://github.com/zkpassport/zkpassport-swift` (in Xcode: File > Add Package
-Dependencies), exact version `0.1.1`, and its product `ZKPassport`.
+Dependencies), exact version `0.1.2`, and its product `ZKPassport`.
 
 ```swift
 // Package.swift
-dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.1")],
+dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.2")],
 // your target
 dependencies: [.product(name: "ZKPassport", package: "zkpassport-swift")]
 ```
@@ -33,11 +33,11 @@ maven("https://jitpack.io")
 ```
 
 ```kotlin
-implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.1")
+implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.2")
 ```
 
 For IDs without a chip, also add the product `ZKPassportCameraRead` (iOS) or
-`com.github.zkpassport.zkpassport-packages:zkpassport-camera-read:mobile-sdk-v0.1.1` with Regula's Maven repository
+`com.github.zkpassport.zkpassport-packages:zkpassport-camera-read:mobile-sdk-v0.1.2` with Regula's Maven repository
 `https://maven.regulaforensics.com/RegulaDocumentReader` (Android).
 
 ## Build from source
