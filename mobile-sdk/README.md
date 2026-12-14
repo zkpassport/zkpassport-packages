@@ -14,16 +14,16 @@ Early version: the API can still change. React Native is not published yet; buil
 | `facematch/` | The face library (Rust), built into the Android library |
 | `scripts/` | Build the Rust core (`rust/crates/zkpassport-mobile`) and the native libraries into the SDK |
 
-Example apps for iOS, Android and React Native, and an example server, are in
-[zkpassport-mobile-sdk-example](https://github.com/zkpassport/zkpassport-mobile-sdk-example).
-
 ## Install
 
 **iOS**: add the Swift package `https://github.com/zkpassport/zkpassport-swift` (in Xcode: File > Add Package
 Dependencies), exact version `0.1.0`, and its product `ZKPassport`.
 
 ```swift
-.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.0")
+// Package.swift
+dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.0")],
+// your target
+dependencies: [.product(name: "ZKPassport", package: "zkpassport-swift")]
 ```
 
 **Android**: add JitPack to the repositories in `settings.gradle.kts`, then the library.
@@ -49,8 +49,8 @@ Rust targets they need.
   simulator, and its Swift code. Then add `mobile-sdk/ios` to the app as a local Swift package.
 - **Android**: `mobile-sdk/scripts/setup-android.sh` builds the Rust core and the face library for 64-bit ARM, and
   the Kotlin code. It uses `ANDROID_NDK_HOME`, or the newest NDK under `ANDROID_HOME`. Then add
-  `mobile-sdk/android` to the app's build with Gradle's `includeBuild` (see `android/settings.gradle.kts` in the
-  example repo), or write the libraries to `mobile-sdk/android/build/maven` with
+  `mobile-sdk/android` to the app's build with Gradle's `includeBuild` (substitute `id.zkpassport:zkpassport-sdk`
+  with `project(":zkpassport")`), or write the libraries to `mobile-sdk/android/build/maven` with
   `./gradlew :zkpassport:publish :camera-read:publish`.
 - **React Native**: run both scripts and the Gradle `publish` above. Then add
   `"@zkpassport/react-native": "file:<path>/mobile-sdk/react-native"` to the app's `package.json`, and the full path
@@ -108,6 +108,7 @@ id of a policy from the ZKPassport dashboard in place of a query.
   `com.apple.developer.nfc.readersession.iso7816.select-identifiers` (the list is in `react-native/app.plugin.js`).
 
 **Android** (Android 8.0 or newer, 64-bit ARM only)
+- `compileSdk` 36 and Kotlin 2.0 or newer.
 - The repositories JitPack (for the prover) and, for `camera-read`, Regula's Maven repository. The library adds the
   NFC, camera and internet permissions itself.
 

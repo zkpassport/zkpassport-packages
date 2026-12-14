@@ -27,7 +27,7 @@ git archive HEAD mobile-sdk/ios/Package.swift mobile-sdk/ios/Sources mobile-sdk/
   tar -x -C "$SWIFT_PACKAGE" --strip-components 2
 cp -R "$SDK_DIR/ios/Sources/ZKPassportMobile" "$SWIFT_PACKAGE/Sources/"
 for FRAMEWORK in ZKPassportMobileFFI ZKPassportOpenSSL; do
-  (cd "$SDK_DIR/ios/Binaries" && ditto -c -k --keepParent "$FRAMEWORK.xcframework" "$OUT/$FRAMEWORK.xcframework.zip")
+  (cd "$SDK_DIR/ios/Binaries" && ditto -c -k --norsrc --keepParent "$FRAMEWORK.xcframework" "$OUT/$FRAMEWORK.xcframework.zip")
   CHECKSUM="$(swift package compute-checksum "$OUT/$FRAMEWORK.xcframework.zip")"
   sed -i '' "s#path: \"Binaries/$FRAMEWORK.xcframework\"#url: \"$RELEASE_URL/$FRAMEWORK.xcframework.zip\", checksum: \"$CHECKSUM\"#" \
     "$SWIFT_PACKAGE/Package.swift"

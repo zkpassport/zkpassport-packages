@@ -31,9 +31,10 @@ fi
 
 rustup target add aarch64-linux-android 2>/dev/null || true
 cd "$CRATE_DIR"
-# Devices with 16 KB memory pages need 16 KB alignment. NDK r27 aligns to 4 KB by default.
+# Devices with 16 KB memory pages need 16 KB alignment. NDK r27 aligns to 4 KB by default. Panic messages name the
+# source files of the crates Cargo downloaded: keep this machine's folders out of the library.
 env "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TOOLCHAIN/aarch64-linux-android21-clang" \
-    "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-L$ORT_DIR/jni/arm64-v8a -C link-arg=-lonnxruntime -C link-arg=-Wl,-z,max-page-size=16384" \
+    "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=-C link-arg=-L$ORT_DIR/jni/arm64-v8a -C link-arg=-lonnxruntime -C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo" \
     "AR_aarch64_linux_android=$TOOLCHAIN/llvm-ar" \
     ORT_USE_CUDA=OFF \
     ORT_STRATEGY=system \
