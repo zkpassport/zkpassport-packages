@@ -17,7 +17,9 @@ ndarray = "0.16"
 image = "0.24"
 nalgebra = "0.32"
 
-ort = { version = "2.0.0-rc.10", features = ["ndarray", "download-binaries"] }
+# The defaults minus copy-dylibs, which breaks the build with the build folder layout of Cargo 1.100 and newer.
+# Android loads ONNX Runtime from its Maven package, so nothing needs the copy.
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries"] }
 
 # iOS Simulator (arm64 sim on Apple Silicon, x86_64 on Intel)
 [target.'cfg(all(target_os = "ios", target_abi = "sim"))'.dependencies]
