@@ -36,6 +36,16 @@ if grep -q 'path: "Binaries/' "$SWIFT_PACKAGE/Package.swift"; then
   echo "Package.swift still points at a local binary"
   exit 1
 fi
+
+# The React Native package with the release's version, from which its podspec and Gradle file take the iOS and
+# Android SDK of the same version
+REACT_NATIVE="$OUT/react-native"
+mkdir -p "$REACT_NATIVE"
+git archive HEAD mobile-sdk/react-native | tar -x -C "$REACT_NATIVE" --strip-components 2
+(cd "$REACT_NATIVE" && npm pkg set version="$VERSION" && "$SDK_DIR/../node_modules/.bin/tsc" -p . &&
+  npm pack --silent --pack-destination "$OUT" > /dev/null)
+rm -rf "$REACT_NATIVE"
+
 cat > "$SWIFT_PACKAGE/README.md" <<README
 # ZKPassport for iOS
 

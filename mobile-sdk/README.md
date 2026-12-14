@@ -4,7 +4,7 @@ Lets an app prove facts about a user's ID, such as "18 or older", without the ZK
 own screens: what is asked, the ID scan and chip read, a face scan when needed, and the proofs. The app sends the
 proofs to its server, which checks them with `verify()` from `@zkpassport/sdk`.
 
-Early version: the API can still change. React Native is not published yet; build it from source.
+Early version: the API can still change. The React Native package is a file of the GitHub release, not on npm yet.
 
 | Folder | What it is |
 |---|---|
@@ -36,6 +36,13 @@ maven("https://jitpack.io")
 implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.2")
 ```
 
+**React Native** (Expo): install the package file of the release, then add the plugin to the Expo config (see "What
+the app needs"). It takes the iOS and Android SDK of the same version.
+
+```sh
+pnpm add https://github.com/zkpassport/zkpassport-packages/releases/download/mobile-sdk-v0.1.2/zkpassport-react-native-0.1.2.tgz
+```
+
 For IDs without a chip, also add the product `ZKPassportCameraRead` (iOS) or
 `com.github.zkpassport.zkpassport-packages:zkpassport-camera-read:mobile-sdk-v0.1.2` with Regula's Maven repository
 `https://maven.regulaforensics.com/RegulaDocumentReader` (Android).
@@ -52,9 +59,11 @@ Rust targets they need.
   `mobile-sdk/android` to the app's build with Gradle's `includeBuild` (substitute `id.zkpassport:zkpassport-sdk`
   with `project(":zkpassport")`), or write the libraries to `mobile-sdk/android/build/maven` with
   `./gradlew :zkpassport:publish :camera-read:publish`.
-- **React Native**: run both scripts and the Gradle `publish` above. Then add
+- **React Native**: run both scripts and the Gradle `publish` above, and build the package's JavaScript with
+  `node_modules/.bin/tsc -p mobile-sdk/react-native` (after `bun install`). Then add
   `"@zkpassport/react-native": "file:<path>/mobile-sdk/react-native"` to the app's `package.json`, and the full path
-  of `mobile-sdk/android/build/maven` to `extraMavenRepos` in `expo-build-properties`.
+  of `mobile-sdk/android/build/maven` to `extraMavenRepos` in `expo-build-properties`. Installed from a checkout,
+  the package uses these local builds instead of the released SDK.
 
 Run the script again when the Rust core changes. In Xcode, then choose Product > Clean Build Folder.
 
@@ -121,6 +130,8 @@ id of a policy from the ZKPassport dashboard in place of a query.
 
 **React Native**
 - `"@zkpassport/react-native"` in the `plugins` of the Expo config. On iOS it sets the entitlements and texts above.
+  A text the app already has is kept: an app that uses the camera for something else must also name the ID and
+  face scans in its `NSCameraUsageDescription`.
 - Android: `minSdkVersion` 26 and `buildArchs: ["arm64-v8a"]` through `expo-build-properties`.
 
 **IDs without a chip**: the `ZKPassportCameraRead` product or the `camera-read` library, a Regula licence that lists

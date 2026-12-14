@@ -20,10 +20,16 @@ Pod::Spec.new do |s|
   camera_read = File.exist?(podfile_properties_path) &&
     JSON.parse(File.read(podfile_properties_path))['zkpassport.cameraRead'] == 'true'
 
-  # The iOS SDK is a Swift package, not published yet, so it is found by its folder.
-  # realpath: npm installs this package as a link, and the SDK sits next to the real folder.
-  spm_dependency(s, url: File.expand_path('../../ios', File.realpath(__dir__)), requirement: {},
-                 products: camera_read ? ['ZKPassport', 'ZKPassportCameraRead'] : ['ZKPassport'])
+  # The iOS SDK: the released Swift package of this package's version, or the SDK's folder when this package is
+  # installed from a zkpassport-packages checkout (realpath: such an install is a link to the real folder).
+  local_sdk = File.expand_path('../../ios', File.realpath(__dir__))
+  sdk = if File.exist?(File.join(local_sdk, 'Package.swift'))
+    { url: local_sdk, requirement: {} }
+  else
+    { url: 'https://github.com/zkpassport/zkpassport-swift',
+      requirement: { 'kind' => 'exactVersion', 'version' => package['version'] } }
+  end
+  spm_dependency(s, **sdk, products: camera_read ? ['ZKPassport', 'ZKPassportCameraRead'] : ['ZKPassport'])
 
   s.source_files = '**/*.swift'
   s.pod_target_xcconfig = {

@@ -4,7 +4,15 @@ plugins {
 }
 
 group = 'id.zkpassport'
-version = '0.0.0'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
+
+// The Android SDK: the release of this package's version from JitPack, or, when this package is installed from a
+// zkpassport-packages checkout, the libraries `./gradlew :zkpassport:publish :camera-read:publish` in
+// mobile-sdk/android builds into mobile-sdk/android/build/maven, which the app adds as a Maven repository.
+def fromCheckout = file('../../android/settings.gradle.kts').exists()
+def sdkLibrary = { String name ->
+  fromCheckout ? "id.zkpassport:${name}:0.0.0" : "com.github.zkpassport.zkpassport-packages:${name}:mobile-sdk-v${version}"
+}
 
 // The camera read of an ID without a chip, with Regula. The config plugin's `regulaLicence` sets this to the
 // licence's path, relative to the app's android folder.
@@ -24,11 +32,9 @@ android {
 }
 
 dependencies {
-  // The Android SDK. It is not published yet: `./gradlew :zkpassport:publish` in mobile-sdk/android builds it into
-  // mobile-sdk/android/build/maven, which the app adds as a Maven repository.
-  implementation "id.zkpassport:zkpassport-sdk:0.0.0"
-  // `./gradlew :camera-read:publish`. Regula's own libraries come from Regula's Maven repository.
-  if (regulaLicence) implementation "id.zkpassport:zkpassport-camera-read:0.0.0"
+  implementation sdkLibrary('zkpassport-sdk')
+  // Regula's own libraries come from Regula's Maven repository
+  if (regulaLicence) implementation sdkLibrary('zkpassport-camera-read')
 }
 
 if (regulaLicence) {

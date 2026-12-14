@@ -3,8 +3,22 @@
   "version": "0.0.0",
   "description": "ZKPassport SDK for React Native. It runs the check on the screens of the iOS and Android SDKs.",
   "private": true,
-  "main": "src/index.ts",
-  "types": "src/index.ts",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zkpassport/zkpassport-packages",
+    "directory": "mobile-sdk/react-native"
+  },
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "files": [
+    "build",
+    "src",
+    "ios",
+    "android/build.gradle",
+    "android/src",
+    "app.plugin.js",
+    "expo-module.config.json"
+  ],
   "peerDependencies": {
     "expo": "*",
     "react-native": "*"

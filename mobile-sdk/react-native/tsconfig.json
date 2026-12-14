@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "declaration": true,
+    "rootDir": "src",
+    "outDir": "build",
+    // expo comes from the app, so its types are not here
+    "noCheck": true,
+    "types": []
+  },
+  "include": ["src"]
+}
