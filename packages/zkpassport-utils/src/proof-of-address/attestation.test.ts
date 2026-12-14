@@ -117,14 +117,14 @@ describe("address client data", () => {
     const sha512Digest = { algorithm: "sha512" as const, digest: new Uint8Array(64).fill(9) }
     const withSecondDocument = encodeAddressClientData({
       appVersion: "1.6.5",
-      statement: selfDeclared,
+      statement: document,
       identityDg2Hash: sha256Digest,
       secondDocument: { portraitHash: sha512Digest },
     })
     const padded = new Uint8Array(ADDRESS_CLIENT_DATA_MAX_LEN)
     padded.set(withSecondDocument)
     expect(decodeAddressClientData(padded)).toEqual({
-      tier: VerificationTier.SELF_DECLARED,
+      tier: VerificationTier.DEVICE_ATTESTED,
       secondDocument: { portraitHash: sha512Digest },
     })
 
@@ -138,11 +138,22 @@ describe("address client data", () => {
     })
   })
 
+  test("refuses a second document for a self-declared address", () => {
+    expect(() =>
+      encodeAddressClientData({
+        appVersion: "1.6.5",
+        statement: selfDeclared,
+        identityDg2Hash: sha256Digest,
+        secondDocument: { portraitHash: sha256Digest },
+      }),
+    ).toThrow("Only a document address comes from a second document")
+  })
+
   test("its limit is the longest encoding: a 64-byte app version and two SHA-512 digests", () => {
     const sha512Digest = { algorithm: "sha512" as const, digest: new Uint8Array(64).fill(9) }
     const longest = encodeAddressClientData({
       appVersion: "9".repeat(64),
-      statement: selfDeclared,
+      statement: document,
       identityDg2Hash: sha512Digest,
       secondDocument: { portraitHash: sha512Digest },
     })
