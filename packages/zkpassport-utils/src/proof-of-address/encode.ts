@@ -100,6 +100,10 @@ function dg11Address(dg11: Uint8Array): Uint8Array {
   while (offset < template.valueEnd) {
     const element = readTlv(dg11, offset)
     if (element.tag === DG11_ADDRESS_TAG) {
+      // The circuit turns the element into the address in place, so it caps the element itself
+      if (element.valueEnd - element.valueStart >= MAX_CANONICAL_ADDRESS_BYTES) {
+        throw new Error("DG11 address is too long")
+      }
       return dg11.subarray(element.valueStart, element.valueEnd)
     }
     offset = element.valueEnd
