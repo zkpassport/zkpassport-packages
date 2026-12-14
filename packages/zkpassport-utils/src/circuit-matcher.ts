@@ -1683,7 +1683,6 @@ export async function getChipAddressCircuitInputs(
     dg11: rightPadArrayWithZeros(dg11, DG11_INPUT_SIZE),
     dg11_len: dg11.length,
     disclose: query.address?.disclose === true,
-    nullifier_secret: "0x0",
   }
 }
 
@@ -1719,7 +1718,6 @@ export async function getAadhaarAddressCircuitInputs(
     service_scope: `0x${serviceScope.toString(16)}`,
     service_subscope: `0x${serviceSubscope.toString(16)}`,
     disclose: query.address?.disclose === true,
-    nullifier_secret: "0x0",
   }
 }
 
