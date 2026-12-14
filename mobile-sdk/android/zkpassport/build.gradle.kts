@@ -46,7 +46,7 @@ kotlin {
 
 dependencies {
     // The generated Kotlin calls the Rust library through JNA
-    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation("net.java.dev.jna:jna:5.17.0") { artifact { type = "aar" } }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // The WebSocket to TACEO's OPRF nodes. The version React Native ships, so a React Native app gets no second one.
     implementation("com.squareup.okhttp3:okhttp:4.9.2")
