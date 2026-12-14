@@ -4,7 +4,12 @@ import { canonicalAddressBytes, encodeAddress, MAX_CANONICAL_ADDRESS_BYTES } fro
 
 function tlv(tag: number, value: Uint8Array): Uint8Array {
   const tagBytes = tag > 0xff ? [tag >> 8, tag & 0xff] : [tag]
-  const lengthBytes = value.length < 0x80 ? [value.length] : [0x81, value.length]
+  const lengthBytes =
+    value.length < 0x80
+      ? [value.length]
+      : value.length < 0x100
+        ? [0x81, value.length]
+        : [0x82, value.length >> 8, value.length & 0xff]
   return Uint8Array.from([...tagBytes, ...lengthBytes, ...value])
 }
 
@@ -147,6 +152,12 @@ describe("encodeAddress from a chip's DG11", () => {
   test("reads lengths in the long form", () => {
     const street = "A".repeat(150)
     expect(dg11Text(`${street}<51147 KOELN`)).toBe(`${street}\n51147 KOELN`)
+  })
+
+  test("refuses an address element the circuit can't hold, even when its text would fit", () => {
+    const longest = "A".repeat(MAX_CANONICAL_ADDRESS_BYTES - 2)
+    expect(dg11Text(`${longest}<`)).toBe(longest)
+    expect(() => dg11Text(`<${longest}<`)).toThrow("DG11 address is too long")
   })
 
   test("refuses a DG11 with no address, a truncated one and bytes that aren't UTF-8", () => {
