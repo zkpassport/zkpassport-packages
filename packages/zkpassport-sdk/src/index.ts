@@ -60,10 +60,13 @@ import { BBVerifier } from "./bb-verifier"
 import { verifyWithVerifierApi } from "./verifier-api"
 import { DASHBOARD_API_BASE_URL, DEFAULT_VALIDITY, VERSION } from "./constants"
 import { parsePolicyId } from "./policy-id"
+import { fromWireBind } from "./public-query"
 import {
   toLegacyVerifyArguments,
+  toPublicResult,
   type LegacyVerifyArguments,
   type VerifyRequest,
+  type VerifyResponse,
 } from "./verify-request"
 
 // If Buffer is not defined, then we use the Buffer from the buffer package
@@ -213,8 +216,10 @@ export {
   UNIQUE_IDENTIFIER_TYPES,
   type LegacyVerifyArguments,
   type ProofEnvelope,
+  type PublicQueryResult,
   type ServiceConfig,
   type VerifyRequest,
+  type VerifyResponse,
 } from "./verify-request"
 
 let onResultDeprecationWarned = false
@@ -970,11 +975,17 @@ export class ZKPassport {
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
+  public async verify(args: LegacyVerifyArguments): Promise<VerificationResult>
+  /**
+   * @notice Verify a proof envelope against the query or dashboard policy it was requested with.
+   * @returns The same as the original form, plus `result` in the request's layout and `bind`.
+   */
+  public async verify(args: VerifyRequest): Promise<VerifyResponse>
   public async verify(args: LegacyVerifyArguments | VerifyRequest) {
     return "proof" in args ? this.verifyRequest(args) : this.verifyProofs(args)
   }
 
-  private async verifyRequest(request: VerifyRequest): Promise<VerificationResult> {
+  private async verifyRequest(request: VerifyRequest): Promise<VerifyResponse> {
     if (!request.query === !request.policyId) {
       throw new Error("verify() requires either a `query` or a `policyId`")
     }
@@ -991,7 +1002,15 @@ export class ZKPassport {
       if (!config) throw new Error(`No dashboard project found for domain '${verifier.domain}'`)
       policy = verifier.findPolicy(config, parsed.id)
     }
-    return verifier.verify(toLegacyVerifyArguments(request, policy))
+    const legacyArguments = toLegacyVerifyArguments(request, policy)
+    const verification = await verifier.verify(legacyArguments)
+    if (!verification.verified) return verification
+    const { bind, ...queryResult } = legacyArguments.queryResult
+    return {
+      ...verification,
+      result: toPublicResult(queryResult),
+      ...(bind && { bind: fromWireBind(bind) }),
+    }
   }
 
   private async verifyProofs({

@@ -1,5 +1,6 @@
 import {
   getChainFromId,
+  getIdFromChain,
   type BoundData as WireBoundData,
   type FacematchMode,
   type IDCredentialValue,
@@ -73,6 +74,15 @@ function toWireBind(bind: PublicBoundData): WireBoundData {
   if (bind.chainId !== undefined) wire.chain = getChainFromId(bind.chainId)
   if (bind.data !== undefined) wire.custom_data = bind.data
   return wire
+}
+
+/** The reverse of the bind half of {@link toWireQuery}: wire bound data in its public names. */
+export function fromWireBind(wire: WireBoundData): PublicBoundData {
+  const bind: PublicBoundData = {}
+  if (wire.user_address !== undefined) bind.account = wire.user_address as `0x${string}`
+  if (wire.chain !== undefined) bind.chainId = getIdFromChain(wire.chain)
+  if (wire.custom_data !== undefined) bind.data = wire.custom_data
+  return bind
 }
 
 /**
