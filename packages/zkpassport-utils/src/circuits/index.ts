@@ -325,7 +325,7 @@ export enum ProofType {
   FACEMATCH = 10,
   // The device attestation of a Tier 2 base proof, with the face match parameters
   ATTESTED_ID = 11,
-  // A residential address: its evidence checked, then disclosed or tested against country lists
+  // A residential address, checked against its evidence
   ADDRESS = 12,
 }
 
