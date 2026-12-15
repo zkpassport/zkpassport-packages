@@ -225,11 +225,11 @@ function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAn
   if (getTierForVerificationMethod(method) !== VerificationTier.GOVERNMENT_SIGNED) {
     return {
       kind: "attested",
-      rootKeyLeaf: field(0, 32),
+      attestationRootKeyLeaf: field(0, 32),
       environment: field(32, 1),
       appIdHash: field(33, 32),
-      integrityAnchor: field(65, 32),
-      revocationRoot: field(97, 32),
+      androidPlayIntegrityAnchor: field(65, 32),
+      androidAttestationRevocationRoot: field(97, 32),
     }
   }
   if (method === VerificationMethod.UIDAI_AADHAAR) {
