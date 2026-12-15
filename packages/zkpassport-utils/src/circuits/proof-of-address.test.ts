@@ -30,7 +30,7 @@ const coreOnly: AddressParameters = {
 const everything: AddressParameters = {
   ...coreOnly,
   verificationMethod: VerificationMethod.SELF_DECLARED_IOS,
-  disclosed: encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" }),
+  disclosed: encodeAddress({ source: "printed", address: "51147 KÖLN\nHEIDESTRASSE 17" }),
   location: { latitude: 50.93, longitude: 6.96, accuracyMeters: 3000, timestamp: 1796206947 },
 }
 
