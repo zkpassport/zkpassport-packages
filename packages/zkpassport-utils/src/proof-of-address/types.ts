@@ -1,11 +1,6 @@
 import type { VerificationMethod } from "../types/verification-method"
 
-/**
- * The address fields, before encoding. `regula` is the `Address` field of a Regula document read;
- * `aamva` is the address elements of a US or Canadian licence barcode; `typed` is the lines the
- * user entered for a self-declared address. The signed sources are the bytes a circuit reads: `dg11`
- * is a chip's DG11 as read, `aadhaar` the signed data of an Aadhaar Secure QR.
- */
+/** An address before encoding: read by camera or barcode, typed by the user, or a chip's DG11 or Aadhaar QR as signed */
 export type AddressEvidence =
   | { source: "regula"; address: string }
   | { source: "aamva"; dag: string; dah?: string; dai: string; daj: string; dak: string }
@@ -28,6 +23,7 @@ export type DocumentAddress = {
   capturedAt: number
 }
 
+/** The canonical address format's version, the first byte a proof commits to */
 export const CANONICAL_ADDRESS_VERSION = 1
 
 /** The circuit's address buffer: the version byte and the UTF-8 text */
