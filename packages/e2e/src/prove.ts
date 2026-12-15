@@ -4,7 +4,7 @@ import type { RegistryClient } from "@zkpassport/registry"
 import {
   AsyncOrderedMT,
   extractTBS,
-  formatAddressCommittedInputs,
+  encodeAddressCommittedInputs,
   getAadhaarAddressCircuitInputs,
   getAadhaarCircuitInputs,
   getAadhaarOuterCircuitInputs,
@@ -309,7 +309,7 @@ export async function proveSubproofs({
       name: evm ? "address_aadhaar_evm" : "address_aadhaar",
       inputs,
       committedInputs: {
-        bytes: Array.from(formatAddressCommittedInputs(getSignedAddressParameters(inputs))),
+        bytes: Array.from(encodeAddressCommittedInputs(getSignedAddressParameters(inputs))),
       },
       committedInputsKey: evm ? "address_evm" : "address",
     })

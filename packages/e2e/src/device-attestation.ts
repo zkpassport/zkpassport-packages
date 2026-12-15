@@ -19,7 +19,7 @@ import {
   calculateAttestedDigest,
   DG1_INPUT_SIZE,
   type FacematchCommittedInputs,
-  formatAddressCommittedInputs,
+  encodeAddressCommittedInputs,
   getAadhaarDataFromPassport,
   getAadhaarPhotoHash,
   getAddressCircuitInputs,
@@ -242,7 +242,7 @@ export async function getAttestedAddressStep(
       )),
       ...attestation.inputs,
     },
-    committedInputs: { bytes: Array.from(formatAddressCommittedInputs(parameters)) },
+    committedInputs: { bytes: Array.from(encodeAddressCommittedInputs(parameters)) },
     committedInputsKey: "address",
   }
 }
