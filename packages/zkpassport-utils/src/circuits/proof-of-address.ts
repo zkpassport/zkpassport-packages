@@ -5,9 +5,10 @@ import { getAddressLocationBytes, type AddressLocation } from "../proof-of-addre
 import {
   ADDRESS_COMMITTED_INPUTS_LENGTH,
   ADDRESS_LOCATION_LENGTH,
+  MAX_CANONICAL_ADDRESS_BYTES,
+  canonicalAddressBytes,
 } from "../proof-of-address/layout"
-import { canonicalAddressBytes } from "../proof-of-address/encode"
-import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "../proof-of-address/types"
+import { type CanonicalAddress } from "../proof-of-address/types"
 import {
   getTierForVerificationMethod,
   VerificationMethod,

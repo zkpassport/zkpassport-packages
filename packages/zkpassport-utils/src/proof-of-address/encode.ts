@@ -1,9 +1,9 @@
+import { type AddressEvidence, type CanonicalAddress } from "./types"
 import {
-  type AddressEvidence,
-  type CanonicalAddress,
   CANONICAL_ADDRESS_VERSION,
   MAX_CANONICAL_ADDRESS_BYTES,
-} from "./types"
+  canonicalAddressBytes,
+} from "./layout"
 
 /** Encode a document's address in canonical form. Throws if no text is left or it overflows the circuit's buffer */
 export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
@@ -20,15 +20,6 @@ export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
     throw new Error(`Address is ${size} bytes, over the ${MAX_CANONICAL_ADDRESS_BYTES}-byte limit`)
   }
   return address
-}
-
-/** Encode a canonical address as the bytes a proof commits to: the version byte, then the UTF-8 text */
-export function canonicalAddressBytes(address: CanonicalAddress): Uint8Array {
-  const text = new TextEncoder().encode(address.text)
-  const bytes = new Uint8Array(1 + text.length)
-  bytes[0] = address.version
-  bytes.set(text, 1)
-  return bytes
 }
 
 // The lines as the document prints them. A licence prints city, state and postal code on one line.

@@ -11,15 +11,16 @@ import {
 } from "@peculiar/asn1-schema"
 import { AlgorithmIdentifier } from "@peculiar/asn1-x509"
 import { DG1_INPUT_LENGTH, padDg1 } from "../circuits/dg1"
-import { canonicalAddressBytes } from "./encode"
 import {
   ACCURACY_OFFSET,
   ADDRESS_LOCATION_LENGTH,
   LATITUDE_OFFSET,
   LONGITUDE_OFFSET,
   TIMESTAMP_OFFSET,
+  MAX_CANONICAL_ADDRESS_BYTES,
+  canonicalAddressBytes,
 } from "./layout"
-import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./types"
+import { type CanonicalAddress } from "./types"
 import { VerificationTier } from "../types/verification-method"
 
 /** A location reading taken when the proof was made */
