@@ -37,11 +37,11 @@ export enum AddressHolderLink {
 export type AddressAnchors =
   | {
       kind: "attested"
-      rootKeyLeaf: bigint
+      attestationRootKeyLeaf: bigint
       environment: bigint
       appIdHash: bigint
-      integrityAnchor: bigint
-      revocationRoot: bigint
+      androidPlayIntegrityAnchor: bigint
+      androidAttestationRevocationRoot: bigint
     }
   | { kind: "aadhaar"; certificateRegistryRoot: bigint }
   | { kind: "chip" }
@@ -163,14 +163,20 @@ function record(tag: AddressRecord, value: Uint8Array): Uint8Array {
 // Method (2), holder link (1), then five anchors in face match's order and sizes: root key leaf
 // (32), environment (1), app id hash (32), integrity anchor (32), revocation root (32)
 function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameters): Uint8Array {
-  const [first, environment, appIdHash, integrityAnchor, revocationRoot] =
+  const [
+    first,
+    environment,
+    appIdHash,
+    androidPlayIntegrityAnchor,
+    androidAttestationRevocationRoot,
+  ] =
     anchors.kind === "attested"
       ? [
-          anchors.rootKeyLeaf,
+          anchors.attestationRootKeyLeaf,
           anchors.environment,
           anchors.appIdHash,
-          anchors.integrityAnchor,
-          anchors.revocationRoot,
+          anchors.androidPlayIntegrityAnchor,
+          anchors.androidAttestationRevocationRoot,
         ]
       : [anchors.kind === "aadhaar" ? anchors.certificateRegistryRoot : 0n, 0n, 0n, 0n, 0n]
   return new Uint8Array([
@@ -179,7 +185,7 @@ function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameter
     ...numberToBytesBE(first, 32),
     ...numberToBytesBE(environment, 1),
     ...numberToBytesBE(appIdHash, 32),
-    ...numberToBytesBE(integrityAnchor, 32),
-    ...numberToBytesBE(revocationRoot, 32),
+    ...numberToBytesBE(androidPlayIntegrityAnchor, 32),
+    ...numberToBytesBE(androidAttestationRevocationRoot, 32),
   ])
 }
