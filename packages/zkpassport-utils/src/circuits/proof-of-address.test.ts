@@ -7,11 +7,9 @@ import {
   ADDRESS_COMMITTED_INPUTS_LENGTH,
   AddressHolderLink,
   type AddressParameters,
-  AddressRecord,
   formatAddressCommittedInputs,
   getAddressEvmParameterCommitment,
   getAddressParameterCommitment,
-  parseAddressCommittedInputs,
   ProofType,
   ProofTypeLength,
 } from "."
@@ -40,26 +38,16 @@ describe("address committed inputs", () => {
   test("hold the core sub-record, then zeros to the fixed size", () => {
     const bytes = formatAddressCommittedInputs(coreOnly)
     expect(bytes.length).toBe(ADDRESS_COMMITTED_INPUTS_LENGTH)
-    expect(Array.from(bytes.subarray(0, 6))).toEqual([
-      AddressRecord.ADDRESS_CORE,
-      0,
-      132,
-      0,
-      200,
-      1,
-    ])
+    expect(Array.from(bytes.subarray(0, 6))).toEqual([1, 0, 132, 0, 200, 1])
     expect(bytes.subarray(3 + 132).every((b) => b === 0)).toBe(true)
   })
 
   test("take 418 bytes with every sub-record", () => {
-    const records = parseAddressCommittedInputs(formatAddressCommittedInputs(everything))
-    expect([...records.keys()]).toEqual([
-      AddressRecord.ADDRESS_CORE,
-      AddressRecord.ADDRESS_DISCLOSE,
-      AddressRecord.ADDRESS_LOCATION,
-    ])
-    const used = [...records.values()].reduce((sum, value) => sum + 3 + value.length, 0)
-    expect(used).toBe(418)
+    const bytes = formatAddressCommittedInputs(everything)
+    expect(Array.from(bytes.subarray(0, 3))).toEqual([1, 0, 132])
+    expect(Array.from(bytes.subarray(135, 138))).toEqual([2, 1, 0])
+    expect(Array.from(bytes.subarray(394, 397))).toEqual([3, 0, 21])
+    expect(bytes.subarray(418).every((b) => b === 0)).toBe(true)
   })
 
   test("put each present sub-record right after the one before it", () => {
@@ -77,31 +65,6 @@ describe("address committed inputs", () => {
     expect(() =>
       formatAddressCommittedInputs({ ...coreOnly, location: everything.location }),
     ).toThrow("A self-declared address carries a location reading")
-  })
-
-  test("refuse an unknown or repeated tag, a wrong length, trailing bytes and a missing core", () => {
-    const valid = formatAddressCommittedInputs(coreOnly)
-    const after = 3 + 132
-    const withByte = (offset: number, value: number) => {
-      const bytes = valid.slice()
-      bytes[offset] = value
-      return bytes
-    }
-
-    const unknown = withByte(after, 4)
-    unknown.set([0, 1, 9], after + 1)
-    expect(() => parseAddressCommittedInputs(unknown)).toThrow("Unknown or repeated")
-
-    const repeated = valid.slice()
-    repeated.set(valid.subarray(0, after), after)
-    expect(() => parseAddressCommittedInputs(repeated)).toThrow("Unknown or repeated")
-
-    expect(() => parseAddressCommittedInputs(withByte(2, 133))).toThrow("has length 133")
-    expect(() => parseAddressCommittedInputs(withByte(508, 1))).toThrow("after the last")
-
-    const noCore = new Uint8Array(ADDRESS_COMMITTED_INPUTS_LENGTH)
-    expect(() => parseAddressCommittedInputs(noCore)).toThrow("no core")
-    expect(() => parseAddressCommittedInputs(valid.subarray(0, 508))).toThrow("not 509")
   })
 
   test("put the Aadhaar registry root first and leave a chip's anchors empty", () => {

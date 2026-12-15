@@ -15,13 +15,6 @@ import {
 } from "../types/verification-method"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
-/** Tags of the sub-records in an address proof's committed inputs */
-export enum AddressRecord {
-  ADDRESS_CORE = 1,
-  ADDRESS_DISCLOSE = 2,
-  ADDRESS_LOCATION = 3,
-}
-
 /** How the address is tied to the ID that proves identity */
 export enum AddressHolderLink {
   /** The same document supplied both */
@@ -82,39 +75,6 @@ export function formatAddressCommittedInputs(params: AddressParameters): Uint8Ar
   return bytes
 }
 
-/** Read an address proof's committed inputs by sub-record tag. Throws if they are malformed */
-export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecord, Uint8Array> {
-  if (bytes.length !== ADDRESS_COMMITTED_INPUTS_LENGTH) {
-    throw new Error(
-      `Address committed inputs are ${bytes.length} bytes, not ${ADDRESS_COMMITTED_INPUTS_LENGTH}`,
-    )
-  }
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const records = new Map<AddressRecord, Uint8Array>()
-  let offset = 0
-  while (offset < bytes.length && bytes[offset] !== 0) {
-    const tag = bytes[offset]
-    if (!(tag in AddressRecord) || records.has(tag)) {
-      throw new Error(`Unknown or repeated address sub-record: ${tag}`)
-    }
-    const start = offset + RECORD_HEADER_BYTES
-    const length = view.getUint16(offset + RECORD_TAG_BYTES)
-    if (length !== RECORD_LENGTHS[tag as AddressRecord] || start + length > bytes.length) {
-      throw new Error(`Address sub-record ${tag} has length ${length}`)
-    }
-    records.set(tag, bytes.slice(start, start + length))
-    offset = start + length
-  }
-  if (bytes.subarray(offset).some((b) => b !== 0)) {
-    throw new Error("Address committed inputs have bytes after the last sub-record")
-  }
-  if (!records.has(AddressRecord.ADDRESS_CORE)) {
-    throw new Error("Address committed inputs have no core sub-record")
-  }
-  return records
-}
-
 /** Compute an address proof's parameter commitment for off-chain verification */
 export async function getAddressParameterCommitment(params: AddressParameters): Promise<bigint> {
   return poseidon2HashAsync([
@@ -157,6 +117,12 @@ const ANCHORS_BYTES =
   INTEGRITY_ANCHOR_BYTES +
   REVOCATION_ROOT_BYTES
 const CORE_LENGTH = METHOD_BYTES + HOLDER_LINK_BYTES + ANCHORS_BYTES
+
+enum AddressRecord {
+  ADDRESS_CORE = 1,
+  ADDRESS_DISCLOSE = 2,
+  ADDRESS_LOCATION = 3,
+}
 
 const RECORD_LENGTHS: Record<AddressRecord, number> = {
   [AddressRecord.ADDRESS_CORE]: CORE_LENGTH,
