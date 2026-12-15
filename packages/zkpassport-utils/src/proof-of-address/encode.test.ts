@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { canonicalAddressBytes, encodeAddress, MAX_CANONICAL_ADDRESS_BYTES } from "."
+import { encodeAddress } from "."
+import { MAX_CANONICAL_ADDRESS_BYTES, canonicalAddressBytes } from "./layout"
 
 describe("encodeAddress", () => {
   test("keeps a Regula address's lines in order", () => {
