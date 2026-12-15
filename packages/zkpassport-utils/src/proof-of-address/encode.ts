@@ -5,11 +5,7 @@ import {
   MAX_CANONICAL_ADDRESS_BYTES,
 } from "./types"
 
-/**
- * The canonical form of an address: each line NFC-normalized, its whitespace runs collapsed to one
- * space and trimmed, empty lines dropped, lines joined by "\n". Throws when no line is left or the
- * encoding exceeds the circuit's buffer.
- */
+/** Encode a document's address in canonical form. Throws if no text is left or it overflows the circuit's buffer */
 export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
   const lines = addressLines(evidence)
     .map(normalizeLine)
@@ -26,7 +22,7 @@ export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
   return address
 }
 
-/** The bytes a proof commits to: the version byte, then the text in UTF-8 */
+/** Encode a canonical address as the bytes a proof commits to: the version byte, then the UTF-8 text */
 export function canonicalAddressBytes(address: CanonicalAddress): Uint8Array {
   const text = new TextEncoder().encode(address.text)
   const bytes = new Uint8Array(1 + text.length)
