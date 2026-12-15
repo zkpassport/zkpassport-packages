@@ -171,5 +171,13 @@ function splitBytes(bytes: Uint8Array, separator: number): Uint8Array[] {
 }
 
 function normalizeLine(line: string): string {
-  return line.normalize("NFC").replace(/\s+/gu, " ").trim()
+  const normalized = line.normalize("NFC").replace(/\s+/gu, " ").trim()
+  if ([...normalized].some((char) => char < " " || char === "\u007f")) {
+    throw new Error("Address has a control character")
+  }
+  // A lone surrogate would encode as U+FFFD, so the bytes would not spell the text
+  if (new TextDecoder().decode(new TextEncoder().encode(normalized)) !== normalized) {
+    throw new Error("Address isn't well-formed Unicode")
+  }
+  return normalized
 }
