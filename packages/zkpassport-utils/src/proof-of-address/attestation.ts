@@ -48,7 +48,25 @@ export type SecondDocumentMatch = {
   portraitHash: AttestedDigest
 }
 
-export const ADDRESS_STATEMENT_LENGTH = 2 + MAX_CANONICAL_ADDRESS_BYTES + DG1_INPUT_LENGTH + 21
+// A location reading's fields, in order: whether one was taken, latitude and longitude (signed,
+// 1e-5 degrees), accuracy in metres and unix time in seconds
+const PRESENT_BYTES = 1
+const COORDINATE_BYTES = 4
+const ACCURACY_BYTES = 4
+const TIMESTAMP_BYTES = 8
+
+const LATITUDE_OFFSET = PRESENT_BYTES
+const LONGITUDE_OFFSET = LATITUDE_OFFSET + COORDINATE_BYTES
+const ACCURACY_OFFSET = LONGITUDE_OFFSET + COORDINATE_BYTES
+const TIMESTAMP_OFFSET = ACCURACY_OFFSET + ACCURACY_BYTES
+
+export const ADDRESS_LOCATION_LENGTH = TIMESTAMP_OFFSET + TIMESTAMP_BYTES
+
+/** The statement opens with the address length, 2 bytes */
+const ADDRESS_LENGTH_BYTES = 2
+
+export const ADDRESS_STATEMENT_LENGTH =
+  ADDRESS_LENGTH_BYTES + MAX_CANONICAL_ADDRESS_BYTES + DG1_INPUT_LENGTH + ADDRESS_LOCATION_LENGTH
 
 /** The longest address client data: a 64-byte app version and two SHA-512 digests */
 export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
@@ -64,8 +82,8 @@ export function getAddressStatementBytes(statement: AddressStatement): Uint8Arra
   const view = new DataView(bytes.buffer)
 
   view.setUint16(0, address.length)
-  bytes.set(address, 2)
-  let offset = 2 + MAX_CANONICAL_ADDRESS_BYTES
+  bytes.set(address, ADDRESS_LENGTH_BYTES)
+  let offset = ADDRESS_LENGTH_BYTES + MAX_CANONICAL_ADDRESS_BYTES
 
   bytes.set(padDg1(statement.identityDg1), offset)
   offset += DG1_INPUT_LENGTH
@@ -85,32 +103,32 @@ export function getAddressStatementDigest(statement: AddressStatement): Uint8Arr
  * 1e-5 degrees (signed), accuracy in metres and unix time in seconds. All zeros when absent.
  */
 export function getAddressLocationBytes(location?: AddressLocation): Uint8Array {
-  const bytes = new Uint8Array(21)
+  const bytes = new Uint8Array(ADDRESS_LOCATION_LENGTH)
   if (!location) {
     return bytes
   }
 
   const view = new DataView(bytes.buffer)
   bytes[0] = 1
-  view.setInt32(1, toMicroDegrees(location.latitude, 90))
-  view.setInt32(5, toMicroDegrees(location.longitude, 180))
-  view.setUint32(9, Math.round(location.accuracyMeters))
-  view.setBigUint64(13, BigInt(Math.floor(location.timestamp)))
+  view.setInt32(LATITUDE_OFFSET, toMicroDegrees(location.latitude, 90))
+  view.setInt32(LONGITUDE_OFFSET, toMicroDegrees(location.longitude, 180))
+  view.setUint32(ACCURACY_OFFSET, Math.round(location.accuracyMeters))
+  view.setBigUint64(TIMESTAMP_OFFSET, BigInt(Math.floor(location.timestamp)))
   return bytes
 }
 
 /** The reading in {@link getAddressLocationBytes}; refuses the all-zero absent form */
 export function getAddressLocationFromBytes(bytes: Uint8Array): AddressLocation {
-  if (bytes.length !== 21 || bytes[0] !== 1) {
+  if (bytes.length !== ADDRESS_LOCATION_LENGTH || bytes[0] !== 1) {
     throw new Error("Not a location reading")
   }
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return {
-    latitude: view.getInt32(1) / 1e5,
-    longitude: view.getInt32(5) / 1e5,
-    accuracyMeters: view.getUint32(9),
-    timestamp: Number(view.getBigUint64(13)),
+    latitude: view.getInt32(LATITUDE_OFFSET) / 1e5,
+    longitude: view.getInt32(LONGITUDE_OFFSET) / 1e5,
+    accuracyMeters: view.getUint32(ACCURACY_OFFSET),
+    timestamp: Number(view.getBigUint64(TIMESTAMP_OFFSET)),
   }
 }
 
