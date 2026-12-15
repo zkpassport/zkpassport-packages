@@ -59,15 +59,11 @@ import { submitProof } from "./dashboard-api"
 import { BBVerifier } from "./bb-verifier"
 import { verifyWithVerifierApi } from "./verifier-api"
 import { DASHBOARD_API_BASE_URL, DEFAULT_VALIDITY, VERSION } from "./constants"
-import { ZKPassportVerifyError } from "./errors"
 import { parsePolicyId } from "./policy-id"
-import { fromWireBind } from "./public-query"
 import {
   toLegacyVerifyArguments,
-  toPublicResult,
   type LegacyVerifyArguments,
   type VerifyRequest,
-  type VerifyResponse,
 } from "./verify-request"
 
 // If Buffer is not defined, then we use the Buffer from the buffer package
@@ -211,16 +207,14 @@ export { createOfflineQuery, normalizeCountry } from "./offline-query"
 export type { AztecNetwork } from "./aztec-verifier"
 export type { KeyPair } from "@obsidion/bridge"
 export { VERSION } from "./constants"
-export { ZKPassportVerifyError, type ZKPassportVerifyErrorKind } from "./errors"
 export { parsePolicyId, type ParsedPolicyId } from "./policy-id"
 export { toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
 export {
   UNIQUE_IDENTIFIER_TYPES,
+  type LegacyVerifyArguments,
   type ProofEnvelope,
-  type PublicQueryResult,
   type ServiceConfig,
   type VerifyRequest,
-  type VerifyResponse,
 } from "./verify-request"
 
 let onResultDeprecationWarned = false
@@ -976,45 +970,44 @@ export class ZKPassport {
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
-  public async verify(args: {
-    proofs: Array<ProofResult>
-    originalQuery: Query
-    queryResult: QueryResult
-    validity?: number
-    scope?: string
-    devMode?: boolean
-    writingDirectory?: string
-    oprfKeyId?: string
-    uniqueIdentifierType?: RequestedNullifierType
-    verifierMode?: VerifierMode
-    config?: VerificationConfig
-    allowedVerificationMethods?: AllowedVerificationMethod[]
-  }): Promise<VerificationResult>
-  /**
-   * @notice Verify a proof envelope against the query or dashboard policy it was requested with.
-   * Throws a {@link ZKPassportVerifyError} instead of returning a `verified` flag.
-   * @returns The unique identifier (if one was requested), the result keyed like the query, and
-   * the data the proof is bound to, which is not checked against anything.
-   */
-  public async verify(args: VerifyRequest): Promise<VerifyResponse>
-  public async verify(
-    args: LegacyVerifyArguments | VerifyRequest,
-  ): Promise<VerificationResult | VerifyResponse> {
-    if ("proof" in args) return this.verifyRequest(args)
-    const {
-      proofs,
-      queryResult,
-      validity,
-      scope,
-      devMode = false,
-      writingDirectory,
-      oprfKeyId,
-      uniqueIdentifierType,
-      verifierMode = "auto",
-      config,
-      allowedVerificationMethods,
-    } = args
-    let { originalQuery } = args
+  public async verify(args: LegacyVerifyArguments | VerifyRequest) {
+    return "proof" in args ? this.verifyRequest(args) : this.verifyProofs(args)
+  }
+
+  private async verifyRequest(request: VerifyRequest): Promise<VerificationResult> {
+    if (!request.query === !request.policyId) {
+      throw new Error("verify() requires either a `query` or a `policyId`")
+    }
+    const domain = request.service?.domain
+    const verifier =
+      !domain || normalizeHostname(domain) === this.domain ? this : new ZKPassport(domain)
+    let policy: Policy | undefined
+    if (request.policyId) {
+      const parsed = parsePolicyId(request.policyId)
+      if (parsed.kind === "onchain") {
+        throw new Error(`verify() does not support on-chain policies yet: ${request.policyId}`)
+      }
+      const config = await verifier.getDashboardConfig()
+      if (!config) throw new Error(`No dashboard project found for domain '${verifier.domain}'`)
+      policy = verifier.findPolicy(config, parsed.id)
+    }
+    return verifier.verify(toLegacyVerifyArguments(request, policy))
+  }
+
+  private async verifyProofs({
+    proofs,
+    originalQuery,
+    queryResult,
+    validity,
+    scope,
+    devMode = false,
+    writingDirectory,
+    oprfKeyId,
+    uniqueIdentifierType,
+    verifierMode = "auto",
+    config,
+    allowedVerificationMethods,
+  }: LegacyVerifyArguments): Promise<VerificationResult> {
     if (!originalQuery || !queryResult) {
       throw new Error("verify() requires `originalQuery` and `queryResult`")
     }
@@ -1070,43 +1063,6 @@ export class ZKPassport {
       enforceVerificationMethodPolicy(result, allowedVerificationMethods),
       requestedType,
     )
-  }
-
-  private async verifyRequest(request: VerifyRequest): Promise<VerifyResponse> {
-    if (!request.query === !request.policyId) {
-      throw new ZKPassportVerifyError("invalid-request", "Pass either a query or a policyId.")
-    }
-    const domain = request.service?.domain
-    const verifier =
-      !domain || normalizeHostname(domain) === this.domain ? this : new ZKPassport(domain)
-    let policy: Policy | undefined
-    if (request.policyId) {
-      const parsed = parsePolicyId(request.policyId)
-      if (parsed.kind === "onchain") {
-        throw new ZKPassportVerifyError(
-          "unsupported",
-          `Policy "${request.policyId}" is on-chain, which verify() does not support here yet.`,
-        )
-      }
-      const config = await verifier.getDashboardConfig()
-      if (!config) throw new Error(`No dashboard project found for domain '${verifier.domain}'.`)
-      policy = verifier.findPolicy(config, parsed.id)
-    }
-    const legacyArguments = toLegacyVerifyArguments(request, policy)
-    const { verified, uniqueIdentifier, queryResultErrors } = await verifier.verify(legacyArguments)
-    if (!verified) {
-      throw new ZKPassportVerifyError(
-        "not-verified",
-        "The proofs do not satisfy the request.",
-        queryResultErrors,
-      )
-    }
-    const { bind, ...queryResult } = legacyArguments.queryResult
-    return {
-      ...(uniqueIdentifier !== undefined && { uniqueIdentifier }),
-      result: toPublicResult(queryResult),
-      ...(bind && { bind: fromWireBind(bind) }),
-    }
   }
 
   private async verifyLocally({
