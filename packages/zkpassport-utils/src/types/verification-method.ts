@@ -76,10 +76,7 @@ export function parseAllowedVerificationMethod(
   return entry
 }
 
-/**
- * Whether an ID policy accepts a scheme; no policy means the default one. A self-declared scheme
- * never proves an ID, so it is refused even when the policy names it.
- */
+/** Whether an ID policy accepts a scheme, never a self-declared one; no policy means the default one */
 export function isVerificationMethodAllowed(
   scheme: VerificationMethod,
   allowed: readonly AllowedVerificationMethod[] = DEFAULT_ALLOWED_VERIFICATION_METHODS,
@@ -121,6 +118,7 @@ export function serializeAllowedVerificationMethods(
   return allowed.map((entry) => parseAllowedIdVerificationMethod(entry)).join(",")
 }
 
+/** Parse an ID policy from a request URL; null when there is none */
 export function parseAllowedVerificationMethods(
   value: string | null | undefined,
 ): AllowedVerificationMethod[] | null {
