@@ -15,7 +15,7 @@ import { canonicalAddressBytes } from "./encode"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./types"
 import { VerificationTier } from "../types/verification-method"
 
-/** One approximate location reading, taken when the proof was made */
+/** A location reading taken when the proof was made */
 export type AddressLocation = {
   latitude: number
   longitude: number
@@ -24,11 +24,7 @@ export type AddressLocation = {
   timestamp: number
 }
 
-/**
- * What the device attests about an address, at the tier it can prove: a document it read
- * (device-attested) or an address the user declared. A self-declared address carries one location
- * reading taken when the proof was made. A document address carries none.
- */
+/** What the device attests about an address */
 export type AddressStatement = {
   address: CanonicalAddress
   /** The DG1 of the ID that proves identity */
@@ -38,12 +34,13 @@ export type AddressStatement = {
   | { tier: VerificationTier.SELF_DECLARED; location: AddressLocation }
 )
 
+/** A digest the device attests, with its hash algorithm */
 export type AttestedDigest = {
   algorithm: "sha1" | "sha224" | "sha256" | "sha384" | "sha512"
   digest: Uint8Array
 }
 
-/** A second document supplied the address; the device matched the face against its portrait */
+/** The second document that supplied the address, by its portrait's digest */
 export type SecondDocumentMatch = {
   portraitHash: AttestedDigest
 }
@@ -60,22 +57,20 @@ const LONGITUDE_OFFSET = LATITUDE_OFFSET + COORDINATE_BYTES
 const ACCURACY_OFFSET = LONGITUDE_OFFSET + COORDINATE_BYTES
 const TIMESTAMP_OFFSET = ACCURACY_OFFSET + ACCURACY_BYTES
 
+/** The size of an encoded location reading */
 export const ADDRESS_LOCATION_LENGTH = TIMESTAMP_OFFSET + TIMESTAMP_BYTES
 
 /** The statement opens with the address length, 2 bytes */
 const ADDRESS_LENGTH_BYTES = 2
 
+/** The size of an encoded address statement */
 export const ADDRESS_STATEMENT_LENGTH =
   ADDRESS_LENGTH_BYTES + MAX_CANONICAL_ADDRESS_BYTES + DG1_INPUT_LENGTH + ADDRESS_LOCATION_LENGTH
 
-/** The longest address client data: a 64-byte app version and two SHA-512 digests */
+/** The size of the largest address client data */
 export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
 
-/**
- * The bytes the address digest covers, in a fixed layout: the address length (2), its canonical
- * bytes zero-padded to 256, the identity's padded DG1 (95) and the location reading (21, zeros unless
- * self-declared).
- */
+/** Encode an address statement */
 export function getAddressStatementBytes(statement: AddressStatement): Uint8Array {
   const address = canonicalAddressBytes(statement.address)
   const bytes = new Uint8Array(ADDRESS_STATEMENT_LENGTH)
@@ -94,14 +89,12 @@ export function getAddressStatementBytes(statement: AddressStatement): Uint8Arra
   return bytes
 }
 
+/** Hash an address statement with SHA-256 */
 export function getAddressStatementDigest(statement: AddressStatement): Uint8Array {
   return sha256(getAddressStatementBytes(statement))
 }
 
-/**
- * A location reading as a proof carries it, 21 bytes: a present flag, latitude and longitude in
- * 1e-5 degrees (signed), accuracy in metres and unix time in seconds. All zeros when absent.
- */
+/** Encode a location reading, or zeros when there is none */
 export function getAddressLocationBytes(location?: AddressLocation): Uint8Array {
   const bytes = new Uint8Array(ADDRESS_LOCATION_LENGTH)
   if (!location) {
@@ -117,10 +110,7 @@ export function getAddressLocationBytes(location?: AddressLocation): Uint8Array 
   return bytes
 }
 
-/**
- * The client data the device attests for an address: a ZKPassportAppAttest of the address
- * attestation type, whose data is the address alternative of AttestationData.
- */
+/** Encode the client data the device attests for an address */
 export function encodeAddressClientData(params: {
   appVersion: string
   statement: AddressStatement
