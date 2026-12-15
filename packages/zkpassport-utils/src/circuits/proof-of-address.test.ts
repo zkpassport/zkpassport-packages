@@ -22,11 +22,11 @@ const coreOnly: AddressParameters = {
   holderLink: AddressHolderLink.SAME_DOCUMENT,
   anchors: {
     kind: "attested",
-    rootKeyLeaf: 11n,
+    attestationRootKeyLeaf: 11n,
     environment: 1n,
     appIdHash: 22n,
-    integrityAnchor: 0n,
-    revocationRoot: 0n,
+    androidPlayIntegrityAnchor: 0n,
+    androidAttestationRevocationRoot: 0n,
   },
 }
 
