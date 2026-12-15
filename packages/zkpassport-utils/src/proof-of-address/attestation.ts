@@ -70,7 +70,7 @@ export function getAddressLocationBytes(location?: AddressLocation): Uint8Array 
   return bytes
 }
 
-/** The reading in {@link getAddressLocationBytes}; refuses the all-zero absent form */
+/** Decode a location reading. Throws on the all-zero bytes of an absent one */
 export function getAddressLocationFromBytes(bytes: Uint8Array): AddressLocation {
   if (bytes.length !== ADDRESS_LOCATION_LENGTH || bytes[0] !== 1) {
     throw new Error("Not a location reading")

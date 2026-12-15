@@ -297,6 +297,7 @@ export type Query = {
   policy?: string
 }
 
+/** What a proof reports about the holder's address */
 export type AddressResult = {
   disclose?: { result: string }
   verificationMethod: VerificationMethod
