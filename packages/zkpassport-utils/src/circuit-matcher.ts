@@ -37,8 +37,7 @@ import {
   getRSAInfo,
   getRSAPSSParams,
 } from "./cms/utils"
-import { canonicalAddressBytes } from "./proof-of-address/encode"
-import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./proof-of-address/types"
+import { type CanonicalAddress } from "./proof-of-address/types"
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
 import { countryCodeAlpha2ToAlpha3, normalizeCountryCode } from "./country/country"
 import { computeMerkleProof } from "./merkle-tree"
@@ -101,6 +100,7 @@ import {
   getSanctionsEvmParameterCommitment,
   getSanctionsParameterCommitment,
 } from "./circuits/sanctions"
+import { MAX_CANONICAL_ADDRESS_BYTES, canonicalAddressBytes } from "./proof-of-address/layout"
 export { SanctionsBuilder, getSanctionsEvmParameterCommitment, getSanctionsParameterCommitment }
 
 // @deprecated This list will be removed in a future version
