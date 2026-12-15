@@ -21,7 +21,8 @@ use zkpassport_core::disclosure::{get_oprf_auth_circuit_inputs, get_sanctions_ci
 use zkpassport_core::document::Document;
 use zkpassport_core::dsc::PackagedCertsMeta;
 use zkpassport_core::input_gen::{generate_inputs, scope_hash, InputGenSalts, InputsRequest};
-use zkpassport_core::latest_roots::{latest_roots_request, parse_latest_roots, LatestRoots};
+use zkpassport_core::latest_roots::{latest_roots_step, LatestRoots, LatestRootsStep};
+use zkpassport_core::network::Network;
 use zkpassport_core::outer::{build_attested_outer_request, build_outer_request, Subproof};
 use zkpassport_core::plan::{
     certificates_url, manifest_url_by_root, manifest_url_by_version, packaged_circuit_url, CircuitManifest,
@@ -43,6 +44,7 @@ const PROVER_SETUP_CIRCUIT_SIZE: u32 = 1 << 21;
 const PROVER_SETUP_CIRCUIT_SIZE: u32 = 1 << 20;
 pub(crate) const ETHEREUM: u64 = 1;
 pub(crate) const SEPOLIA: u64 = 11155111;
+pub(crate) const AZTEC_TESTNET: u64 = 679261766;
 
 pub(crate) struct Platform {
     pub downloads: Downloads,
@@ -457,17 +459,25 @@ fn manifest_circuit(
 }
 
 pub(crate) async fn latest_roots(platform: &Platform, chain_id: u64) -> Result<LatestRoots, ZkPassportError> {
-    let request = latest_roots_request(chain_id).map_err(ZkPassportError::registry)?;
-    let rpc_call = post_json(request.url.to_string(), request.body.into_bytes(), RPC_TIMEOUT_SECONDS);
-    let reply = platform.downloads.body(rpc_call).await?;
-    parse_latest_roots(&String::from_utf8_lossy(&reply)).map_err(ZkPassportError::registry)
+    let mut replies: Vec<String> = Vec::new();
+    loop {
+        let replies_so_far: Vec<&str> = replies.iter().map(String::as_str).collect();
+        match latest_roots_step(chain_id, &replies_so_far).map_err(ZkPassportError::registry)? {
+            LatestRootsStep::Roots(roots) => return Ok(roots),
+            LatestRootsStep::Request(request) => {
+                let rpc_call = post_json(request.url.to_string(), request.body.into_bytes(), RPC_TIMEOUT_SECONDS);
+                let reply = platform.downloads.body(rpc_call).await?;
+                replies.push(String::from_utf8_lossy(&reply).into_owned());
+            }
+        }
+    }
 }
 
 /// The time of Ethereum's latest block, whatever chain the request is for.
 async fn ethereum_block_time(platform: &Platform) -> Option<u64> {
     // getCurrentBlockTimestamp of the Multicall contract
     const CALL: &str = r#"{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0xcA11bde05977b3631167028862bE2a173976CA11","data":"0x0f28c97d"},"latest"]}"#;
-    let rpc_url = latest_roots_request(ETHEREUM).ok()?.url;
+    let rpc_url = Network::of_chain(ETHEREUM).ok()?.rpc_url;
     let rpc_call = post_json(rpc_url.to_string(), CALL.as_bytes().to_vec(), RPC_TIMEOUT_SECONDS);
     let reply: Value = serde_json::from_slice(&platform.downloads.body(rpc_call).await.ok()?).ok()?;
     u64::from_str_radix(reply["result"].as_str()?.strip_prefix("0x")?, 16).ok()

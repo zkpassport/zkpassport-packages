@@ -2,7 +2,7 @@ use crate::consent::{consent, Consent};
 use crate::downloads::Downloads;
 use crate::error::ZkPassportError;
 use crate::facematch::FaceScan;
-use crate::flow::{self, Platform, ETHEREUM, SEPOLIA};
+use crate::flow::{self, Platform, AZTEC_TESTNET, ETHEREUM, SEPOLIA};
 use crate::id::{IdData, IdType};
 use crate::platform::{HttpClient, ProgressListener, Prover};
 use crate::policy::fetch_policy;
@@ -14,6 +14,7 @@ use futures_util::future::{AbortHandle, Abortable};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use zkpassport_core::aadhaar::is_nationality_condition_allowed;
+use zkpassport_core::network::{Network, RegistryKind};
 
 /// Entry point of the SDK: one for the client's domain.
 #[derive(uniffi::Object)]
@@ -226,17 +227,46 @@ impl Request {
         self.facematch.is_some() || matches!(id, IdData::Aadhaar { .. })
     }
 
-    /// The chain whose registry the proofs are made against: the bound chain when it is Ethereum,
-    /// Base or Ethereum Sepolia, else Ethereum.
     pub(crate) fn registry_chain_id(&self, id: &IdData) -> u64 {
-        const BASE: u64 = 8453;
-        if matches!(id, IdData::Chip { is_test_document: true, .. }) {
-            return SEPOLIA;
+        let is_test_document = matches!(id, IdData::Chip { is_test_document: true, .. });
+        registry_chain_id(self.bound_chain_id, self.dev_mode, is_test_document)
+    }
+}
+
+/// The chain whose registry the proofs are made against: the bound chain, as its verifier reads the
+/// roots there, else Ethereum (Sepolia in dev mode). Test passports are only in test registries.
+fn registry_chain_id(bound_chain_id: Option<u64>, dev_mode: bool, is_test_document: bool) -> u64 {
+    if is_test_document {
+        let bound_to_aztec = bound_chain_id
+            .and_then(|chain_id| Network::of_chain(chain_id).ok())
+            .is_some_and(|network| matches!(network.registry_kind, RegistryKind::Aztec));
+        return if bound_to_aztec { AZTEC_TESTNET } else { SEPOLIA };
+    }
+    bound_chain_id.unwrap_or(if dev_mode { SEPOLIA } else { ETHEREUM })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: u64 = 8453;
+    const ROBINHOOD: u64 = 4663;
+    const AZTEC: u64 = 2070860440;
+
+    #[test]
+    fn proofs_use_the_registry_of_the_bound_chain() {
+        for chain_id in [ETHEREUM, BASE, ROBINHOOD, SEPOLIA, AZTEC, AZTEC_TESTNET] {
+            assert_eq!(registry_chain_id(Some(chain_id), false, false), chain_id);
         }
-        match self.bound_chain_id {
-            Some(chain_id @ (ETHEREUM | BASE | SEPOLIA)) => chain_id,
-            _ if self.dev_mode => SEPOLIA,
-            _ => ETHEREUM,
-        }
+        assert_eq!(registry_chain_id(None, false, false), ETHEREUM);
+        assert_eq!(registry_chain_id(None, true, false), SEPOLIA);
+    }
+
+    #[test]
+    fn a_test_passport_uses_the_test_registry_of_the_bound_network() {
+        assert_eq!(registry_chain_id(Some(AZTEC), false, true), AZTEC_TESTNET);
+        assert_eq!(registry_chain_id(Some(AZTEC_TESTNET), false, true), AZTEC_TESTNET);
+        assert_eq!(registry_chain_id(Some(ETHEREUM), false, true), SEPOLIA);
+        assert_eq!(registry_chain_id(None, false, true), SEPOLIA);
     }
 }
