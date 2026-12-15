@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import { sha256 } from "@noble/hashes/sha2.js"
 import {
   ADDRESS_CLIENT_DATA_MAX_LEN,
   type AddressStatement,
@@ -7,9 +6,8 @@ import {
   encodeAddress,
   encodeAddressClientData,
   getAddressLocationBytes,
-  getAddressStatementBytes,
-  getAddressStatementDigest,
 } from "."
+import { getAddressStatementBytes } from "./layout"
 import { VerificationTier } from "../types/verification-method"
 
 const address = encodeAddress({ source: "printed", address: "51147 KÖLN\nHEIDESTRASSE 17" })
@@ -39,13 +37,6 @@ describe("address statement", () => {
     const bytes = getAddressStatementBytes(selfDeclared)
     expect(bytes[353]).toBe(1)
     expect(bytes.subarray(353)).toEqual(getAddressLocationBytes(reading))
-  })
-
-  test("its digest is SHA-256 of its bytes", () => {
-    expect(getAddressStatementDigest(selfDeclared)).toEqual(
-      sha256(getAddressStatementBytes(selfDeclared)),
-    )
-    expect(getAddressStatementDigest(selfDeclared)).not.toEqual(getAddressStatementDigest(document))
   })
 
   test("encodes a location reading in 1e-5 degrees, signed, with accuracy and time", () => {
