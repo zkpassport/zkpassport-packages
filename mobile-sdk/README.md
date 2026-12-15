@@ -175,6 +175,7 @@ Run the script again when the Rust core changes. In Xcode, then choose Product >
 
 ## Links
 
+- Example apps and server: [zkpassport-mobile-sdk-example](https://github.com/zkpassport/zkpassport-mobile-sdk-example)
 - Releases: [`mobile-sdk-v*` on GitHub](https://github.com/zkpassport/zkpassport-packages/releases?q=mobile-sdk)
 - iOS package: [zkpassport-swift](https://github.com/zkpassport/zkpassport-swift)
 - Server SDK and docs: [`@zkpassport/sdk`](https://www.npmjs.com/package/@zkpassport/sdk),
