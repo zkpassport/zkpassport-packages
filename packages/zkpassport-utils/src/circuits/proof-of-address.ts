@@ -6,12 +6,14 @@ import {
   getAddressLocationBytes,
   getAddressLocationFromBytes,
 } from "../proof-of-address/attestation"
-import { canonicalAddressBytes, decodeCanonicalAddress } from "../proof-of-address/encode"
+import { decodeCanonicalAddress } from "../proof-of-address/encode"
 import {
   ADDRESS_COMMITTED_INPUTS_LENGTH,
   ADDRESS_LOCATION_LENGTH,
+  MAX_CANONICAL_ADDRESS_BYTES,
+  canonicalAddressBytes,
 } from "../proof-of-address/layout"
-import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "../proof-of-address/types"
+import { type CanonicalAddress } from "../proof-of-address/types"
 import {
   getTierForVerificationMethod,
   parseVerificationMethod,
