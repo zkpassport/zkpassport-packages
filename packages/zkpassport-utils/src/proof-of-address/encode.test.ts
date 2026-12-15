@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { type AadhaarData, buildAadhaarSignedData, parseAadhaarData } from "../circuits/aadhaar"
-import { canonicalAddressBytes, encodeAddress, MAX_CANONICAL_ADDRESS_BYTES } from "."
+import { encodeAddress } from "."
+import { MAX_CANONICAL_ADDRESS_BYTES, canonicalAddressBytes } from "./layout"
 
 function tlv(tag: number, value: Uint8Array): Uint8Array {
   const tagBytes = tag > 0xff ? [tag >> 8, tag & 0xff] : [tag]
