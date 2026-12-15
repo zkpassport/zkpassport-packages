@@ -3,7 +3,7 @@ import {
   AddressHolderLink,
   type AddressParameters,
   type AllowedVerificationMethod,
-  formatAddressCommittedInputs,
+  encodeAddressCommittedInputs,
   getAddressEvmParameterCommitment,
   getAddressParameterCommitment,
   getServiceScopeHash,
@@ -93,7 +93,7 @@ const selfDeclaredResult: QueryResult = {
 
 async function proofs(
   address: AddressParameters | undefined,
-  committed: number[] | undefined = address && Array.from(formatAddressCommittedInputs(address)),
+  committed: number[] | undefined = address && Array.from(encodeAddressCommittedInputs(address)),
 ): Promise<ProofResult[]> {
   const comm = BigInt("0x" + ATTESTED_PUBLIC_INPUTS.slice(0, 64))
   const now = Math.floor(Date.now() / 1000)
@@ -227,7 +227,7 @@ describe("an address proof", () => {
   })
 
   test("refuses committed inputs that are malformed or not the ones the proof commits to", async () => {
-    const tampered = Array.from(formatAddressCommittedInputs(documentAddress))
+    const tampered = Array.from(encodeAddressCommittedInputs(documentAddress))
     tampered[200] ^= 1
     const mismatched = await check(
       await proofs(documentAddress, tampered),
@@ -293,7 +293,7 @@ describe("an outer proof with an address", () => {
       committedInputs: {
         attested_id_ios: ATTESTED_COMMITTED,
         [evm ? "address_evm" : "address"]: {
-          bytes: Array.from(formatAddressCommittedInputs(documentAddress)),
+          bytes: Array.from(encodeAddressCommittedInputs(documentAddress)),
         },
       },
     } as ProofResult
