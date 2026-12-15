@@ -283,7 +283,7 @@ export type FacematchResult = {
 }
 
 /** What a request asks of the holder's address */
-export type AddressConfig = {
+type AddressConfig = {
   disclose?: boolean
 }
 
@@ -298,7 +298,7 @@ export type Query = {
 }
 
 /** What a proof reports about the holder's address */
-export type AddressResult = {
+type AddressResult = {
   disclose?: { result: string }
   verificationMethod: VerificationMethod
   /** Read from a document, or declared by the user (tier 3) */
