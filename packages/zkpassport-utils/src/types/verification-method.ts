@@ -114,16 +114,28 @@ export function expandAllowedVerificationMethods(
   return schemes.filter((scheme) => isVerificationMethodAllowed(scheme, allowed))
 }
 
-/** The policy as it travels in a request URL, e.g. "1,201" */
+/** An ID policy as it travels in a request URL, e.g. "1,201" */
 export function serializeAllowedVerificationMethods(
   allowed: readonly AllowedVerificationMethod[],
 ): string {
-  return allowed.map((entry) => parseAllowedVerificationMethod(entry)).join(",")
+  return allowed.map((entry) => parseAllowedIdVerificationMethod(entry)).join(",")
 }
 
 export function parseAllowedVerificationMethods(
   value: string | null | undefined,
 ): AllowedVerificationMethod[] | null {
   if (value == null || value === "") return null
-  return value.split(",").map((entry) => parseAllowedVerificationMethod(entry.trim()))
+  return value.split(",").map((entry) => parseAllowedIdVerificationMethod(entry.trim()))
+}
+
+// A self-declared method proves no ID, so an ID policy naming one could never be met
+function parseAllowedIdVerificationMethod(
+  value: bigint | string | number,
+): AllowedVerificationMethod {
+  const entry = parseAllowedVerificationMethod(value)
+  const tier = isTier(entry) ? entry : getTierForVerificationMethod(entry)
+  if (tier === VerificationTier.SELF_DECLARED) {
+    throw new Error(`A self-declared method proves no ID: ${value}`)
+  }
+  return entry
 }

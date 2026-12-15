@@ -151,13 +151,24 @@ describe("verification method", () => {
     expect(() => parseAllowedVerificationMethods("1,7")).toThrow(
       "Unknown verification tier or scheme",
     )
-    expect(parseAllowedVerificationMethods("3,301")).toEqual([
-      VerificationTier.SELF_DECLARED,
-      VerificationMethod.SELF_DECLARED_ANDROID,
-    ])
     expect(() => serializeAllowedVerificationMethods([4 as VerificationTier])).toThrow(
       "Unknown verification tier or scheme",
     )
+  })
+
+  test("an ID policy refuses self-declared entries, which prove no ID", () => {
+    for (const entry of [
+      VerificationTier.SELF_DECLARED,
+      VerificationMethod.SELF_DECLARED_IOS,
+      VerificationMethod.SELF_DECLARED_ANDROID,
+    ]) {
+      expect(() =>
+        serializeAllowedVerificationMethods([VerificationTier.GOVERNMENT_SIGNED, entry]),
+      ).toThrow("A self-declared method proves no ID")
+      expect(() => parseAllowedVerificationMethods(`1,${entry}`)).toThrow(
+        "A self-declared method proves no ID",
+      )
+    }
   })
 
   test("the method of a saved ID is what was recorded, else its chip", () => {
