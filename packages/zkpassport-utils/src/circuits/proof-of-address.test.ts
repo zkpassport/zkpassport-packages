@@ -37,14 +37,14 @@ const everything: AddressParameters = {
 
 describe("address committed inputs", () => {
   test("hold the core sub-record, then zeros to the fixed size", () => {
-    const bytes = formatAddressCommittedInputs(coreOnly)
+    const bytes = encodeAddressCommittedInputs(coreOnly)
     expect(bytes.length).toBe(ADDRESS_COMMITTED_INPUTS_LENGTH)
     expect(Array.from(bytes.subarray(0, 6))).toEqual([1, 0, 132, 0, 200, 1])
     expect(bytes.subarray(3 + 132).every((b) => b === 0)).toBe(true)
   })
 
   test("take 418 bytes with every sub-record", () => {
-    const bytes = formatAddressCommittedInputs(everything)
+    const bytes = encodeAddressCommittedInputs(everything)
     expect(Array.from(bytes.subarray(0, 3))).toEqual([1, 0, 132])
     expect(Array.from(bytes.subarray(135, 138))).toEqual([2, 1, 0])
     expect(Array.from(bytes.subarray(394, 397))).toEqual([3, 0, 21])
@@ -52,24 +52,24 @@ describe("address committed inputs", () => {
   })
 
   test("put each present sub-record right after the one before it", () => {
-    const full = formatAddressCommittedInputs(everything)
-    const undisclosed = formatAddressCommittedInputs({ ...everything, disclosed: undefined })
+    const full = encodeAddressCommittedInputs(everything)
+    const undisclosed = encodeAddressCommittedInputs({ ...everything, disclosed: undefined })
     expect(undisclosed.subarray(0, 135)).toEqual(full.subarray(0, 135))
     expect(undisclosed.subarray(135, 159)).toEqual(full.subarray(394, 418))
     expect(undisclosed.subarray(159).every((b) => b === 0)).toBe(true)
   })
 
   test("carry a reading exactly when the address is self-declared", () => {
-    expect(() => formatAddressCommittedInputs({ ...everything, location: undefined })).toThrow(
+    expect(() => encodeAddressCommittedInputs({ ...everything, location: undefined })).toThrow(
       "A self-declared address carries a location reading",
     )
     expect(() =>
-      formatAddressCommittedInputs({ ...coreOnly, location: everything.location }),
+      encodeAddressCommittedInputs({ ...coreOnly, location: everything.location }),
     ).toThrow("A self-declared address carries a location reading")
   })
 
   test("put the Aadhaar registry root first and leave a chip's anchors empty", () => {
-    const aadhaar = formatAddressCommittedInputs({
+    const aadhaar = encodeAddressCommittedInputs({
       ...coreOnly,
       verificationMethod: VerificationMethod.UIDAI_AADHAAR,
       anchors: { kind: "aadhaar", certificateRegistryRoot: 0xabn },
@@ -77,7 +77,7 @@ describe("address committed inputs", () => {
     expect(aadhaar[3 + 3 + 31]).toBe(0xab)
     expect(aadhaar.subarray(3 + 3 + 32, 3 + 132).every((b) => b === 0)).toBe(true)
 
-    const chip = formatAddressCommittedInputs({
+    const chip = encodeAddressCommittedInputs({
       ...coreOnly,
       verificationMethod: VerificationMethod.ICAO_CHIP,
       anchors: { kind: "chip" },
@@ -155,7 +155,7 @@ describe("address parameter commitment", () => {
 
   test("the EVM form is SHA-256 over type, length and the committed inputs", async () => {
     const expected = packBeBytesIntoField(
-      sha256(new Uint8Array([12, 0x01, 0xfd, ...formatAddressCommittedInputs(everything)])),
+      sha256(new Uint8Array([12, 0x01, 0xfd, ...encodeAddressCommittedInputs(everything)])),
       31,
     )
     expect(await getAddressEvmParameterCommitment(everything)).toBe(expected)
