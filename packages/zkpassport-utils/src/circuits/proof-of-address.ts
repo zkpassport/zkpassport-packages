@@ -25,7 +25,7 @@ export enum AddressHolderLink {
 }
 
 /** The roots a verifier checks an address proof's evidence against, by source */
-export type AddressAnchors =
+type AddressAnchors =
   | {
       kind: "attested"
       attestationRootKeyLeaf: bigint

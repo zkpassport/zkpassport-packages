@@ -10,15 +10,13 @@ import {
   OctetString,
 } from "@peculiar/asn1-schema"
 import { AlgorithmIdentifier } from "@peculiar/asn1-x509"
-import { DG1_INPUT_LENGTH, padDg1 } from "../circuits/dg1"
 import {
   ACCURACY_OFFSET,
   ADDRESS_LOCATION_LENGTH,
   LATITUDE_OFFSET,
   LONGITUDE_OFFSET,
   TIMESTAMP_OFFSET,
-  MAX_CANONICAL_ADDRESS_BYTES,
-  canonicalAddressBytes,
+  getAddressStatementBytes,
 } from "./layout"
 import { type CanonicalAddress } from "./types"
 import { VerificationTier } from "../types/verification-method"
@@ -49,43 +47,12 @@ export type AttestedDigest = {
 }
 
 /** The second document that supplied the address, by its portrait's digest */
-export type SecondDocumentMatch = {
+type SecondDocumentMatch = {
   portraitHash: AttestedDigest
 }
 
-/** The statement opens with the address length, 2 bytes */
-const ADDRESS_LENGTH_BYTES = 2
-
-/** The size of an encoded address statement */
-const ADDRESS_STATEMENT_LENGTH =
-  ADDRESS_LENGTH_BYTES + MAX_CANONICAL_ADDRESS_BYTES + DG1_INPUT_LENGTH + ADDRESS_LOCATION_LENGTH
-
 /** The size of the largest address client data */
 export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
-
-/** Encode an address statement */
-export function getAddressStatementBytes(statement: AddressStatement): Uint8Array {
-  const address = canonicalAddressBytes(statement.address)
-  const bytes = new Uint8Array(ADDRESS_STATEMENT_LENGTH)
-  const view = new DataView(bytes.buffer)
-
-  view.setUint16(0, address.length)
-  bytes.set(address, ADDRESS_LENGTH_BYTES)
-  let offset = ADDRESS_LENGTH_BYTES + MAX_CANONICAL_ADDRESS_BYTES
-
-  bytes.set(padDg1(statement.identityDg1), offset)
-  offset += DG1_INPUT_LENGTH
-
-  if (statement.tier === VerificationTier.SELF_DECLARED) {
-    bytes.set(getAddressLocationBytes(statement.location), offset)
-  }
-  return bytes
-}
-
-/** Hash an address statement with SHA-256 */
-export function getAddressStatementDigest(statement: AddressStatement): Uint8Array {
-  return sha256(getAddressStatementBytes(statement))
-}
 
 /** Encode a location reading, or zeros when there is none */
 export function getAddressLocationBytes(location?: AddressLocation): Uint8Array {
@@ -116,7 +83,7 @@ export function encodeAddressClientData(params: {
 
   const attestation = new AddressAttestation({
     tier: params.statement.tier,
-    addressDigest: new OctetString(getAddressStatementDigest(params.statement)),
+    addressDigest: new OctetString(sha256(getAddressStatementBytes(params.statement))),
     identityDg2Hash: toDigestInfo(params.identityDg2Hash),
     secondDocument: params.secondDocument
       ? new SecondDocumentMatchAsn({
