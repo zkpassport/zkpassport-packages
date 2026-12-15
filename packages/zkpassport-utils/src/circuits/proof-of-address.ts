@@ -17,10 +17,7 @@ import {
 } from "../types/verification-method"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
-/**
- * The sub-records of an address proof's committed inputs. Each is a tag, a 2-byte length and its
- * value; all but the core are present only when the request asks for them.
- */
+/** Tags of the sub-records in an address proof's committed inputs */
 export enum AddressRecord {
   ADDRESS_CORE = 1,
   ADDRESS_DISCLOSE = 2,
@@ -35,11 +32,7 @@ export enum AddressHolderLink {
   FACE_MATCH = 2,
 }
 
-/**
- * What a verifier checks the address evidence against, by family: the device attestation's
- * anchors, as a face match commits them; the certificate registry root an Aadhaar QR's key is
- * in; nothing for a chip, whose data the identity proof already verified.
- */
+/** The roots a verifier checks an address proof's evidence against, by source */
 export type AddressAnchors =
   | {
       kind: "attested"
@@ -52,6 +45,7 @@ export type AddressAnchors =
   | { kind: "aadhaar"; certificateRegistryRoot: bigint }
   | { kind: "chip" }
 
+/** What an address proof's committed inputs encode */
 export type AddressParameters = {
   verificationMethod: VerificationMethod
   holderLink: AddressHolderLink
@@ -61,13 +55,10 @@ export type AddressParameters = {
   location?: AddressLocation
 }
 
-/**
- * The committed inputs' fixed size, the same as bind's. The three sub-records take at most 418
- * bytes. The rest is room for later ones.
- */
+/** The fixed size of an address proof's committed inputs */
 export const ADDRESS_COMMITTED_INPUTS_LENGTH = 509
 
-/** An address proof's committed inputs: its sub-records, then zeros to the fixed size */
+/** Encode an address proof's committed inputs */
 export function formatAddressCommittedInputs(params: AddressParameters): Uint8Array {
   const records: Uint8Array[] = [record(AddressRecord.ADDRESS_CORE, coreBytes(params))]
   if (params.disclosed) {
@@ -93,11 +84,7 @@ export function formatAddressCommittedInputs(params: AddressParameters): Uint8Ar
   return bytes
 }
 
-/**
- * The sub-records of committed inputs, by tag. Refuses an unknown tag, a repeated tag, a missing
- * core or anything but zeros after the last record, so a proof carrying a sub-record this version
- * does not know fails rather than being read without it.
- */
+/** Read an address proof's committed inputs by sub-record tag. Throws if they are malformed */
 export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecord, Uint8Array> {
   if (bytes.length !== ADDRESS_COMMITTED_INPUTS_LENGTH) {
     throw new Error(
@@ -157,7 +144,7 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   }
 }
 
-/** The parameter commitment of an address proof: Poseidon2 over the committed inputs, packed */
+/** Compute an address proof's parameter commitment for off-chain verification */
 export async function getAddressParameterCommitment(params: AddressParameters): Promise<bigint> {
   return poseidon2HashAsync([
     BigInt(ProofType.ADDRESS),
@@ -166,7 +153,7 @@ export async function getAddressParameterCommitment(params: AddressParameters): 
   ])
 }
 
-/** The EVM form of {@link getAddressParameterCommitment}: SHA-256 over type, length and inputs */
+/** Compute an address proof's parameter commitment for on-chain verification */
 export async function getAddressEvmParameterCommitment(params: AddressParameters): Promise<bigint> {
   const hash = sha256(
     new Uint8Array([
