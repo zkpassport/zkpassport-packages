@@ -109,6 +109,31 @@ describe("decoding address committed inputs", () => {
     expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(chip))).toEqual(chip)
   })
 
+  test("refuses an unknown or repeated tag, a wrong length, trailing bytes and a missing core", () => {
+    const valid = formatAddressCommittedInputs(coreOnly)
+    const after = 3 + 132
+    const withByte = (offset: number, value: number) => {
+      const bytes = valid.slice()
+      bytes[offset] = value
+      return bytes
+    }
+
+    const unknown = withByte(after, 4)
+    unknown.set([0, 1, 9], after + 1)
+    expect(() => decodeAddressCommittedInputs(unknown)).toThrow("Unknown or repeated")
+
+    const repeated = valid.slice()
+    repeated.set(valid.subarray(0, after), after)
+    expect(() => decodeAddressCommittedInputs(repeated)).toThrow("Unknown or repeated")
+
+    expect(() => decodeAddressCommittedInputs(withByte(2, 133))).toThrow("has length 133")
+    expect(() => decodeAddressCommittedInputs(withByte(508, 1))).toThrow("after the last")
+
+    const noCore = new Uint8Array(ADDRESS_COMMITTED_INPUTS_LENGTH)
+    expect(() => decodeAddressCommittedInputs(noCore)).toThrow("no core")
+    expect(() => decodeAddressCommittedInputs(valid.subarray(0, 508))).toThrow("not 509")
+  })
+
   test("refuses an unknown method or holder link", () => {
     const bytes = formatAddressCommittedInputs(coreOnly)
     const unknownMethod = bytes.slice()

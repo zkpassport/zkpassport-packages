@@ -77,46 +77,9 @@ export function formatAddressCommittedInputs(params: AddressParameters): Uint8Ar
   return bytes
 }
 
-/** Read an address proof's committed inputs by sub-record tag. Throws if they are malformed */
-export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecord, Uint8Array> {
-  if (bytes.length !== ADDRESS_COMMITTED_INPUTS_LENGTH) {
-    throw new Error(
-      `Address committed inputs are ${bytes.length} bytes, not ${ADDRESS_COMMITTED_INPUTS_LENGTH}`,
-    )
-  }
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const records = new Map<AddressRecord, Uint8Array>()
-  let offset = 0
-  while (offset < bytes.length && bytes[offset] !== 0) {
-    const tag = bytes[offset]
-    if (!(tag in AddressRecord) || records.has(tag)) {
-      throw new Error(`Unknown or repeated address sub-record: ${tag}`)
-    }
-    const start = offset + RECORD_HEADER_BYTES
-    const length = view.getUint16(offset + RECORD_TAG_BYTES)
-    if (length !== RECORD_LENGTHS[tag as AddressRecord] || start + length > bytes.length) {
-      throw new Error(`Address sub-record ${tag} has length ${length}`)
-    }
-    records.set(tag, bytes.slice(start, start + length))
-    offset = start + length
-  }
-  if (bytes.subarray(offset).some((b) => b !== 0)) {
-    throw new Error("Address committed inputs have bytes after the last sub-record")
-  }
-  if (!records.has(AddressRecord.ADDRESS_CORE)) {
-    throw new Error("Address committed inputs have no core sub-record")
-  }
-  return records
-}
-
-/**
- * The parameters that committed inputs encode, the inverse of {@link formatAddressCommittedInputs}.
- * The method decides how the core's anchors read. A verifier recomputes the commitment from what
- * this returns, so bytes that encode the same parameters differently fail that check.
- */
+/** Decode an address proof's committed inputs. Throws if they are malformed */
 export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParameters {
-  const records = parseAddressCommittedInputs(bytes)
+  const records = parseRecords(bytes)
   const core = records.get(AddressRecord.ADDRESS_CORE)!
   const verificationMethod = parseVerificationMethod(
     new DataView(core.buffer, core.byteOffset).getUint16(0),
@@ -202,6 +165,38 @@ function record(tag: AddressRecord, value: Uint8Array): Uint8Array {
   header[0] = tag
   new DataView(header.buffer).setUint16(RECORD_TAG_BYTES, value.length)
   return new Uint8Array([...header, ...value])
+}
+
+function parseRecords(bytes: Uint8Array): Map<AddressRecord, Uint8Array> {
+  if (bytes.length !== ADDRESS_COMMITTED_INPUTS_LENGTH) {
+    throw new Error(
+      `Address committed inputs are ${bytes.length} bytes, not ${ADDRESS_COMMITTED_INPUTS_LENGTH}`,
+    )
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const records = new Map<AddressRecord, Uint8Array>()
+  let offset = 0
+  while (offset < bytes.length && bytes[offset] !== 0) {
+    const tag = bytes[offset]
+    if (!(tag in AddressRecord) || records.has(tag)) {
+      throw new Error(`Unknown or repeated address sub-record: ${tag}`)
+    }
+    const start = offset + RECORD_HEADER_BYTES
+    const length = view.getUint16(offset + RECORD_TAG_BYTES)
+    if (length !== RECORD_LENGTHS[tag as AddressRecord] || start + length > bytes.length) {
+      throw new Error(`Address sub-record ${tag} has length ${length}`)
+    }
+    records.set(tag, bytes.slice(start, start + length))
+    offset = start + length
+  }
+  if (bytes.subarray(offset).some((b) => b !== 0)) {
+    throw new Error("Address committed inputs have bytes after the last sub-record")
+  }
+  if (!records.has(AddressRecord.ADDRESS_CORE)) {
+    throw new Error("Address committed inputs have no core sub-record")
+  }
+  return records
 }
 
 function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameters): Uint8Array {
