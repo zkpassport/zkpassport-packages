@@ -8,7 +8,7 @@ import {
   AddressHolderLink,
   type AddressParameters,
   decodeAddressCommittedInputs,
-  formatAddressCommittedInputs,
+  encodeAddressCommittedInputs,
   getAddressEvmParameterCommitment,
   getAddressParameterCommitment,
   ProofType,
@@ -88,10 +88,10 @@ describe("address committed inputs", () => {
 
 describe("decoding address committed inputs", () => {
   test("gives back the parameters they were formatted from", () => {
-    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(everything))).toEqual(
+    expect(decodeAddressCommittedInputs(encodeAddressCommittedInputs(everything))).toEqual(
       everything,
     )
-    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(coreOnly))).toEqual(coreOnly)
+    expect(decodeAddressCommittedInputs(encodeAddressCommittedInputs(coreOnly))).toEqual(coreOnly)
   })
 
   test("reads the anchors as the method's family has them", () => {
@@ -105,12 +105,12 @@ describe("decoding address committed inputs", () => {
       verificationMethod: VerificationMethod.ICAO_CHIP,
       anchors: { kind: "chip" },
     }
-    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(aadhaar))).toEqual(aadhaar)
-    expect(decodeAddressCommittedInputs(formatAddressCommittedInputs(chip))).toEqual(chip)
+    expect(decodeAddressCommittedInputs(encodeAddressCommittedInputs(aadhaar))).toEqual(aadhaar)
+    expect(decodeAddressCommittedInputs(encodeAddressCommittedInputs(chip))).toEqual(chip)
   })
 
   test("refuses an unknown or repeated tag, a wrong length, trailing bytes and a missing core", () => {
-    const valid = formatAddressCommittedInputs(coreOnly)
+    const valid = encodeAddressCommittedInputs(coreOnly)
     const after = 3 + 132
     const withByte = (offset: number, value: number) => {
       const bytes = valid.slice()
@@ -135,7 +135,7 @@ describe("decoding address committed inputs", () => {
   })
 
   test("refuses an unknown method or holder link", () => {
-    const bytes = formatAddressCommittedInputs(coreOnly)
+    const bytes = encodeAddressCommittedInputs(coreOnly)
     const unknownMethod = bytes.slice()
     unknownMethod[4] = 99
     expect(() => decodeAddressCommittedInputs(unknownMethod)).toThrow("Unknown verification method")

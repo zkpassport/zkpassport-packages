@@ -372,7 +372,7 @@ export type SanctionsCommittedInputs = {
   isStrict: boolean
 }
 
-/** An address proof's committed inputs, the bytes of formatAddressCommittedInputs */
+/** An address proof's committed inputs, the bytes of encodeAddressCommittedInputs */
 export type AddressCommittedInputs = {
   bytes: number[]
 }
