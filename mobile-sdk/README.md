@@ -98,6 +98,10 @@ const { verified, uniqueIdentifier } = await zkPassport.verify({
 })
 ```
 
+A plain Node ES module cannot `import` this package yet
+([#522](https://github.com/zkpassport/zkpassport-packages/issues/522)). There, load it with
+`createRequire(import.meta.url)("@zkpassport/sdk")`, from `node:module`.
+
 ## What the app needs
 
 **iOS** (iOS 16.4 or newer)
