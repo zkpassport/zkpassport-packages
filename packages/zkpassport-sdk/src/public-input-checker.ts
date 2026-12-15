@@ -2312,12 +2312,12 @@ export class PublicInputChecker {
         ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
         : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
       const committed = {
-        rootKeyLeaf: toHex(anchors.rootKeyLeaf, true),
+        rootKeyLeaf: toHex(anchors.attestationRootKeyLeaf, true),
         // Any value but production's fails the production check
         environment:
           anchors.environment === 1n ? ("production" as const) : ("development" as const),
         appIdHash: toHex(anchors.appIdHash, true),
-        revocationRoot: toHex(anchors.revocationRoot, true),
+        revocationRoot: toHex(anchors.androidAttestationRevocationRoot, true),
       }
       if (!rootKeys.includes(committed.rootKeyLeaf)) {
         fail(
@@ -2328,11 +2328,11 @@ export class PublicInputChecker {
         )
       }
       const integrityAnchor = android ? GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH : 0n
-      if (anchors.integrityAnchor !== integrityAnchor) {
+      if (anchors.androidPlayIntegrityAnchor !== integrityAnchor) {
         fail(
           "eq",
           toHex(integrityAnchor, true),
-          toHex(anchors.integrityAnchor, true),
+          toHex(anchors.androidPlayIntegrityAnchor, true),
           "Invalid address attestation integrity key",
         )
       }
