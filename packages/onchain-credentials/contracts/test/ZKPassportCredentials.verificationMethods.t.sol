@@ -108,7 +108,7 @@ contract ZKPassportCredentialsVerificationMethodsTest is ZKPassportCredentialsTe
     }
 
     function testUnknownSchemesAreRefusedAtCreation() public {
-        uint256[4] memory bad = [uint256(0), 3, 202, 999];
+        uint256[6] memory bad = [uint256(0), 3, 202, 300, 301, 999];
         for (uint256 i = 0; i < bad.length; i++) {
             vm.expectRevert(PolicyEvaluatorV3.PolicyEvaluator__InvalidVerificationMethods.selector);
             evaluator.validateRequirements(_requirements(_schemes(bad[i]), 0));

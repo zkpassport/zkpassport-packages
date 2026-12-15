@@ -22,6 +22,7 @@ import {
   VerificationMethod,
   VerificationTier,
   serializeAllowedVerificationMethods,
+  parseAllowedVerificationMethod,
   isCircuitVersion,
   isAddressVerificationMethodAllowed,
   isVerificationMethodAllowed,
@@ -868,9 +869,7 @@ export class ZKPassport {
     }
     // Rejects unknown entries now rather than in the app
     if (allowedVerificationMethods) serializeAllowedVerificationMethods(allowedVerificationMethods)
-    if (allowedAddressVerificationMethods) {
-      serializeAllowedVerificationMethods(allowedAddressVerificationMethods)
-    }
+    allowedAddressVerificationMethods?.forEach((entry) => parseAllowedVerificationMethod(entry))
 
     if (oprfKeyId && uniqueIdentifierType === NullifierType.NONE) {
       throw new Error(
