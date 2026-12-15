@@ -94,7 +94,7 @@ const selfDeclaredResult: QueryResult = {
 
 async function proofs(
   address: AddressParameters | undefined,
-  committed: number[] | undefined = address && Array.from(formatAddressCommittedInputs(address)),
+  committed: number[] | undefined = address && Array.from(encodeAddressCommittedInputs(address)),
   name = "address_attested_ios",
 ): Promise<ProofResult[]> {
   const comm = BigInt("0x" + ATTESTED_PUBLIC_INPUTS.slice(0, 64))
