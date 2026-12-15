@@ -11,7 +11,7 @@ import {
 } from "."
 import { VerificationTier } from "../types/verification-method"
 
-const address = encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" })
+const address = encodeAddress({ source: "printed", address: "51147 KÖLN\nHEIDESTRASSE 17" })
 const identityDg1 = new Uint8Array(93).fill(0x3c)
 const document: AddressStatement = { tier: VerificationTier.DEVICE_ATTESTED, address, identityDg1 }
 const reading = { latitude: 50.93, longitude: 6.96, accuracyMeters: 3000, timestamp: 1796206947 }
