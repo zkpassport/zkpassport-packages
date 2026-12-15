@@ -117,12 +117,24 @@ const { verified, uniqueIdentifier } = await zkPassport.verify({
 
 Test on a real phone: reading a chip needs NFC.
 
-## Limits
+## Known to fail in this version
 
-- Other apps get proofs from IDs with a chip. Face match, IDs without a chip and salted ids work only in the
-  ZKPassport app for now.
-- iOS apps download Regula's packages (about 110 MB) even without the camera read, because the Swift package lists
-  them.
+What works today in your app: proofs from passports and ID cards with a chip. Our services accept a face match only
+from the ZKPassport app for now, so these fail:
+
+- **Face match**: on Android the check stops with an error before the proof. On iOS the proof is made, but `verify()`
+  refuses it.
+- **IDs without a chip, Aadhaar and salted unique ids** (`uniqueIdentifierType: "salted"`): they always need a face
+  match, so they fail too.
+
+Other limits:
+
+- **Android phones and emulators that are not 64-bit ARM**: the SDK has no library for them and fails at its first
+  call.
+- **Aztec contracts**: turning a `"compressed"` proof into a contract's inputs (`getAztecVerifierParameters`) needs
+  `@zkpassport/sdk` `0.23.0-beta.4`. The latest version on npm does not have it yet.
+- **App size on iOS**: apps download Regula's packages (about 110 MB) even without the camera read, because the Swift
+  package lists them.
 
 ## Privacy
 
