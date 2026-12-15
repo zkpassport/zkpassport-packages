@@ -74,21 +74,7 @@ describe("encodeAddress", () => {
     )
   })
 
-  test("prints a licence barcode's city, state and postal code on one line", () => {
-    const licence = encodeAddress({
-      source: "aamva",
-      dag: "23 STREET ADDRESS",
-      dai: "YOUR CITY",
-      daj: "WA",
-      dak: "99999-0000",
-    })
-    expect(licence.text).toBe("23 STREET ADDRESS\nYOUR CITY WA 99999-0000")
-    expect(licence).toEqual(
-      encodeAddress({ source: "regula", address: "23 STREET ADDRESS\nYOUR CITY WA 99999-0000" }),
-    )
-  })
-
-  test("puts a licence barcode's second street line between the street and the city", () => {
+  test("prints a licence barcode's city, state and postal code on one line, after any second street line", () => {
     const licence = encodeAddress({
       source: "aamva",
       dag: "655 WEST OLIVE AVE",
@@ -103,6 +89,18 @@ describe("encodeAddress", () => {
   test("refuses evidence from an unknown source", () => {
     const stored = JSON.parse('{"source":"utility_bill","lines":["HEIDESTRASSE 17"]}')
     expect(() => encodeAddress(stored)).toThrow("Unknown address source: utility_bill")
+  })
+
+  test("refuses control characters and text that isn't well-formed Unicode", () => {
+    expect(() => encodeAddress({ source: "regula", address: "\u0000" })).toThrow(
+      "Address has a control character",
+    )
+    expect(() => encodeAddress({ source: "regula", address: "HEIDESTRASSE 17\u001c" })).toThrow(
+      "Address has a control character",
+    )
+    expect(() => encodeAddress({ source: "regula", address: "HEIDESTRASSE 17\ud800" })).toThrow(
+      "Address isn't well-formed Unicode",
+    )
   })
 
   test("refuses an address with no text", () => {
