@@ -1,9 +1,6 @@
 import type { VerificationMethod } from "../types/verification-method"
 
-/**
- * The address fields read from a document, before encoding. `regula` is the `Address` field of a
- * Regula document read; `aamva` is the address elements of a US or Canadian licence barcode.
- */
+/** A document's address as read: Regula's `Address` field or a licence barcode's address elements */
 export type AddressEvidence =
   | { source: "regula"; address: string }
   | { source: "aamva"; dag: string; dah?: string; dai: string; daj: string; dak: string }
@@ -23,6 +20,7 @@ export type DocumentAddress = {
   capturedAt: number
 }
 
+/** The canonical address format's version, the first byte a proof commits to */
 export const CANONICAL_ADDRESS_VERSION = 1
 
 /** The circuit's address buffer: the version byte and the UTF-8 text */
