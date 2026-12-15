@@ -52,7 +52,7 @@ export type AddressParameters = {
 export const ADDRESS_COMMITTED_INPUTS_LENGTH = 509
 
 /** Encode an address proof's committed inputs */
-export function formatAddressCommittedInputs(params: AddressParameters): Uint8Array {
+export function encodeAddressCommittedInputs(params: AddressParameters): Uint8Array {
   const records: Uint8Array[] = [record(AddressRecord.ADDRESS_CORE, coreBytes(params))]
   if (params.disclosed) {
     const address = new Uint8Array(MAX_CANONICAL_ADDRESS_BYTES)
@@ -105,7 +105,7 @@ export async function getAddressParameterCommitment(params: AddressParameters): 
   return poseidon2HashAsync([
     BigInt(ProofType.ADDRESS),
     BigInt(ProofTypeLength[ProofType.ADDRESS].standard),
-    ...packBeBytesIntoFields(formatAddressCommittedInputs(params), 31).map((x) => BigInt(x)),
+    ...packBeBytesIntoFields(encodeAddressCommittedInputs(params), 31).map((x) => BigInt(x)),
   ])
 }
 
@@ -115,7 +115,7 @@ export async function getAddressEvmParameterCommitment(params: AddressParameters
     new Uint8Array([
       ProofType.ADDRESS,
       ...numberToBytesBE(ProofTypeLength[ProofType.ADDRESS].evm, 2),
-      ...formatAddressCommittedInputs(params),
+      ...encodeAddressCommittedInputs(params),
     ]),
   )
   return packBeBytesIntoField(hash, 31)
