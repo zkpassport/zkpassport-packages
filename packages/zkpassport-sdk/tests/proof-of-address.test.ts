@@ -51,11 +51,11 @@ const body = "ab".repeat(32 * 20)
 
 const iosAnchors = {
   kind: "attested" as const,
-  rootKeyLeaf: BigInt(APPLE_APP_ATTEST_ROOT_KEY_HASH),
+  attestationRootKeyLeaf: BigInt(APPLE_APP_ATTEST_ROOT_KEY_HASH),
   environment: 1n,
   appIdHash: BigInt(ZKPASSPORT_IOS_APP_ID_HASH),
-  integrityAnchor: 0n,
-  revocationRoot: 0n,
+  androidPlayIntegrityAnchor: 0n,
+  androidAttestationRevocationRoot: 0n,
 }
 
 const documentAddress: AddressParameters = {
@@ -213,9 +213,9 @@ describe("an address proof", () => {
 
   test("refuses an attestation from another platform's root, another key or outside production", async () => {
     const variants: AddressParameters["anchors"][] = [
-      { ...iosAnchors, rootKeyLeaf: BigInt(GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH) },
+      { ...iosAnchors, attestationRootKeyLeaf: BigInt(GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH) },
       { ...iosAnchors, appIdHash: BigInt(ZKPASSPORT_ANDROID_APP_ID_HASH) + 1n },
-      { ...iosAnchors, integrityAnchor: GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH },
+      { ...iosAnchors, androidPlayIntegrityAnchor: GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH },
       { ...iosAnchors, environment: 0n },
     ]
     for (const anchors of variants) {
