@@ -104,6 +104,7 @@ export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecor
     )
   }
 
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const records = new Map<AddressRecord, Uint8Array>()
   let offset = 0
   while (offset < bytes.length && bytes[offset] !== 0) {
@@ -111,12 +112,13 @@ export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecor
     if (!(tag in AddressRecord) || records.has(tag)) {
       throw new Error(`Unknown or repeated address sub-record: ${tag}`)
     }
-    const length = (bytes[offset + 1] << 8) | bytes[offset + 2]
-    if (length !== RECORD_LENGTHS[tag as AddressRecord] || offset + 3 + length > bytes.length) {
+    const start = offset + RECORD_HEADER_BYTES
+    const length = view.getUint16(offset + RECORD_TAG_BYTES)
+    if (length !== RECORD_LENGTHS[tag as AddressRecord] || start + length > bytes.length) {
       throw new Error(`Address sub-record ${tag} has length ${length}`)
     }
-    records.set(tag, bytes.slice(offset + 3, offset + 3 + length))
-    offset += 3 + length
+    records.set(tag, bytes.slice(start, start + length))
+    offset = start + length
   }
   if (bytes.subarray(offset).some((b) => b !== 0)) {
     throw new Error("Address committed inputs have bytes after the last sub-record")
@@ -135,7 +137,9 @@ export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecor
 export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParameters {
   const records = parseAddressCommittedInputs(bytes)
   const core = records.get(AddressRecord.ADDRESS_CORE)!
-  const verificationMethod = parseVerificationMethod((core[0] << 8) | core[1])
+  const verificationMethod = parseVerificationMethod(
+    new DataView(core.buffer, core.byteOffset).getUint16(0),
+  )
   const holderLink = core[2]
   if (!(holderLink in AddressHolderLink)) {
     throw new Error(`Unknown address holder link: ${holderLink}`)
@@ -173,6 +177,10 @@ export async function getAddressEvmParameterCommitment(params: AddressParameters
   return packBeBytesIntoField(hash, 31)
 }
 
+// A sub-record opens with a 1-byte tag, then its value's length in 2 bytes, big-endian
+const RECORD_TAG_BYTES = 1
+const RECORD_HEADER_BYTES = RECORD_TAG_BYTES + 2
+
 const CORE_LENGTH = 2 + 1 + 32 + 1 + 32 + 32 + 32
 
 const RECORD_LENGTHS: Record<AddressRecord, number> = {
@@ -187,7 +195,10 @@ function record(tag: AddressRecord, value: Uint8Array): Uint8Array {
       `Address sub-record ${tag} is ${value.length} bytes, not ${RECORD_LENGTHS[tag]}`,
     )
   }
-  return new Uint8Array([tag, ...numberToBytesBE(value.length, 2), ...value])
+  const header = new Uint8Array(RECORD_HEADER_BYTES)
+  header[0] = tag
+  new DataView(header.buffer).setUint16(RECORD_TAG_BYTES, value.length)
+  return new Uint8Array([...header, ...value])
 }
 
 // Method (2), holder link (1), then five anchors in face match's order and sizes: root key leaf
