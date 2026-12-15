@@ -1,7 +1,5 @@
-import type { Alpha3Code } from "i18n-iso-countries"
 import {
   BoundData,
-  CountryName,
   IDCredential,
   IDCredentialValue,
   NumericalIDCredential,
