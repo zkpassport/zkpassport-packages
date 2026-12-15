@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { sha256 } from "@noble/hashes/sha2.js"
 import {
   ADDRESS_CLIENT_DATA_MAX_LEN,
-  ADDRESS_STATEMENT_LENGTH,
   type AddressStatement,
   decodeAddressClientData,
   encodeAddress,
@@ -28,8 +27,7 @@ const sha256Digest = { algorithm: "sha256" as const, digest: new Uint8Array(32).
 describe("address statement", () => {
   test("lays out length, padded address, padded DG1 and reading", () => {
     const bytes = getAddressStatementBytes(document)
-    expect(bytes.length).toBe(ADDRESS_STATEMENT_LENGTH)
-    expect(ADDRESS_STATEMENT_LENGTH).toBe(374)
+    expect(bytes.length).toBe(374)
     expect(Array.from(bytes.subarray(0, 4))).toEqual([0, 28, 1, 0x35])
     expect(bytes.subarray(30, 258).every((b) => b === 0)).toBe(true)
     expect(bytes.subarray(258, 351).every((b) => b === 0x3c)).toBe(true)
