@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { AddressHolderLink, ProofType, VerificationMethod } from "../src"
 import {
   type AddressParameters,
-  formatAddressCommittedInputs,
+  encodeAddressCommittedInputs,
 } from "../src/circuits/proof-of-address"
 import { encodeAddress } from "../src/proof-of-address"
 
@@ -79,7 +79,7 @@ const fixtures: Record<string, AddressParameters> = {
 const dir = join(import.meta.dir, "../../registry-contracts/test/fixtures/address")
 mkdirSync(dir, { recursive: true })
 for (const [file, params] of Object.entries(fixtures)) {
-  const inputs = formatAddressCommittedInputs(params)
+  const inputs = encodeAddressCommittedInputs(params)
   const entry = new Uint8Array([
     ProofType.ADDRESS,
     inputs.length >> 8,
