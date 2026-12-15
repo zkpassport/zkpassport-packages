@@ -60,10 +60,10 @@ import { BBVerifier } from "./bb-verifier"
 import { verifyWithVerifierApi } from "./verifier-api"
 import { DASHBOARD_API_BASE_URL, DEFAULT_VALIDITY, VERSION } from "./constants"
 import { ZKPassportVerifyError } from "./errors"
-import { parsePolicyId, type ParsedPolicyId } from "./policy-id"
+import { parsePolicyId } from "./policy-id"
+import { fromWireBind } from "./public-query"
 import {
   toLegacyVerifyArguments,
-  toPublicBind,
   toPublicResult,
   type LegacyVerifyArguments,
   type VerifyRequest,
@@ -213,14 +213,9 @@ export type { KeyPair } from "@obsidion/bridge"
 export { VERSION } from "./constants"
 export { ZKPassportVerifyError, type ZKPassportVerifyErrorKind } from "./errors"
 export { parsePolicyId, type ParsedPolicyId } from "./policy-id"
-export { fromWireBind, toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
+export { toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
 export {
-  PROOF_SYSTEM,
   UNIQUE_IDENTIFIER_TYPES,
-  toLegacyVerifyArguments,
-  toPublicBind,
-  toPublicResult,
-  type LegacyVerifyArguments,
   type ProofEnvelope,
   type PublicQueryResult,
   type ServiceConfig,
@@ -996,25 +991,16 @@ export class ZKPassport {
     allowedVerificationMethods?: AllowedVerificationMethod[]
   }): Promise<VerificationResult>
   /**
-   * @notice Verify a proof envelope against the query, or the dashboard policy, it was requested with.
-   * Takes the request's own shape and throws instead of returning a `verified` flag.
-   * @param proof The envelope the client produced, passed on as received.
-   * @param query The query the request was made with. Give this or `policyId`, not both.
-   * @param policyId The dashboard policy the request was made with. On-chain policies are not supported here yet.
-   * @param service The service settings of the request. `domain` defaults to the constructor's and
-   * `scope` to the policy id, if any.
-   * @param overrides Verification settings such as the RPC URL, see {@link VerificationConfig}.
-   * @returns The unique identifier (absent when none was requested), the proven result keyed like
-   * the query, and the data the proof is bound to. The bound data is not checked against anything:
-   * compare it with the account or nonce you expected.
-   * @throws A {@link ZKPassportVerifyError}, with `kind: "not-verified"` and `queryResultErrors`
-   * when the proofs do not satisfy the request.
+   * @notice Verify a proof envelope against the query or dashboard policy it was requested with.
+   * Throws a {@link ZKPassportVerifyError} instead of returning a `verified` flag.
+   * @returns The unique identifier (if one was requested), the result keyed like the query, and
+   * the data the proof is bound to, which is not checked against anything.
    */
   public async verify(args: VerifyRequest): Promise<VerifyResponse>
   public async verify(
     args: LegacyVerifyArguments | VerifyRequest,
   ): Promise<VerificationResult | VerifyResponse> {
-    if (args && "proof" in args) return this.verifyRequest(args)
+    if ("proof" in args) return this.verifyRequest(args)
     const {
       proofs,
       queryResult,
@@ -1087,67 +1073,39 @@ export class ZKPassport {
   }
 
   private async verifyRequest(request: VerifyRequest): Promise<VerifyResponse> {
-    if (request.query && request.policyId) {
-      throw new ZKPassportVerifyError(
-        "invalid-request",
-        "A policyId carries its own query; remove the query option or drop the policyId.",
-      )
+    if (!request.query === !request.policyId) {
+      throw new ZKPassportVerifyError("invalid-request", "Pass either a query or a policyId.")
     }
     const domain = request.service?.domain
     const verifier =
-      domain === undefined || normalizeHostname(domain) === this.domain
-        ? this
-        : new ZKPassport(domain)
-    const policy =
-      request.policyId === undefined
-        ? undefined
-        : await verifier.resolveDashboardPolicy(request.policyId)
+      !domain || normalizeHostname(domain) === this.domain ? this : new ZKPassport(domain)
+    let policy: Policy | undefined
+    if (request.policyId) {
+      const parsed = parsePolicyId(request.policyId)
+      if (parsed.kind === "onchain") {
+        throw new ZKPassportVerifyError(
+          "unsupported",
+          `Policy "${request.policyId}" is on-chain, which verify() does not support here yet.`,
+        )
+      }
+      const config = await verifier.getDashboardConfig()
+      if (!config) throw new Error(`No dashboard project found for domain '${verifier.domain}'.`)
+      policy = verifier.findPolicy(config, parsed.id)
+    }
     const legacyArguments = toLegacyVerifyArguments(request, policy)
-
-    const verification = await verifier.verify(legacyArguments)
-    if (!verification.verified) {
+    const { verified, uniqueIdentifier, queryResultErrors } = await verifier.verify(legacyArguments)
+    if (!verified) {
       throw new ZKPassportVerifyError(
         "not-verified",
         "The proofs do not satisfy the request.",
-        verification.queryResultErrors,
+        queryResultErrors,
       )
     }
-    const response: VerifyResponse = { result: toPublicResult(legacyArguments.queryResult) }
-    if (verification.uniqueIdentifier !== undefined) {
-      response.uniqueIdentifier = verification.uniqueIdentifier
-    }
-    const bind = toPublicBind(legacyArguments.queryResult)
-    if (bind) response.bind = bind
-    return response
-  }
-
-  private async resolveDashboardPolicy(policyId: string): Promise<Policy> {
-    if (typeof policyId !== "string" || policyId.length === 0) {
-      throw new ZKPassportVerifyError("invalid-request", "policyId must be a non-empty string.")
-    }
-    let parsed: ParsedPolicyId
-    try {
-      parsed = parsePolicyId(policyId)
-    } catch (e) {
-      throw new ZKPassportVerifyError("invalid-request", (e as Error).message)
-    }
-    if (parsed.kind === "onchain") {
-      throw new ZKPassportVerifyError(
-        "unsupported",
-        `Policy "${policyId}" lives on-chain, and verify() does not support on-chain policies ` +
-          "here yet. Use a dashboard policy or a query.",
-      )
-    }
-    try {
-      const config = await this.getDashboardConfig()
-      if (!config) {
-        throw new Error(
-          `Policy '${parsed.id}' cannot be resolved: no dashboard project is registered for domain '${this.domain}'.`,
-        )
-      }
-      return this.findPolicy(config, parsed.id)
-    } catch (e) {
-      throw new ZKPassportVerifyError("policy-unavailable", (e as Error).message)
+    const { bind, ...queryResult } = legacyArguments.queryResult
+    return {
+      ...(uniqueIdentifier !== undefined && { uniqueIdentifier }),
+      result: toPublicResult(queryResult),
+      ...(bind && { bind: fromWireBind(bind) }),
     }
   }
 
