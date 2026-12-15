@@ -95,7 +95,7 @@ export function createMockCameraReadId({
     originalPhoto: Buffer.from(portrait).toString("base64"),
     verificationMethod: DEVICES[platform].attestedMethod,
     address: {
-      address: encodeAddress({ source: "regula", address }),
+      address: encodeAddress({ source: "printed", address }),
       verificationMethod: DEVICES[platform].attestedMethod,
       capturedAt: Math.floor(Date.now() / 1000),
     },
