@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { toWireQuery, type Query } from "../src/query-wire"
+import { toWireQuery, type PublicQuery } from "../src/public-query"
 
 describe("toWireQuery", () => {
   test("age bounds become inclusive comparisons", () => {
@@ -95,7 +95,7 @@ describe("toWireQuery", () => {
   })
 
   test("the full query", () => {
-    const query: Query = {
+    const query: PublicQuery = {
       age: { min: 18, max: 64 },
       birthdate: { min: new Date("1960-01-01"), disclose: true },
       expiry_date: { min: new Date("2027-01-01") },

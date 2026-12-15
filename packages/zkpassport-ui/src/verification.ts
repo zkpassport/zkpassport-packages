@@ -1,4 +1,3 @@
-import type { AllowedVerificationMethod } from "@zkpassport/sdk"
 import {
   openVerificationPopup,
   type OpenVerificationPopupOptions,
@@ -8,7 +7,16 @@ import {
   type PopupSuccess,
   type VerificationPopupHandle,
 } from "@zkpassport/sdk/popup"
-import { getChainFromId, NullifierType, type ProofMode } from "@zkpassport/sdk"
+import {
+  getChainFromId,
+  parsePolicyId,
+  toWireQuery,
+  UNIQUE_IDENTIFIER_TYPES,
+  type ProofMode,
+  type PublicBoundData as BoundData,
+  type PublicQuery as Query,
+  type ServiceConfig,
+} from "@zkpassport/sdk"
 
 import { detectMobileOs } from "./app-link"
 import { isInAppBrowser, isMobileLike } from "./environment"
@@ -20,8 +28,6 @@ import {
   markPhoneJoined,
   rememberPendingVerification,
 } from "./pending-verification"
-import { parsePolicyId } from "./policy-id"
-import { toWireQuery, type BoundData, type Query } from "./query-wire"
 
 export type VerificationStatus = "idle" | "in-progress" | "success" | "error"
 
@@ -36,16 +42,7 @@ export type VerificationState = {
   resumable: boolean
 }
 
-/** What the service accepts, as opposed to what the query asks about the credential. */
-export type ServiceConfig = {
-  domain?: string
-  scope?: string
-  uniqueIdentifierType?: "salted" | "non-salted" | "none"
-  validity?: number
-  devMode?: boolean
-  /** The credentials your service accepts; signed credentials only unless set */
-  allowedVerificationMethods?: AllowedVerificationMethod[]
-}
+export type { ServiceConfig }
 
 /** Points the flow at your own deployment of the services ZKPassport runs. */
 export type VerificationOverrides = {
@@ -132,12 +129,6 @@ function watchForHiddenPopup(onHidden: () => void): () => void {
   }, HIDDEN_POPUP_GRACE_MS)
   return stop
 }
-
-const IDENTIFIER_TYPES = {
-  "salted": NullifierType.SALTED,
-  "non-salted": NullifierType.NON_SALTED,
-  "none": NullifierType.NONE,
-} as const
 
 // Opens the hosted popup and tracks the outcome. Shared by both buttons and the React hook.
 export function createVerification(
@@ -438,7 +429,7 @@ function toPopupRequest(
     bridgeUrl: options.overrides?.bridgeUrl,
     cloudProverUrl: options.overrides?.cloudProverUrl,
     // Left unset when not configured, so the SDK's own default applies
-    uniqueIdentifierType: identifier ? IDENTIFIER_TYPES[identifier] : undefined,
+    uniqueIdentifierType: identifier ? UNIQUE_IDENTIFIER_TYPES[identifier] : undefined,
     allowedVerificationMethods: service.allowedVerificationMethods,
   }
   for (const key of Object.keys(config) as Array<keyof PopupRequestConfig>) {

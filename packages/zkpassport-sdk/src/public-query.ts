@@ -1,11 +1,12 @@
-import { getChainFromId, normalizeCountry } from "@zkpassport/sdk"
-import type {
-  BoundData as WireBoundData,
-  FacematchMode,
-  IDCredentialValue,
-  Query as WireQuery,
-  SupportedChain,
-} from "@zkpassport/sdk"
+import {
+  getChainFromId,
+  getIdFromChain,
+  type BoundData as WireBoundData,
+  type FacematchMode,
+  type IDCredentialValue,
+  type Query as WireQuery,
+} from "@zkpassport/utils"
+import { normalizeCountry } from "./offline-query"
 
 /** A country name or alpha-3 code, as the existing query surface already accepts. */
 type Country = IDCredentialValue<"nationality">
@@ -17,7 +18,7 @@ type Country = IDCredentialValue<"nationality">
  * Bounds are inclusive and dates are day-granular, matching what the circuits store: "under 65" is
  * `{ max: 64 }`, "born before 2007" is `{ max: new Date("2006-12-31") }`.
  */
-export type Query = {
+export type PublicQuery = {
   age?: { min?: number; max?: number }
   birthdate?: { min?: Date; max?: Date; disclose?: true }
   expiry_date?: { min?: Date; max?: Date; disclose?: true }
@@ -34,7 +35,7 @@ export type Query = {
 }
 
 /** Per-user data committed into the proof. The wire keeps `user_address` / `custom_data`. */
-export type BoundData = {
+export type PublicBoundData = {
   account?: `0x${string}`
   chainId?: number
   data?: string
@@ -67,12 +68,21 @@ function bounds(value: { min?: unknown; max?: unknown }): Record<string, unknown
   return out
 }
 
-function toWireBind(bind: BoundData): WireBoundData {
+function toWireBind(bind: PublicBoundData): WireBoundData {
   const wire: WireBoundData = {}
   if (bind.account !== undefined) wire.user_address = bind.account
-  if (bind.chainId !== undefined) wire.chain = getChainFromId(bind.chainId) as SupportedChain
+  if (bind.chainId !== undefined) wire.chain = getChainFromId(bind.chainId)
   if (bind.data !== undefined) wire.custom_data = bind.data
   return wire
+}
+
+/** The reverse of the bind half of {@link toWireQuery}: wire bound data in its public names. */
+export function fromWireBind(wire: WireBoundData): PublicBoundData {
+  const bind: PublicBoundData = {}
+  if (wire.user_address !== undefined) bind.account = wire.user_address as `0x${string}`
+  if (wire.chain !== undefined) bind.chainId = getIdFromChain(wire.chain)
+  if (wire.custom_data !== undefined) bind.data = wire.custom_data
+  return bind
 }
 
 /**
@@ -80,10 +90,9 @@ function toWireBind(bind: BoundData): WireBoundData {
  *
  * The app reads `gte`/`lte`/`in`/`out`/`disclose` and `bind.user_address`, so the public names are
  * ours alone and everything downstream — the popup protocol, `hydrateQueryBuilder`, the consent
- * screen — keeps working unchanged. Moves into the SDK when request building does; it must move
- * rather than be copied, or the bound conversions end up implemented twice.
+ * screen — keeps working unchanged.
  */
-export function toWireQuery(query: Query, bind?: BoundData): WireQuery {
+export function toWireQuery(query: PublicQuery, bind?: PublicBoundData): WireQuery {
   const wire: Record<string, unknown> = {}
 
   if (query.age) {
