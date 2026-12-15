@@ -4,7 +4,6 @@ import { encodeAddress } from "../proof-of-address"
 import { VerificationMethod } from "../types/verification-method"
 import { packBeBytesIntoField } from "../utils"
 import {
-  ADDRESS_COMMITTED_INPUTS_LENGTH,
   AddressHolderLink,
   type AddressParameters,
   encodeAddressCommittedInputs,
@@ -37,7 +36,7 @@ const everything: AddressParameters = {
 describe("address committed inputs", () => {
   test("hold the core sub-record, then zeros to the fixed size", () => {
     const bytes = encodeAddressCommittedInputs(coreOnly)
-    expect(bytes.length).toBe(ADDRESS_COMMITTED_INPUTS_LENGTH)
+    expect(bytes.length).toBe(509)
     expect(Array.from(bytes.subarray(0, 6))).toEqual([1, 0, 132, 0, 200, 1])
     expect(bytes.subarray(3 + 132).every((b) => b === 0)).toBe(true)
   })
@@ -88,8 +87,8 @@ describe("address committed inputs", () => {
 describe("address parameter commitment", () => {
   test("its length entry is the buffer, in bytes and in 31-byte fields", () => {
     expect(ProofTypeLength[ProofType.ADDRESS]).toEqual({
-      evm: ADDRESS_COMMITTED_INPUTS_LENGTH,
-      standard: Math.ceil(ADDRESS_COMMITTED_INPUTS_LENGTH / 31),
+      evm: 509,
+      standard: Math.ceil(509 / 31),
     })
   })
 
