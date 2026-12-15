@@ -54,6 +54,12 @@ dependencies {
 
     // The screens
     implementation(platform("androidx.compose:compose-bom:2025.05.00"))
+    // Every Compose library the screens import, so that the POM gives a client app the BOM's versions, not the
+    // older ones material3 asks for
+    implementation("androidx.compose.animation:animation")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.runtime:runtime")
+    implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     // material3 1.4 and newer no longer bring the icons
     implementation("androidx.compose.material:material-icons-core")

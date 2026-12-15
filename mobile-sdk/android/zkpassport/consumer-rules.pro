@@ -14,6 +14,12 @@
 -keep class org.spongycastle.** { *; }
 -keep class org.jmrtd.** { *; }
 -keep class net.sf.scuba.** { *; }
+# jmrtd's Bouncy Castle provider does the same, from these two packages only
+-keep class org.bouncycastle.jcajce.provider.** { *; }
+-keep class org.bouncycastle.jce.provider.** { *; }
+
+# The ID scan: ML Kit creates its registrars from their names in the manifest
+-keep class * implements com.google.firebase.components.ComponentRegistrar { void <init>(); }
 
 # Optional code of OkHttp 4.9 and Spongy Castle that refers to classes Android does not have
 -dontwarn org.conscrypt.**
