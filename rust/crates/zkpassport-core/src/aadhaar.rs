@@ -5,8 +5,8 @@
 //! `aadhaar` Noir library, which reads the fields as raw bytes.
 
 use crate::barrett::redc_limbs_from_bytes;
-use crate::bytes::{left_pad_with_zeros, right_pad_with_zeros};
-use crate::commitments::{normalize_dg2_hash, IntegrityToDisclosureSalts};
+use crate::bytes::{left_pad_with_zeros, pack_be_bytes_into_field_elems, right_pad_with_zeros};
+use crate::commitments::IntegrityToDisclosureSalts;
 use crate::dsc::PackagedCertsMeta;
 use crate::merkle::compute_merkle_proof;
 use crate::poseidon2::poseidon2_hash;
@@ -58,10 +58,12 @@ impl Aadhaar {
 
     /// `calculateAadhaarPrivateNullifier`
     pub fn private_nullifier(&self) -> BigUint {
-        poseidon2_hash(&[
-            BigUint::from(AADHAAR_NULLIFIER_DOMAIN),
-            normalize_dg2_hash(&self.photo_hash),
-        ])
+        let mrz = &self.dg1[DG1_HEADER.len()..];
+        let fields =
+            [&mrz[5..5 + MRZ_NAME_LENGTH], &mrz[49..53], &mrz[57..63], &mrz[64..65]].concat();
+        let mut inputs = vec![BigUint::from(AADHAAR_NULLIFIER_DOMAIN)];
+        inputs.extend(pack_be_bytes_into_field_elems(&fields, 31));
+        poseidon2_hash(&inputs)
     }
 }
 
