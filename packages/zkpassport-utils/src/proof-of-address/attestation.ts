@@ -12,6 +12,13 @@ import {
 import { AlgorithmIdentifier } from "@peculiar/asn1-x509"
 import { DG1_INPUT_LENGTH, padDg1 } from "../circuits/dg1"
 import { canonicalAddressBytes } from "./encode"
+import {
+  ACCURACY_OFFSET,
+  ADDRESS_LOCATION_LENGTH,
+  LATITUDE_OFFSET,
+  LONGITUDE_OFFSET,
+  TIMESTAMP_OFFSET,
+} from "./layout"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "./types"
 import { VerificationTier } from "../types/verification-method"
 
@@ -45,26 +52,11 @@ export type SecondDocumentMatch = {
   portraitHash: AttestedDigest
 }
 
-// A location reading's fields, in order: whether one was taken, latitude and longitude (signed,
-// 1e-5 degrees), accuracy in metres and unix time in seconds
-const PRESENT_BYTES = 1
-const COORDINATE_BYTES = 4
-const ACCURACY_BYTES = 4
-const TIMESTAMP_BYTES = 8
-
-const LATITUDE_OFFSET = PRESENT_BYTES
-const LONGITUDE_OFFSET = LATITUDE_OFFSET + COORDINATE_BYTES
-const ACCURACY_OFFSET = LONGITUDE_OFFSET + COORDINATE_BYTES
-const TIMESTAMP_OFFSET = ACCURACY_OFFSET + ACCURACY_BYTES
-
-/** The size of an encoded location reading */
-export const ADDRESS_LOCATION_LENGTH = TIMESTAMP_OFFSET + TIMESTAMP_BYTES
-
 /** The statement opens with the address length, 2 bytes */
 const ADDRESS_LENGTH_BYTES = 2
 
 /** The size of an encoded address statement */
-export const ADDRESS_STATEMENT_LENGTH =
+const ADDRESS_STATEMENT_LENGTH =
   ADDRESS_LENGTH_BYTES + MAX_CANONICAL_ADDRESS_BYTES + DG1_INPUT_LENGTH + ADDRESS_LOCATION_LENGTH
 
 /** The size of the largest address client data */
