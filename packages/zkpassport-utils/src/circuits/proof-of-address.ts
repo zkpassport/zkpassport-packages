@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { ProofType, ProofTypeLength } from "."
 import {
+  ADDRESS_LOCATION_LENGTH,
   type AddressLocation,
   getAddressLocationBytes,
   getAddressLocationFromBytes,
@@ -140,7 +141,7 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   const verificationMethod = parseVerificationMethod(
     new DataView(core.buffer, core.byteOffset).getUint16(0),
   )
-  const holderLink = core[2]
+  const holderLink = core[METHOD_BYTES]
   if (!(holderLink in AddressHolderLink)) {
     throw new Error(`Unknown address holder link: ${holderLink}`)
   }
@@ -150,7 +151,7 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   return {
     verificationMethod,
     holderLink,
-    anchors: decodeAnchors(verificationMethod, core.subarray(3)),
+    anchors: decodeAnchors(verificationMethod, core.subarray(METHOD_BYTES + HOLDER_LINK_BYTES)),
     ...(disclosed && { disclosed: decodeCanonicalAddress(disclosed) }),
     ...(location && { location: getAddressLocationFromBytes(location) }),
   }
@@ -181,12 +182,28 @@ export async function getAddressEvmParameterCommitment(params: AddressParameters
 const RECORD_TAG_BYTES = 1
 const RECORD_HEADER_BYTES = RECORD_TAG_BYTES + 2
 
-const CORE_LENGTH = 2 + 1 + 32 + 1 + 32 + 32 + 32
+// The core's fields, in order: the method, the holder link, then the five anchors in face match's
+// order and sizes
+const METHOD_BYTES = 2
+const HOLDER_LINK_BYTES = 1
+const ROOT_KEY_LEAF_BYTES = 32
+const ENVIRONMENT_BYTES = 1
+const APP_ID_HASH_BYTES = 32
+const INTEGRITY_ANCHOR_BYTES = 32
+const REVOCATION_ROOT_BYTES = 32
+
+const ANCHORS_BYTES =
+  ROOT_KEY_LEAF_BYTES +
+  ENVIRONMENT_BYTES +
+  APP_ID_HASH_BYTES +
+  INTEGRITY_ANCHOR_BYTES +
+  REVOCATION_ROOT_BYTES
+const CORE_LENGTH = METHOD_BYTES + HOLDER_LINK_BYTES + ANCHORS_BYTES
 
 const RECORD_LENGTHS: Record<AddressRecord, number> = {
   [AddressRecord.ADDRESS_CORE]: CORE_LENGTH,
   [AddressRecord.ADDRESS_DISCLOSE]: MAX_CANONICAL_ADDRESS_BYTES,
-  [AddressRecord.ADDRESS_LOCATION]: 21,
+  [AddressRecord.ADDRESS_LOCATION]: ADDRESS_LOCATION_LENGTH,
 }
 
 function record(tag: AddressRecord, value: Uint8Array): Uint8Array {
@@ -201,8 +218,6 @@ function record(tag: AddressRecord, value: Uint8Array): Uint8Array {
   return new Uint8Array([...header, ...value])
 }
 
-// Method (2), holder link (1), then five anchors in face match's order and sizes: root key leaf
-// (32), environment (1), app id hash (32), integrity anchor (32), revocation root (32)
 function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameters): Uint8Array {
   const [
     first,
@@ -221,30 +236,34 @@ function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameter
         ]
       : [anchors.kind === "aadhaar" ? anchors.certificateRegistryRoot : 0n, 0n, 0n, 0n, 0n]
   return new Uint8Array([
-    ...numberToBytesBE(verificationMethod, 2),
-    holderLink,
-    ...numberToBytesBE(first, 32),
-    ...numberToBytesBE(environment, 1),
-    ...numberToBytesBE(appIdHash, 32),
-    ...numberToBytesBE(androidPlayIntegrityAnchor, 32),
-    ...numberToBytesBE(androidAttestationRevocationRoot, 32),
+    ...numberToBytesBE(verificationMethod, METHOD_BYTES),
+    ...numberToBytesBE(holderLink, HOLDER_LINK_BYTES),
+    ...numberToBytesBE(first, ROOT_KEY_LEAF_BYTES),
+    ...numberToBytesBE(environment, ENVIRONMENT_BYTES),
+    ...numberToBytesBE(appIdHash, APP_ID_HASH_BYTES),
+    ...numberToBytesBE(androidPlayIntegrityAnchor, INTEGRITY_ANCHOR_BYTES),
+    ...numberToBytesBE(androidAttestationRevocationRoot, REVOCATION_ROOT_BYTES),
   ])
 }
 function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAnchors {
-  const field = (offset: number, length: number) =>
-    packBeBytesIntoField(bytes.subarray(offset, offset + length), length)
+  let offset = 0
+  const next = (length: number) => {
+    const value = packBeBytesIntoField(bytes.subarray(offset, offset + length), length)
+    offset += length
+    return value
+  }
   if (getTierForVerificationMethod(method) !== VerificationTier.GOVERNMENT_SIGNED) {
     return {
       kind: "attested",
-      attestationRootKeyLeaf: field(0, 32),
-      environment: field(32, 1),
-      appIdHash: field(33, 32),
-      androidPlayIntegrityAnchor: field(65, 32),
-      androidAttestationRevocationRoot: field(97, 32),
+      attestationRootKeyLeaf: next(ROOT_KEY_LEAF_BYTES),
+      environment: next(ENVIRONMENT_BYTES),
+      appIdHash: next(APP_ID_HASH_BYTES),
+      androidPlayIntegrityAnchor: next(INTEGRITY_ANCHOR_BYTES),
+      androidAttestationRevocationRoot: next(REVOCATION_ROOT_BYTES),
     }
   }
   if (method === VerificationMethod.UIDAI_AADHAAR) {
-    return { kind: "aadhaar", certificateRegistryRoot: field(0, 32) }
+    return { kind: "aadhaar", certificateRegistryRoot: next(ROOT_KEY_LEAF_BYTES) }
   }
   return { kind: "chip" }
 }
