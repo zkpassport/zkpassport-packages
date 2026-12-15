@@ -2,12 +2,15 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { ProofType, ProofTypeLength } from "."
 import {
-  ADDRESS_LOCATION_LENGTH,
   type AddressLocation,
   getAddressLocationBytes,
   getAddressLocationFromBytes,
 } from "../proof-of-address/attestation"
 import { canonicalAddressBytes, decodeCanonicalAddress } from "../proof-of-address/encode"
+import {
+  ADDRESS_COMMITTED_INPUTS_LENGTH,
+  ADDRESS_LOCATION_LENGTH,
+} from "../proof-of-address/layout"
 import { type CanonicalAddress, MAX_CANONICAL_ADDRESS_BYTES } from "../proof-of-address/types"
 import {
   getTierForVerificationMethod,
@@ -47,9 +50,6 @@ export type AddressParameters = {
   /** The reading a self-declared address (methods 300-399) always carries; no other has one */
   location?: AddressLocation
 }
-
-/** The fixed size of an address proof's committed inputs */
-export const ADDRESS_COMMITTED_INPUTS_LENGTH = 509
 
 /** Encode an address proof's committed inputs */
 export function encodeAddressCommittedInputs(params: AddressParameters): Uint8Array {
