@@ -76,7 +76,6 @@ function toWireBind(bind: PublicBoundData): WireBoundData {
   return wire
 }
 
-/** The reverse of the bind half of {@link toWireQuery}: wire bound data in its public names. */
 export function fromWireBind(wire: WireBoundData): PublicBoundData {
   const bind: PublicBoundData = {}
   if (wire.user_address !== undefined) bind.account = wire.user_address as `0x${string}`

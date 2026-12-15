@@ -236,7 +236,20 @@ describe("createVerification", () => {
     expect(statuses).toEqual(["in-progress"])
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(received).toEqual([{ proofs: [{ proof: "0x1" }], result: {} }])
+    const proofs = [{ proof: "0x1" }]
+    expect(received).toEqual([
+      {
+        proofs,
+        proof: {
+          system: "zkpassport-noir-bb-v1",
+          circuitVersion: "",
+          mode: "fast",
+          proofs,
+          queryResult: {},
+        },
+        result: {},
+      },
+    ])
     expect(statuses).toEqual(["in-progress", "success"])
   })
 
@@ -608,7 +621,7 @@ describe("picking a verification back up after the page was rebuilt", () => {
     rebuilt.verify()
     emitFromPopup({ zkpassport: true, type: "success", proofs: [], result: {} })
 
-    expect(delivered).toEqual({ proofs: [], result: {} })
+    expect(delivered).toMatchObject({ proofs: [], result: {} })
     expect(storage.has(PENDING_KEY)).toBe(false)
   })
 
@@ -900,7 +913,7 @@ describe("a popup the browser rebuilt", () => {
       result: {},
     })
 
-    expect(delivered).toEqual({ proofs: [], result: {} })
+    expect(delivered).toMatchObject({ proofs: [], result: {} })
   })
 
   test("delivers its result, since the window handle no longer identifies it", () => {
@@ -919,7 +932,7 @@ describe("a popup the browser rebuilt", () => {
       result: {},
     })
 
-    expect(delivered).toEqual({ proofs: [], result: {} })
+    expect(delivered).toMatchObject({ proofs: [], result: {} })
   })
 
   test("is ignored when it names a different verification", () => {

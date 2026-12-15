@@ -60,10 +60,13 @@ import { BBVerifier } from "./bb-verifier"
 import { verifyWithVerifierApi } from "./verifier-api"
 import { DASHBOARD_API_BASE_URL, DEFAULT_VALIDITY, VERSION } from "./constants"
 import { parsePolicyId } from "./policy-id"
-import { fromWireBind } from "./public-query"
+import { toWireQuery } from "./public-query"
 import {
+  UNIQUE_IDENTIFIER_TYPES,
   toLegacyVerifyArguments,
-  toPublicResult,
+  toRequestResponse,
+  type CreateRequestOptions,
+  type RequestResponse,
   type LegacyVerifyArguments,
   type VerifyRequest,
   type VerifyResponse,
@@ -214,6 +217,9 @@ export { parsePolicyId, type ParsedPolicyId } from "./policy-id"
 export { toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
 export {
   UNIQUE_IDENTIFIER_TYPES,
+  toRequestResponse,
+  type CreateRequestOptions,
+  type RequestResponse,
   type LegacyVerifyArguments,
   type ProofEnvelope,
   type PublicQueryResult,
@@ -801,6 +807,7 @@ export class ZKPassport {
    * see {@link AllowedVerificationMethod}. Defaults to signed credentials only (tier 1); an ID verified
    * another way is refused by the app before proving and by `verify()` after.
    * @returns The query builder object.
+   * @deprecated Use `createRequest()`.
    */
   public async request({
     name,
@@ -942,6 +949,42 @@ export class ZKPassport {
   }
 
   /**
+   * @notice Create a request from a query object or a dashboard policy, in the shape `verify()` takes.
+   * @returns The same as `request()...done()`, with `onSuccess` giving `{ proof, result, bind }`:
+   * send `proof` to your backend and pass it to `verify()`.
+   */
+  public async createRequest({
+    query,
+    policyId,
+    service = {},
+    bind,
+    purpose,
+    mode = "fast",
+    overrides,
+  }: CreateRequestOptions) {
+    const zkPassport = service.domain ? new ZKPassport(service.domain) : this
+    const identifier = service.uniqueIdentifierType
+    const builder = await zkPassport.request({
+      purpose,
+      mode,
+      scope: service.scope,
+      validity: service.validity,
+      devMode: service.devMode,
+      uniqueIdentifierType: identifier && UNIQUE_IDENTIFIER_TYPES[identifier],
+      allowedVerificationMethods: service.allowedVerificationMethods,
+      ...overrides,
+    })
+    const request = builder
+      .raw({ ...toWireQuery(query ?? {}, bind), ...(policyId && { policy: policyId }) })
+      .done()
+    return {
+      ...request,
+      onSuccess: (callback: (response: RequestResponse) => OnSuccessVerdict) =>
+        request.onSuccess((success) => callback(toRequestResponse(success, mode))),
+    }
+  }
+
+  /**
    * @notice Create a new offline query
    * Unlike request(), this function does not connect to the bridge.
    * It returns only the query object and no callbacks and no URL.
@@ -974,6 +1017,7 @@ export class ZKPassport {
    * Defaults to signed credentials only (tier 1).
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
+   * @deprecated Use `verify({ proof, query | policyId, service, overrides })`.
    */
   public async verify(args: LegacyVerifyArguments): Promise<VerificationResult>
   /**
@@ -1005,12 +1049,11 @@ export class ZKPassport {
     const legacyArguments = toLegacyVerifyArguments(request, policy)
     const verification = await verifier.verify(legacyArguments)
     if (!verification.verified) return verification
-    const { bind, ...queryResult } = legacyArguments.queryResult
-    return {
-      ...verification,
-      result: toPublicResult(queryResult),
-      ...(bind && { bind: fromWireBind(bind) }),
-    }
+    const { result, bind } = toRequestResponse(
+      { proofs: legacyArguments.proofs, result: legacyArguments.queryResult },
+      request.proof.mode,
+    )
+    return { ...verification, result, ...(bind && { bind }) }
   }
 
   private async verifyProofs({

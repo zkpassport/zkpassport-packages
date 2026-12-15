@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { MockWebSocket } from "./helpers/mock-websocket"
 import { ZKPassport, type ProofEnvelope, type QueryResult } from "../src/index"
 
 const proofs = [{ proof: "0xdeadbeef", version: "0.21.0" as const, name: "outer_evm_5" }]
@@ -94,5 +95,35 @@ describe("verify({ proof })", () => {
     await expect(
       zk.verify({ proof: { ...proof, queryResult: undefined }, query: {} }),
     ).rejects.toThrow("queryResult")
+  })
+
+  test("createRequest builds the request and hands onSuccess the envelope verify() takes", async () => {
+    MockWebSocket.clearHub()
+    globalThis.fetch = (async () => new Response("{}", { status: 404 })) as any
+    const zk = new ZKPassport("example.com")
+    const request = await zk.createRequest({
+      query: { age: { min: 18 } },
+      bind: { account: "0xabc", chainId: 8453 },
+      service: { scope: "signup" },
+      mode: "compressed",
+    })
+    expect(request.query).toEqual({
+      age: { gte: 18 },
+      bind: { user_address: "0xabc", chain: "base" },
+    })
+    expect(request.url).toContain("example.com")
+
+    const received: unknown[] = []
+    request.onSuccess((response) => void received.push(response))
+    const internals = zk as any
+    internals.topicToProofs[request.requestId] = proofs
+    internals.topicToResults[request.requestId] = queryResult
+    await internals.handleResult(request.requestId)
+    expect(received).toEqual([
+      {
+        proof: { ...proof, mode: "compressed" },
+        ...publicResult,
+      },
+    ])
   })
 })

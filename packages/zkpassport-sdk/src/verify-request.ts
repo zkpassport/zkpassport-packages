@@ -7,7 +7,7 @@ import {
   type Query as WireQuery,
   type QueryResult,
 } from "@zkpassport/utils"
-import { toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
+import { fromWireBind, toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
 import type {
   RequestedNullifierType,
   VerificationConfig,
@@ -50,7 +50,6 @@ export type VerifyRequest = {
 type DateResult = { min?: string; max?: string; value?: string }
 type CountryResult = { included?: string[]; excluded?: string[]; value?: string }
 
-/** Keyed like the query: checks echo the proven parameters, disclosures carry `value`. */
 export type PublicQueryResult = {
   age?: { min?: number; max?: number }
   birthdate?: DateResult
@@ -68,11 +67,23 @@ export type PublicQueryResult = {
 }
 
 export type VerifyResponse = VerificationResult & {
-  /** Present when verified: the result in the request's layout. */
   result?: PublicQueryResult
-  /** Present when verified and bound: what the proof is bound to, not compared with anything. */
   bind?: PublicBoundData
 }
+
+export type RequestResponse = {
+  proof: ProofEnvelope
+  result: PublicQueryResult
+  bind?: PublicBoundData
+}
+
+export type CreateRequestOptions = {
+  purpose?: string
+  mode?: ProofMode
+  service?: ServiceConfig
+  bind?: PublicBoundData
+  overrides?: { bridgeUrl?: string; cloudProverUrl?: string }
+} & ({ query: PublicQuery; policyId?: never } | { policyId: string; query?: never })
 
 export type LegacyVerifyArguments = {
   proofs: Array<ProofResult>
@@ -166,7 +177,6 @@ const DISCLOSE_ONLY = [
   "document_number",
 ] as const
 
-/** Convert a verified legacy-layout result to the public one, without its bound data. */
 export function toPublicResult(queryResult: QueryResult): PublicQueryResult {
   const result: PublicQueryResult = dropUndefined({
     age: queryResult.age && ageResult(queryResult.age),
@@ -185,4 +195,22 @@ export function toPublicResult(queryResult: QueryResult): PublicQueryResult {
   if (queryResult.sanctions?.passed) result.sanctions = true
   if (queryResult.facematch?.passed) result.facematch = { mode: queryResult.facematch.mode }
   return result
+}
+
+export function toRequestResponse(
+  { proofs, result }: { proofs: ProofResult[]; result: QueryResult },
+  mode: ProofMode,
+): RequestResponse {
+  const { bind, ...queryResult } = result
+  return {
+    proof: {
+      system: "zkpassport-noir-bb-v1",
+      circuitVersion: proofs[0]?.version ?? "",
+      mode,
+      proofs,
+      queryResult: result,
+    },
+    result: toPublicResult(queryResult),
+    ...(bind && { bind: fromWireBind(bind) }),
+  }
 }

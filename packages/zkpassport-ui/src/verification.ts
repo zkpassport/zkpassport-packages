@@ -10,11 +10,13 @@ import {
 import {
   getChainFromId,
   parsePolicyId,
+  toRequestResponse,
   toWireQuery,
   UNIQUE_IDENTIFIER_TYPES,
   type ProofMode,
   type PublicBoundData as BoundData,
   type PublicQuery as Query,
+  type RequestResponse,
   type ServiceConfig,
 } from "@zkpassport/sdk"
 
@@ -53,7 +55,12 @@ export type VerificationOverrides = {
 }
 
 type Callbacks = {
-  onSuccess?: (response: Omit<PopupSuccess, "zkpassport" | "type" | "session">) => unknown
+  onSuccess?: (
+    response: RequestResponse & {
+      credential?: PopupSuccess["credential"]
+      proofs: PopupSuccess["proofs"]
+    },
+  ) => unknown
   onError?: (error: ZKPassportError) => void
 }
 
@@ -258,7 +265,14 @@ export function createVerification(
           }
           let verdict: unknown
           try {
-            verdict = getOptions().onSuccess?.(response)
+            const current = getOptions()
+            verdict = current.onSuccess?.({
+              ...response,
+              ...toRequestResponse(
+                response,
+                current.mint ? "compressed-evm" : (current.mode ?? "fast"),
+              ),
+            })
           } catch (reason) {
             logger.error(reason)
             finish("error")
