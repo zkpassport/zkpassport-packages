@@ -2,7 +2,7 @@ import type { VerificationMethod } from "../types/verification-method"
 
 /** An address before encoding: read by camera or barcode, typed by the user, or a chip's DG11 or Aadhaar QR as signed */
 export type AddressEvidence =
-  | { source: "regula"; address: string }
+  | { source: "printed"; address: string }
   | { source: "aamva"; dag: string; dah?: string; dai: string; daj: string; dak: string }
   | { source: "typed"; lines: string[] }
   | { source: "dg11"; dg11: Uint8Array }
