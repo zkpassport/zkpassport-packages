@@ -1005,4 +1005,10 @@ describe("Address requests", () => {
       addressRequest({ allowedAddressVerificationMethods: [7 as AllowedVerificationMethod] }),
     ).rejects.toThrow("Unknown verification tier or scheme")
   })
+
+  test("refuses self-declared methods for the ID, which they can't prove", async () => {
+    await expect(
+      addressRequest({ allowedVerificationMethods: [VerificationTier.SELF_DECLARED] }),
+    ).rejects.toThrow("A self-declared method proves no ID")
+  })
 })
