@@ -5,12 +5,7 @@ import {
   MAX_CANONICAL_ADDRESS_BYTES,
 } from "./types"
 
-/**
- * The canonical form of an address: its lines joined by "\n", empty lines dropped. Lines a person
- * read or typed are NFC-normalized, their whitespace runs collapsed to one space and trimmed; lines
- * from a signed source stay as signed, so a circuit can rebuild them from the signed bytes. Throws
- * when no line is left or the encoding exceeds the circuit's buffer.
- */
+/** Encode an address in canonical form, signed lines as signed. Throws if no text is left or it overflows the buffer */
 export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
   const lines = (
     isSigned(evidence) ? signedLines(evidence) : addressLines(evidence).map(normalizeLine)
@@ -27,7 +22,7 @@ export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
   return address
 }
 
-/** The bytes a proof commits to: the version byte, then the text in UTF-8 */
+/** Encode a canonical address as the bytes a proof commits to: the version byte, then the UTF-8 text */
 export function canonicalAddressBytes(address: CanonicalAddress): Uint8Array {
   const text = new TextEncoder().encode(address.text)
   const bytes = new Uint8Array(1 + text.length)
