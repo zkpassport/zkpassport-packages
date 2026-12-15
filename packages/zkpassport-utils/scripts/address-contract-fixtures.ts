@@ -54,7 +54,7 @@ const fixtures: Record<string, AddressParameters> = {
       androidPlayIntegrityAnchor: 0n,
       androidAttestationRevocationRoot: 0n,
     },
-    disclosed: encodeAddress({ source: "regula", address: "Heidestraße 17\n51147 Köln" }),
+    disclosed: encodeAddress({ source: "printed", address: "Heidestraße 17\n51147 Köln" }),
   },
   "self-declared-android": {
     verificationMethod: VerificationMethod.SELF_DECLARED_ANDROID,
