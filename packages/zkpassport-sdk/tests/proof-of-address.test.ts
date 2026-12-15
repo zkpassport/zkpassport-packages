@@ -37,7 +37,7 @@ const ATTESTED_COMMITTED = {
 }
 const DOMAIN = "localhost"
 const SCOPE = "address-check"
-const ADDRESS = encodeAddress({ source: "regula", address: "655 WEST OLIVE AVE\nFRESNO CA 93728" })
+const ADDRESS = encodeAddress({ source: "printed", address: "655 WEST OLIVE AVE\nFRESNO CA 93728" })
 const LOCATION = {
   latitude: 36.75,
   longitude: -119.79,

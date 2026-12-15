@@ -40,23 +40,23 @@ function signedData(address: AadhaarData["address"]): Uint8Array {
 }
 
 describe("encodeAddress", () => {
-  test("keeps a Regula address's lines in order", () => {
-    expect(encodeAddress({ source: "regula", address: "51147 KÖLN\nHEIDESTRASSE 17" })).toEqual({
+  test("keeps a printed address's lines in order", () => {
+    expect(encodeAddress({ source: "printed", address: "51147 KÖLN\nHEIDESTRASSE 17" })).toEqual({
       version: 1,
       text: "51147 KÖLN\nHEIDESTRASSE 17",
     })
   })
 
   test("gives decomposed and composed accents the same text", () => {
-    const decomposed = encodeAddress({ source: "regula", address: "51147 KÖLN" })
-    const composed = encodeAddress({ source: "regula", address: "51147 KÖLN" })
+    const decomposed = encodeAddress({ source: "printed", address: "51147 KÖLN" })
+    const composed = encodeAddress({ source: "printed", address: "51147 KÖLN" })
     expect(decomposed.text).toBe(composed.text)
     expect(canonicalAddressBytes(decomposed)).toEqual(canonicalAddressBytes(composed))
   })
 
   test("collapses whitespace, trims lines and drops empty ones", () => {
     const address = "  23  STREET\tADDRESS \r\n\n  \rYOUR CITY WA   99999-0000 "
-    expect(encodeAddress({ source: "regula", address }).text).toBe(
+    expect(encodeAddress({ source: "printed", address }).text).toBe(
       "23 STREET ADDRESS\nYOUR CITY WA 99999-0000",
     )
   })
@@ -93,31 +93,31 @@ describe("encodeAddress", () => {
   })
 
   test("refuses control characters and text that isn't well-formed Unicode", () => {
-    expect(() => encodeAddress({ source: "regula", address: "\u0000" })).toThrow(
+    expect(() => encodeAddress({ source: "printed", address: "\u0000" })).toThrow(
       "Address has a control character",
     )
-    expect(() => encodeAddress({ source: "regula", address: "HEIDESTRASSE 17\u001c" })).toThrow(
+    expect(() => encodeAddress({ source: "printed", address: "HEIDESTRASSE 17\u001c" })).toThrow(
       "Address has a control character",
     )
-    expect(() => encodeAddress({ source: "regula", address: "HEIDESTRASSE 17\ud800" })).toThrow(
+    expect(() => encodeAddress({ source: "printed", address: "HEIDESTRASSE 17\ud800" })).toThrow(
       "Address isn't well-formed Unicode",
     )
   })
 
   test("refuses an address with no text", () => {
-    expect(() => encodeAddress({ source: "regula", address: " \n\t\n" })).toThrow(
+    expect(() => encodeAddress({ source: "printed", address: " \n\t\n" })).toThrow(
       "Address has no text",
     )
   })
 
   test("accepts an address that fills the circuit's buffer and refuses one byte more", () => {
     const fits = "A".repeat(MAX_CANONICAL_ADDRESS_BYTES - 1)
-    expect(encodeAddress({ source: "regula", address: fits }).text).toBe(fits)
-    expect(() => encodeAddress({ source: "regula", address: `${fits}A` })).toThrow(
+    expect(encodeAddress({ source: "printed", address: fits }).text).toBe(fits)
+    expect(() => encodeAddress({ source: "printed", address: `${fits}A` })).toThrow(
       "257 bytes, over the 256-byte limit",
     )
     expect(() =>
-      encodeAddress({ source: "regula", address: "Ö".repeat(MAX_CANONICAL_ADDRESS_BYTES / 2) }),
+      encodeAddress({ source: "printed", address: "Ö".repeat(MAX_CANONICAL_ADDRESS_BYTES / 2) }),
     ).toThrow("over the 256-byte limit")
   })
 })
@@ -224,7 +224,7 @@ describe("encodeAddress from an Aadhaar Secure QR", () => {
 
 describe("canonicalAddressBytes", () => {
   test("is the version byte followed by the UTF-8 text", () => {
-    const bytes = canonicalAddressBytes(encodeAddress({ source: "regula", address: "KÖLN\nDE" }))
+    const bytes = canonicalAddressBytes(encodeAddress({ source: "printed", address: "KÖLN\nDE" }))
     expect(Array.from(bytes)).toEqual([1, 0x4b, 0xc3, 0x96, 0x4c, 0x4e, 0x0a, 0x44, 0x45])
   })
 })

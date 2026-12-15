@@ -55,7 +55,7 @@ function isSigned(evidence: AddressEvidence): evidence is SignedEvidence {
 // postal code on one line.
 function addressLines(evidence: Exclude<AddressEvidence, SignedEvidence>): string[] {
   switch (evidence.source) {
-    case "regula":
+    case "printed":
       return evidence.address.split(/\r\n|\r|\n/)
     case "aamva":
       return [evidence.dag, evidence.dah ?? "", `${evidence.dai} ${evidence.daj} ${evidence.dak}`]
