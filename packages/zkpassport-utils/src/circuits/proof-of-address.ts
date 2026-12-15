@@ -137,7 +137,9 @@ export function parseAddressCommittedInputs(bytes: Uint8Array): Map<AddressRecor
 export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParameters {
   const records = parseAddressCommittedInputs(bytes)
   const core = records.get(AddressRecord.ADDRESS_CORE)!
-  const verificationMethod = parseVerificationMethod((core[0] << 8) | core[1])
+  const verificationMethod = parseVerificationMethod(
+    new DataView(core.buffer, core.byteOffset).getUint16(0),
+  )
   const holderLink = core[2]
   if (!(holderLink in AddressHolderLink)) {
     throw new Error(`Unknown address holder link: ${holderLink}`)
