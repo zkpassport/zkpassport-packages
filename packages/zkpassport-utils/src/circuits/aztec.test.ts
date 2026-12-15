@@ -12,7 +12,7 @@ import {
   getAztecSanctionsCapsule,
 } from "./aztec"
 import { getFacematchParameterCommitment } from "./facematch"
-import { AddressHolderLink, formatAddressCommittedInputs } from "./proof-of-address"
+import { AddressHolderLink, encodeAddressCommittedInputs } from "./proof-of-address"
 import { VerificationMethod } from "../types/verification-method"
 
 const parts = {
@@ -196,7 +196,7 @@ describe("getAztecFacematchCapsule", () => {
 describe("getAztecAddressCapsule", () => {
   const field = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
   const bytes = Array.from(
-    formatAddressCommittedInputs({
+    encodeAddressCommittedInputs({
       verificationMethod: VerificationMethod.ICAO_CHIP,
       holderLink: AddressHolderLink.SAME_DOCUMENT,
       anchors: { kind: "chip" },
