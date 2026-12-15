@@ -22,7 +22,7 @@ export function encodeAddress(evidence: AddressEvidence): CanonicalAddress {
   return address
 }
 
-/** The address in {@link canonicalAddressBytes}, which may be zero-padded */
+/** Decode a canonical address from its bytes, which may be zero-padded */
 export function decodeCanonicalAddress(bytes: Uint8Array): CanonicalAddress {
   if (bytes[0] !== CANONICAL_ADDRESS_VERSION) {
     throw new Error(`Unknown canonical address version: ${bytes[0]}`)
