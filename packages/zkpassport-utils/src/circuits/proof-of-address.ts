@@ -17,13 +17,6 @@ import {
 } from "../types/verification-method"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
-/** Tags of the sub-records in an address proof's committed inputs */
-export enum AddressRecord {
-  ADDRESS_CORE = 1,
-  ADDRESS_DISCLOSE = 2,
-  ADDRESS_LOCATION = 3,
-}
-
 /** How the address is tied to the ID that proves identity */
 export enum AddressHolderLink {
   /** The same document supplied both */
@@ -186,6 +179,12 @@ const ANCHORS_BYTES =
   INTEGRITY_ANCHOR_BYTES +
   REVOCATION_ROOT_BYTES
 const CORE_LENGTH = METHOD_BYTES + HOLDER_LINK_BYTES + ANCHORS_BYTES
+
+enum AddressRecord {
+  ADDRESS_CORE = 1,
+  ADDRESS_DISCLOSE = 2,
+  ADDRESS_LOCATION = 3,
+}
 
 const RECORD_LENGTHS: Record<AddressRecord, number> = {
   [AddressRecord.ADDRESS_CORE]: CORE_LENGTH,
