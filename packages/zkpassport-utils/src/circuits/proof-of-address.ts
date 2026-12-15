@@ -141,7 +141,7 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   const verificationMethod = parseVerificationMethod(
     new DataView(core.buffer, core.byteOffset).getUint16(0),
   )
-  const holderLink = core[2]
+  const holderLink = core[METHOD_BYTES]
   if (!(holderLink in AddressHolderLink)) {
     throw new Error(`Unknown address holder link: ${holderLink}`)
   }
@@ -151,7 +151,7 @@ export function decodeAddressCommittedInputs(bytes: Uint8Array): AddressParamete
   return {
     verificationMethod,
     holderLink,
-    anchors: decodeAnchors(verificationMethod, core.subarray(3)),
+    anchors: decodeAnchors(verificationMethod, core.subarray(METHOD_BYTES + HOLDER_LINK_BYTES)),
     ...(disclosed && { disclosed: decodeCanonicalAddress(disclosed) }),
     ...(location && { location: getAddressLocationFromBytes(location) }),
   }
@@ -246,20 +246,24 @@ function coreBytes({ verificationMethod, holderLink, anchors }: AddressParameter
   ])
 }
 function decodeAnchors(method: VerificationMethod, bytes: Uint8Array): AddressAnchors {
-  const field = (offset: number, length: number) =>
-    packBeBytesIntoField(bytes.subarray(offset, offset + length), length)
+  let offset = 0
+  const next = (length: number) => {
+    const value = packBeBytesIntoField(bytes.subarray(offset, offset + length), length)
+    offset += length
+    return value
+  }
   if (getTierForVerificationMethod(method) !== VerificationTier.GOVERNMENT_SIGNED) {
     return {
       kind: "attested",
-      attestationRootKeyLeaf: field(0, 32),
-      environment: field(32, 1),
-      appIdHash: field(33, 32),
-      androidPlayIntegrityAnchor: field(65, 32),
-      androidAttestationRevocationRoot: field(97, 32),
+      attestationRootKeyLeaf: next(ROOT_KEY_LEAF_BYTES),
+      environment: next(ENVIRONMENT_BYTES),
+      appIdHash: next(APP_ID_HASH_BYTES),
+      androidPlayIntegrityAnchor: next(INTEGRITY_ANCHOR_BYTES),
+      androidAttestationRevocationRoot: next(REVOCATION_ROOT_BYTES),
     }
   }
   if (method === VerificationMethod.UIDAI_AADHAAR) {
-    return { kind: "aadhaar", certificateRegistryRoot: field(0, 32) }
+    return { kind: "aadhaar", certificateRegistryRoot: next(ROOT_KEY_LEAF_BYTES) }
   }
   return { kind: "chip" }
 }
