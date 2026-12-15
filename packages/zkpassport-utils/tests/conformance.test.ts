@@ -179,11 +179,13 @@ describe("Conformance vectors", () => {
       params.anchors.kind === "attested"
         ? {
             kind: "attested" as const,
-            rootKeyLeaf: BigInt(params.anchors.rootKeyLeaf),
+            attestationRootKeyLeaf: BigInt(params.anchors.attestationRootKeyLeaf),
             environment: BigInt(params.anchors.environment),
             appIdHash: BigInt(params.anchors.appIdHash),
-            integrityAnchor: BigInt(params.anchors.integrityAnchor),
-            revocationRoot: BigInt(params.anchors.revocationRoot),
+            androidPlayIntegrityAnchor: BigInt(params.anchors.androidPlayIntegrityAnchor),
+            androidAttestationRevocationRoot: BigInt(
+              params.anchors.androidAttestationRevocationRoot,
+            ),
           }
         : params.anchors
     const result = await getAddressParameterCommitment({ ...params, anchors } as AddressParameters)
