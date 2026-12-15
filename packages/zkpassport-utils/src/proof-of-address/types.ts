@@ -1,8 +1,8 @@
 import type { VerificationMethod } from "../types/verification-method"
 
-/** An address before encoding: Regula's `Address` field, a licence barcode's elements, or lines the user typed */
+/** An address before encoding: a document's printed text, a licence barcode's elements, or lines the user typed */
 export type AddressEvidence =
-  | { source: "regula"; address: string }
+  | { source: "printed"; address: string }
   | { source: "aamva"; dag: string; dah?: string; dai: string; daj: string; dak: string }
   | { source: "typed"; lines: string[] }
 
