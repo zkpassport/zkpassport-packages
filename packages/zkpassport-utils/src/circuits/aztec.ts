@@ -1,6 +1,6 @@
 import { circuitVersionToBytes32 } from "../registry"
 import type { AddressCommittedInputs, FacematchCommittedInputs } from "../types"
-import { ADDRESS_COMMITTED_INPUTS_LENGTH } from "./proof-of-address"
+import { ADDRESS_COMMITTED_INPUTS_LENGTH } from "../proof-of-address/layout"
 import { outerTrailingInputs } from "./public-input-layout"
 
 /** A capsule for an Aztec contract: the slot the contract reads it from and its fields as hex */
