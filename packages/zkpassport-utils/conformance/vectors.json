@@ -266,11 +266,11 @@
         "holderLink": 2,
         "anchors": {
           "kind": "attested",
-          "rootKeyLeaf": "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
+          "attestationRootKeyLeaf": "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
           "environment": 1,
           "appIdHash": "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
-          "integrityAnchor": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
-          "revocationRoot": "0x000000000000000000000000000000000000000000000000000000000000b0b0"
+          "androidPlayIntegrityAnchor": "0x12e3dc7cc8fec0205b51ff21825630865028f3be5bc64a6eec9ee5e71221319f",
+          "androidAttestationRevocationRoot": "0x000000000000000000000000000000000000000000000000000000000000b0b0"
         },
         "location": {
           "latitude": 50.93753,

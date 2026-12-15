@@ -2359,12 +2359,12 @@ export class PublicInputChecker {
         verificationMethod === VerificationMethod.SELF_DECLARED_ANDROID
       const rootKeys = android ? attestationRoots.android : attestationRoots.ios
       const committed = {
-        rootKeyLeaf: toHex(anchors.rootKeyLeaf, true),
+        rootKeyLeaf: toHex(anchors.attestationRootKeyLeaf, true),
         // Any value but production's fails the production check
         environment:
           anchors.environment === 1n ? ("production" as const) : ("development" as const),
         appIdHash: toHex(anchors.appIdHash, true),
-        revocationRoot: toHex(anchors.revocationRoot, true),
+        revocationRoot: toHex(anchors.androidAttestationRevocationRoot, true),
       }
       if (!rootKeys.includes(committed.rootKeyLeaf)) {
         fail(
@@ -2375,11 +2375,11 @@ export class PublicInputChecker {
         )
       }
       const integrityAnchors = android ? attestationRoots.playIntegrity : [0n]
-      if (!integrityAnchors.includes(anchors.integrityAnchor)) {
+      if (!integrityAnchors.includes(anchors.androidPlayIntegrityAnchor)) {
         fail(
           "eq",
           integrityAnchors.map((anchor) => toHex(anchor, true)).join(" or "),
-          toHex(anchors.integrityAnchor, true),
+          toHex(anchors.androidPlayIntegrityAnchor, true),
           "Invalid address attestation integrity key",
         )
       }
