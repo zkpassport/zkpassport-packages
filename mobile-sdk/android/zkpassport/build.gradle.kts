@@ -54,8 +54,8 @@ dependencies {
 
     // The screens
     implementation(platform("androidx.compose:compose-bom:2025.05.00"))
-    // Every Compose library the screens import, so that the POM gives a client app the BOM's versions, not the
-    // older ones material3 asks for
+    // Listed so that the POM gives a client app the BOM's versions of these and of the libraries they bring
+    // (ui-text, for example), not the older ones material3 asks for
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.runtime:runtime")

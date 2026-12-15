@@ -18,7 +18,8 @@
 -keep class org.bouncycastle.jcajce.provider.** { *; }
 -keep class org.bouncycastle.jce.provider.** { *; }
 
-# The ID scan: ML Kit creates its registrars from their names in the manifest
+# The ID scan: ML Kit creates its registrars from their names in the manifest. firebase-components 19 has this
+# rule, but ML Kit still brings 16.1
 -keep class * implements com.google.firebase.components.ComponentRegistrar { void <init>(); }
 
 # Optional code of OkHttp 4.9 and Spongy Castle that refers to classes Android does not have
