@@ -47,7 +47,8 @@ import {
 import type { HashAlgorithm } from "."
 
 /**
- * Build an unsigned SOD for DG1, with a placeholder DG2 hash, ready for signSod.
+ * Build an unsigned SOD for DG1 and any other data groups given, with a placeholder DG2 hash, ready
+ * for signSod.
  */
 export function generateSod(
   dg1: Binary,

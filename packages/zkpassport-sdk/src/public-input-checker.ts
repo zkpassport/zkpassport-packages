@@ -2312,7 +2312,7 @@ export class PublicInputChecker {
    * What an address proof committed, against the request and the reported result: the anchors its
    * method rests on (a genuine attestation by the ZKPassport app on the platform the method names,
    * or a registry root holding the Aadhaar QR's certificate; a chip address has none), the disclosed
-   * address, the country lists, how the address is tied to the holder and the location reading.
+   * address, how the address is tied to the holder and the location reading.
    */
   public static async checkAddressPublicInputs(
     originalQuery: Query,
