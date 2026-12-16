@@ -3,13 +3,16 @@ package id.zkpassport.sdk.cameraread
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.regula.common.LocalizationCallbacks
 import com.regula.documentreader.api.DocumentReader
 import com.regula.documentreader.api.config.ScannerConfig
 import com.regula.documentreader.api.enums.DocReaderAction
 import com.regula.documentreader.api.enums.DocReaderFrame
+import com.regula.documentreader.api.enums.DocReaderOrientation
 import com.regula.documentreader.api.enums.FrameShapeType
 import com.regula.documentreader.api.enums.Scenario
+import com.regula.documentreader.api.enums.eCheckDiagnose
 import com.regula.documentreader.api.enums.eImageQualityCheckType
 import com.regula.documentreader.api.errors.DocumentReaderException
 import com.regula.documentreader.api.params.AuthenticityParams
@@ -27,6 +30,8 @@ private const val SCAN_TIMEOUT_MS = 90_000L
 private const val LIVENESS_TIMEOUT_S = 25
 // How long after the tilt checks' own timeout the scan is stopped for them
 private const val TILT_GRACE_S = 10
+// Tilt checks that end with more than this much of their time left were cut short
+private const val TILT_CUT_SHORT_MARGIN_S = 3
 
 // A fingertip on the page's edge covers under 2% of it; a label pasted over a printed field covers more
 private const val MAX_OCCLUSION_PART = 0.02
@@ -70,6 +75,10 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
     private val stillChecking = "Still checking the $document. Keep holding it still"
     private var sideText = ""
     private var tiltChecksRunning = false
+    // When this side's tilt checks started
+    private var tiltStartedAtMs: Long? = null
+    // Page numbers can't tell whose check ran out of time: Regula renumbers the sides once it knows the front
+    private var timedOutChecksOnFirstSide = 0
     private var messages = regulaMessages
     // Regula holds this callback only weakly, and its camera screen reads it once, when it opens: so one callback,
     // kept here, serves the whole scan
@@ -114,6 +123,10 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
 
     private fun handle(action: Int, results: DocumentReaderResults?, error: DocumentReaderException?) {
         if (continuation == null) return
+        if ((action == DocReaderAction.PROCESS || action == DocReaderAction.MORE_PAGES_AVAILABLE) && tiltCutShort(results)) {
+            stop(ScanRejection.LeftFrame)
+            return
+        }
         when (action) {
             DocReaderAction.PROCESS -> {
                 // Regula also finds shapes that are not an ID, and on the next side the side already read, but knows
@@ -147,12 +160,17 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
                 ) {
                     fixedText = holdStill
                 }
-                giveUp((LIVENESS_TIMEOUT_S + TILT_GRACE_S) * 1_000L, ScanRejection.AuthenticityTimeout)
+                if (tiltStartedAtMs == null) {
+                    tiltStartedAtMs = SystemClock.elapsedRealtime()
+                    giveUp((LIVENESS_TIMEOUT_S + TILT_GRACE_S) * 1_000L, ScanRejection.AuthenticityTimeout)
+                }
             }
             DocReaderAction.MORE_PAGES_AVAILABLE -> {
                 // Regula reads either side first, and an ID card's code lines are on its back
                 val backRead = results?.mrzPosition.orEmpty().any { it.pageIndex == side }
                 side += 1
+                tiltStartedAtMs = null
+                timedOutChecksOnFirstSide = timedOutChecks(results)
                 idFoundOnThisSide = false
                 askForSide(if (backRead) "Now show the front of your ID card" else "Now show the back of your ID card")
                 // Regula's own text for this is blocked while a fixed text shows
@@ -174,6 +192,18 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
             else -> Unit
         }
     }
+
+    // Once the ID leaves the frame, Regula ends this side's tilt checks for good, with time left, and goes on without
+    // them or waits for ever
+    private fun tiltCutShort(results: DocumentReaderResults?): Boolean {
+        val tiltedForMs = SystemClock.elapsedRealtime() - (tiltStartedAtMs ?: return false)
+        return tiltedForMs < (LIVENESS_TIMEOUT_S - TILT_CUT_SHORT_MARGIN_S) * 1_000L &&
+            timedOutChecks(results) > timedOutChecksOnFirstSide
+    }
+
+    private fun timedOutChecks(results: DocumentReaderResults?): Int =
+        results?.authenticityResult?.checks.orEmpty().flatMap { it.elements }
+            .count { it.elementDiagnose == eCheckDiagnose.FINISHED_BY_TIMEOUT }
 
     // A page Regula can never read cleanly would keep the camera open for ever
     private fun giveUp(afterMs: Long, reason: ScanRejection) {
@@ -253,6 +283,8 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
         reader.functionality().edit()
             .setCameraFrame(DocReaderFrame.DOCUMENT)
             .setCameraSize(3840, 2160)
+            // When the phone turns, Regula would start over and lose a card's first side
+            .setOrientation(DocReaderOrientation.PORTRAIT)
             .apply()
     }
 

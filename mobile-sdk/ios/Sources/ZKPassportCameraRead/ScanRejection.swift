@@ -18,6 +18,7 @@ enum ScanRejection: Equatable {
     case deviceIntegrity
     case authenticityFailed
     case authenticityTimeout
+    case leftFrame
     case authenticityUnavailable
     case authenticityUnchecked
     case documentNotLive
@@ -57,6 +58,8 @@ enum ScanRejection: Equatable {
             "The security features of the page could not be verified."
         case .authenticityTimeout:
             "The tilt check did not finish in time. When the app asks, pick the document up by its edges and tilt it slowly, following the animation, until it says it is done."
+        case .leftFrame:
+            "The document moved out of the camera's view before the tilt check was done. Keep all of it inside the frame while you tilt it, then hold it still until the app moves on."
         case .authenticityUnavailable:
             "This version of the app can't verify the page's security features."
         case .authenticityUnchecked:
@@ -65,6 +68,14 @@ enum ScanRejection: Equatable {
             "The picture looked like a copy of the page rather than the document itself. Flickering LED or dimmed lights put stripes across the picture that look the same: scan it in daylight or under a plain lamp, and try again."
         case .noCleanRead:
             "The page could not be read cleanly. Lay it flat under even light, with nothing on it, and try again."
+        }
+    }
+
+    // Misread code lines also disagree with the printed details and can carry a past date: one cause, one text
+    var comesFromMisreadMRZ: Bool {
+        switch self {
+        case .textInvalid, .textUnread, .sidesMismatch, .expired: true
+        default: false
         }
     }
 }
@@ -77,12 +88,11 @@ struct CameraReadError: LocalizedError {
     }
 
     init(_ rejections: [ScanRejection]) {
-        // Misread code lines also disagree with the printed details and can carry a past date: one cause, one text
-        let shown = rejections.contains(.mrzInvalid) ? rejections.filter { $0 != .textInvalid && $0 != .expired } : rejections
+        let shown = rejections.contains(.mrzInvalid) ? rejections.filter { !$0.comesFromMisreadMRZ } : rejections
         self.init(shown.map(\.text).joined(separator: "\n\n"))
     }
 
-    init(_ message: String, regulaError: Error?) {
-        self.init(regulaError.map { "\(message): \($0.localizedDescription) (code \(($0 as NSError).code))" } ?? message)
+    init(_ message: String, underlyingError: Error?) {
+        self.init(underlyingError.map { "\(message): \($0.localizedDescription) (code \(($0 as NSError).code))" } ?? message)
     }
 }

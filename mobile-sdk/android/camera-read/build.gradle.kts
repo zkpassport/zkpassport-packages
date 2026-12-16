@@ -40,7 +40,7 @@ kotlin {
 dependencies {
     implementation(project(":zkpassport"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    // Regula 9.11, newer than the ZKPassport app's 9.9: its tilt screen shows the user how to tilt
+    // Regula 9.11: its tilt screen shows the user how to tilt
     implementation("com.regula.documentreader:api:9.11.13937")
     implementation("com.regula.documentreader.core:fullauth:9.11.17207")
 }

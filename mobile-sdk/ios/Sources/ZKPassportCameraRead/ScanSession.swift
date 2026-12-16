@@ -8,6 +8,8 @@ private let scanTimeout: TimeInterval = 90
 private let livenessTimeout: TimeInterval = 25
 // How long after the tilt checks' own timeout the scan is stopped for them
 private let tiltGrace: TimeInterval = 10
+// Tilt checks that end with more than this much of their time left were cut short
+private let tiltCutShortMargin: TimeInterval = 3
 
 // A fingertip on the page's edge covers under 2% of it; a label pasted over a printed field covers more
 private let maxOcclusionPart = 0.02
@@ -49,6 +51,10 @@ final class ScanSession {
     private var stillChecking: String { "Still checking the \(document). Keep holding it still" }
     private var sideText = ""
     private var tiltChecksRunning = false
+    // When this side's tilt checks started
+    private var tiltStart: ContinuousClock.Instant?
+    // Page numbers can't tell whose check ran out of time: Regula renumbers the sides once it knows the front
+    private var timedOutChecksOnFirstSide = 0
     // Regula locks its own text when the tilt checks start, until the next side. From the tilt's start to the next
     // side's first frame, this text replaces Regula's.
     private var fixedText: String? {
@@ -93,6 +99,10 @@ final class ScanSession {
 
     private func handle(_ action: DocReaderAction, _ results: DocumentReaderResults?, _ error: Error?) {
         guard continuation != nil else { return }
+        if action == .process || action == .morePagesAvailable, tiltCutShort(results) {
+            stop(refusedWith: .leftFrame)
+            return
+        }
         switch action {
         case .process:
             // Regula also finds shapes that are not an ID, and on the next side the side already read, but knows the
@@ -115,11 +125,16 @@ final class ScanSession {
             tiltChecksRunning = true
             showMessages()
             fixedText = tiltMessage
-            giveUp(after: livenessTimeout + tiltGrace, with: .authenticityTimeout)
+            if tiltStart == nil {
+                tiltStart = .now
+                giveUp(after: livenessTimeout + tiltGrace, with: .authenticityTimeout)
+            }
         case .morePagesAvailable:
             // Regula reads either side first, and an ID card's code lines are on its back
             let backRead = results?.mrzPosition?.contains(where: { $0.pageIndex == side }) == true
             side += 1
+            tiltStart = nil
+            timedOutChecksOnFirstSide = timedOutChecks(results)
             idFoundOnThisSide = false
             askForSide(backRead ? "Now show the front of your ID card" : "Now show the back of your ID card")
             // Regula's own text for this is blocked while a fixed text shows
@@ -132,7 +147,7 @@ final class ScanSession {
             if let results {
                 finish(.success(results))
             } else if let error {
-                finish(.failure(CameraReadError("The \(document) could not be read", regulaError: error)))
+                finish(.failure(CameraReadError("The \(document) could not be read", underlyingError: error)))
             } else {
                 finish(.failure(CameraReadError("No passport data could be read. Try again with better lighting.")))
             }
@@ -140,6 +155,18 @@ final class ScanSession {
             // Frames keep arriving until Regula stops
             break
         }
+    }
+
+    // Once the ID leaves the frame, Regula ends this side's tilt checks for good, with time left, and goes on without
+    // them or waits for ever
+    private func tiltCutShort(_ results: DocumentReaderResults?) -> Bool {
+        guard let tiltStart, tiltStart.duration(to: .now) < .seconds(livenessTimeout - tiltCutShortMargin) else { return false }
+        return timedOutChecks(results) > timedOutChecksOnFirstSide
+    }
+
+    private func timedOutChecks(_ results: DocumentReaderResults?) -> Int {
+        (results?.authenticityResults?.checks ?? []).flatMap { $0.elements ?? [] }
+            .filter { $0.elementDiagnose == .finishedByTimeout }.count
     }
 
     // Regula's frames carry the range the card was tilted through only while its tilt checks run

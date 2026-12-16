@@ -15,7 +15,7 @@ let package = Package(
         // The App Clip's prover, at the version the clip uses
         .package(url: "https://github.com/Swoir/Swoir", exact: "1.0.0-3"),
         .package(url: "https://github.com/Swoir/Swoirenberg.git", exact: "1.0.0-3"),
-        // Regula's Document Reader 9.11, newer than the ZKPassport app's 9.9: its tilt screen shows the user how to tilt
+        // Regula's Document Reader 9.11: its tilt screen shows the user how to tilt
         .package(url: "https://github.com/regulaforensics/DocumentReader-Swift-Package.git", exact: "9.11.7500"),
         .package(url: "https://github.com/regulaforensics/DocumentReaderFullAuth-Swift-Package.git", exact: "9.11.22081"),
     ],

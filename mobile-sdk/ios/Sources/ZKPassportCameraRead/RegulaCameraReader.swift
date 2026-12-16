@@ -99,7 +99,7 @@ private func regulaStep(failure: String,
             if succeeded {
                 continuation.resume()
             } else {
-                continuation.resume(throwing: CameraReadError(failure, regulaError: error))
+                continuation.resume(throwing: CameraReadError(failure, underlyingError: error))
             }
         }
     }

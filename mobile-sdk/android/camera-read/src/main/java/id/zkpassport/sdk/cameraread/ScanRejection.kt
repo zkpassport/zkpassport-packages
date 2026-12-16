@@ -40,6 +40,9 @@ internal sealed class ScanRejection(val text: String) {
     data object AuthenticityTimeout : ScanRejection(
         "The tilt check did not finish in time. When the app asks, pick the document up by its edges and tilt it slowly, following the animation, until it says it is done."
     )
+    data object LeftFrame : ScanRejection(
+        "The document moved out of the camera's view before the tilt check was done. Keep all of it inside the frame while you tilt it, then hold it still until the app moves on."
+    )
     data object AuthenticityUnavailable : ScanRejection(
         "This version of the app can't verify the page's security features."
     )
@@ -62,9 +65,13 @@ internal class CameraReadException(message: String) : Exception(message) {
 
     private companion object {
         // Misread code lines also disagree with the printed details and can carry a past date: one cause, one text
+        val ScanRejection.comesFromMisreadMrz: Boolean
+            get() = this == ScanRejection.TextInvalid || this is ScanRejection.TextUnread ||
+                this == ScanRejection.SidesMismatch || this == ScanRejection.Expired
+
         fun shownText(rejections: List<ScanRejection>): String {
             val misread = ScanRejection.MrzInvalid in rejections
-            val shown = if (misread) rejections - ScanRejection.TextInvalid - ScanRejection.Expired else rejections
+            val shown = if (misread) rejections.filterNot { it.comesFromMisreadMrz } else rejections
             return shown.joinToString("\n\n") { it.text }
         }
     }
