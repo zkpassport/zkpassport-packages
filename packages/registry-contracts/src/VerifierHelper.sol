@@ -581,7 +581,7 @@ contract VerifierHelper {
                 "Invalid Aadhaar address certificate root"
             );
         } else if (tier == VerificationTier.DEVICE_ATTESTED || tier == VerificationTier.SELF_DECLARED) {
-            _checkAddressAttestation(method, inputs, timestamp);
+            _checkAddressAttestation(method, inputs);
         } else {
             revert("Address verification method not supported");
         }
@@ -593,8 +593,9 @@ contract VerifierHelper {
         require(inputs.hasLocation == (tier == VerificationTier.SELF_DECLARED), "Invalid address location");
     }
 
-    // A device attestation must be the ZKPassport app's in production, on the platform the method names
-    function _checkAddressAttestation(uint256 method, AddressInputs memory inputs, uint256 timestamp) private view {
+    // A device attestation must be the ZKPassport app's in production, on the platform the method names, under a
+    // revocation root accepted when the proof lands, as for a face match
+    function _checkAddressAttestation(uint256 method, AddressInputs memory inputs) private view {
         require(
             FaceMatch.isGenuine(inputs.anchor, inputs.environment, inputs.appIdHash, inputs.integrityPublicKeyHash),
             "Invalid address attestation"
@@ -608,7 +609,7 @@ contract VerifierHelper {
         require(
             isIos
                 ? inputs.revocationRoot == 0
-                : AttestationRevocation.isRootAccepted(rootRegistry, inputs.revocationRoot, timestamp),
+                : AttestationRevocation.isRootAccepted(rootRegistry, inputs.revocationRoot, block.timestamp),
             "Invalid address attestation revocation root"
         );
     }

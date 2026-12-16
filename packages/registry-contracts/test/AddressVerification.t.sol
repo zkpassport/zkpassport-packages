@@ -22,6 +22,7 @@ contract AddressVerificationTest is Test {
     uint256 constant HOLDER_LINK = 8;
     uint256 constant ROOT_KEY = 9;
     uint256 constant ENVIRONMENT = 41;
+    uint256 constant REVOCATION_ROOT = 106;
     uint256 constant AFTER_CORE = 138;
 
     VerifierHelper helper;
@@ -123,6 +124,20 @@ contract AddressVerificationTest is Test {
         revocationRegistry.setShouldReturnValid(false);
         vm.expectRevert("Invalid address attestation revocation root");
         helper.getAddressVerificationMethod(PROOF_TIME, fixture("self-declared-android"));
+    }
+
+    function testChecksAnAndroidRevocationRootWhenTheProofLands() public {
+        bytes memory inputs = fixture("self-declared-android");
+        bytes32 revocationRoot;
+        assembly {
+            revocationRoot := mload(add(inputs, add(32, REVOCATION_ROOT)))
+        }
+        vm.warp(PROOF_TIME + 1 hours);
+        vm.expectCall(
+            address(revocationRegistry),
+            abi.encodeCall(MockRegistry.isRootValid, (revocationRoot, PROOF_TIME + 1 hours))
+        );
+        helper.getAddressVerificationMethod(PROOF_TIME, inputs);
     }
 
     function testRefusesAChipAddressWithAnchorsOrAnotherDocument() public {
