@@ -36,6 +36,7 @@ export function serveCircuits(
 ): (url: string) => Response | undefined {
   const bodies = new Map<string, object>([
     [`${circuitUrl}/by-version/${manifest.version}/manifest.json`, manifest],
+    [`${circuitUrl}/by-root/${manifest.root}/manifest.json`, manifest],
     ...circuits.map(
       (circuit) => [`${circuitUrl}/by-hash/${circuit.vkey_hash}.json`, circuit] as const,
     ),

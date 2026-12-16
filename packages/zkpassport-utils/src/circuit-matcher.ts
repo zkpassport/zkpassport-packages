@@ -8,6 +8,7 @@ import {
   isChiplessPassport,
 } from "./circuits/attested-id"
 import {
+  aadhaarToDg1,
   calculateAadhaarPrivateNullifier,
   getAadhaarDataFromPassport,
   getAadhaarPhotoHash,
@@ -411,9 +412,7 @@ async function getPrivateNullifier(
 ): Promise<Binary> {
   if (isAadhaarPassport(passport)) {
     return Binary.from(
-      await calculateAadhaarPrivateNullifier(
-        getAadhaarPhotoHash(getAadhaarDataFromPassport(passport)),
-      ),
+      await calculateAadhaarPrivateNullifier(aadhaarToDg1(getAadhaarDataFromPassport(passport))),
     )
   }
   if (isChiplessPassport(passport)) {
