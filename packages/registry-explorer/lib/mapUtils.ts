@@ -1,3 +1,4 @@
+import { countryCodeFromName } from "@zkpassport/utils"
 import { CountryData, GeographyObject } from "./types"
 
 // Legend data for private key usage period coverage levels
@@ -36,6 +37,10 @@ export const getCountryCode = (
       countryNameToCode[countryName] || countryNameToCode[countryName.toLowerCase()]
     if (codeFromName && data[codeFromName]) {
       return codeFromName
+    }
+    const codeFromTable = countryCodeFromName(countryName)
+    if (codeFromTable && data[codeFromTable]) {
+      return codeFromTable
     }
   }
 
