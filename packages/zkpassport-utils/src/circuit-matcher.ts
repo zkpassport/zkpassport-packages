@@ -16,7 +16,6 @@ import {
 } from "./circuits/aadhaar"
 import { AsnParser } from "@peculiar/asn1-schema"
 import { AuthorityKeyIdentifier } from "@peculiar/asn1-x509"
-import { Alpha3Code } from "i18n-iso-countries"
 import { redcLimbsFromBytes } from "./barrett-reduction"
 import { Binary, HexString } from "./binary"
 import {
@@ -64,6 +63,7 @@ import type {
   PackagedCertificatesFile,
 } from "./types"
 import {
+  CountryCode,
   ECDSADSCDataInputs,
   IDCredential,
   IDDataInputs,
@@ -1197,7 +1197,7 @@ export async function getNationalityExclusionCircuitInputs(
   const countryList: number[] = []
   for (let i = 0; i < (query.nationality?.out ?? []).length; i++) {
     const country: string = (query.nationality?.out ?? [])[i]
-    countryList.push(getCountryWeightedSum(country as Alpha3Code))
+    countryList.push(getCountryWeightedSum(country as CountryCode))
   }
 
   return {
@@ -1249,7 +1249,7 @@ export async function getIssuingCountryExclusionCircuitInputs(
   const countryList: number[] = []
   for (let i = 0; i < (query.issuing_country?.out ?? []).length; i++) {
     const country: string = (query.issuing_country?.out ?? [])[i]
-    countryList.push(getCountryWeightedSum(country as Alpha3Code))
+    countryList.push(getCountryWeightedSum(country as CountryCode))
   }
 
   return {

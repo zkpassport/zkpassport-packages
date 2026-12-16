@@ -1,3 +1,4 @@
+import { countryCodeFromName } from "@zkpassport/utils"
 import { CountryData, GeographyObject } from "./types"
 
 // Legend data for private key usage period coverage levels
@@ -9,6 +10,16 @@ export const COVERAGE_LEGEND_ITEMS = [
   { color: "#93C5FD", label: "Low (1-25%)" },
   { color: "#374151", label: "No coverage (0%)" },
 ] as const
+
+const MAP_FILE_NAME_CODES: Record<string, string> = {
+  "Bosnia and Herz.": "BIH",
+  "Dominican Rep.": "DOM",
+  "Eq. Guinea": "GNQ",
+  "Falkland Is.": "FLK",
+  "Macedonia": "MKD",
+  "S. Sudan": "SSD",
+  "Solomon Is.": "SLB",
+}
 
 // Function to get country code from geography object
 export const getCountryCode = (
@@ -36,6 +47,10 @@ export const getCountryCode = (
       countryNameToCode[countryName] || countryNameToCode[countryName.toLowerCase()]
     if (codeFromName && data[codeFromName]) {
       return codeFromName
+    }
+    const codeFromTable = MAP_FILE_NAME_CODES[countryName] ?? countryCodeFromName(countryName)
+    if (codeFromTable && data[codeFromTable]) {
+      return codeFromTable
     }
   }
 

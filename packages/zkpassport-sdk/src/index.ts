@@ -160,12 +160,6 @@ function enforceUniqueIdentifierType(
 export {
   getChainFromId,
   getIdFromChain,
-  SANCTIONED_COUNTRIES,
-  EU_COUNTRIES,
-  EEA_COUNTRIES,
-  SCHENGEN_COUNTRIES,
-  ASEAN_COUNTRIES,
-  MERCOSUR_COUNTRIES,
   ProofType,
   ProofTypeLength,
   NullifierType,
