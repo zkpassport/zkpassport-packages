@@ -20,7 +20,6 @@ import {
   VerificationMethod,
   VerificationTier,
 } from "../types/verification-method"
-import type { Query } from "../types"
 import { numberToBytesBE, packBeBytesIntoField, packBeBytesIntoFields } from "../utils"
 
 /** How the address is tied to the ID that proves identity */
