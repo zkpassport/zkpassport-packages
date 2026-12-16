@@ -2,23 +2,22 @@ package id.zkpassport.sdk.cameraread
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import com.regula.documentreader.api.DocumentReader
-import com.regula.documentreader.api.completions.IDocumentReaderPrepareDbCompletion
-import com.regula.documentreader.api.completions.model.PrepareProgress
 import com.regula.documentreader.api.enums.Scenario
 import com.regula.documentreader.api.errors.DocumentReaderException
 import com.regula.documentreader.api.params.DocReaderConfig
 import id.zkpassport.sdk.CameraIdReader
 import id.zkpassport.sdk.CameraRead
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
-
-// Every document of every country, with the authenticity checks a phone can run
-private const val DATABASE_ID = "FullAuthLight"
 
 /**
  * Reads a passport or ID card without a chip with Regula's Document Reader, and checks that it is a real document
@@ -28,6 +27,10 @@ private const val DATABASE_ID = "FullAuthLight"
  * `licence` is the content of our Regula licence file. Regula accepts it only in an app whose package name it lists.
  */
 class RegulaCameraReader(private val licence: ByteArray) : CameraIdReader {
+    override fun prepare(context: Context) {
+        if (!DocumentReader.Instance().isReady) RegulaDatabase.download(context)
+    }
+
     override suspend fun read(activity: Activity, onStatus: (String) -> Unit): CameraRead = withContext(Dispatchers.Main) {
         val twoSided = askIfTwoSided(activity)
         prepareReader(activity, onStatus)
@@ -53,11 +56,11 @@ class RegulaCameraReader(private val licence: ByteArray) : CameraIdReader {
 
     private suspend fun prepareReader(activity: Activity, onStatus: (String) -> Unit) {
         val reader = DocumentReader.Instance()
-        if (!reader.isReady || reader.version?.database?.databaseID != DATABASE_ID) {
+        if (!reader.isReady || reader.version?.database?.databaseID != RegulaDatabase.ID) {
             loadDatabaseAndStart(activity, onStatus)
             // Regula keeps the database it loaded first, so another one is removed before ours can load
             val loaded = reader.version?.database?.databaseID
-            if (loaded != null && loaded != DATABASE_ID) {
+            if (loaded != null && loaded != RegulaDatabase.ID) {
                 reader.removeDatabase(activity)
                 reader.deinitializeReader()
                 loadDatabaseAndStart(activity, onStatus)
@@ -71,14 +74,10 @@ class RegulaCameraReader(private val licence: ByteArray) : CameraIdReader {
     private suspend fun loadDatabaseAndStart(activity: Activity, onStatus: (String) -> Unit) {
         val reader = DocumentReader.Instance()
         onStatus("Almost ready...")
-        regulaStep("The document database could not be loaded") { done ->
-            reader.prepareDatabase(activity, DATABASE_ID, object : IDocumentReaderPrepareDbCompletion() {
-                override fun onPrepareProgressChanged(progress: PrepareProgress) {
-                    activity.runOnUiThread { onStatus("Loading… ${progress.progress}%") }
-                }
-
-                override fun onPrepareCompleted(succeeded: Boolean, error: DocumentReaderException?) = done(succeeded, error)
-            })
+        coroutineScope {
+            val showProgress = launch { RegulaDatabase.percent.filterNotNull().collect { onStatus("Loading… $it%") } }
+            RegulaDatabase.download(activity).await()
+            showProgress.cancel()
         }
         onStatus("Almost ready...")
         // The licence ships with the app, so there is nothing to fetch online
@@ -90,7 +89,7 @@ class RegulaCameraReader(private val licence: ByteArray) : CameraIdReader {
 }
 
 // Regula reports the result of a start-up step once, as a flag and its own error
-private suspend fun regulaStep(
+internal suspend fun regulaStep(
     failure: String,
     step: (done: (Boolean, DocumentReaderException?) -> Unit) -> Unit,
 ) = suspendCoroutine { continuation ->

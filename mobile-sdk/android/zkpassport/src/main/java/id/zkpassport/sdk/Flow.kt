@@ -339,6 +339,7 @@ private fun VerificationFlow(
     }
 
     fun scanId() {
+        if (IdType.CAMERA_READ in offeredIdTypes) cameraReader?.prepare(context)
         if (offeredIdTypes.size == 1) scan(offeredIdTypes.single()) else step = Step.ChooseIdType
     }
 

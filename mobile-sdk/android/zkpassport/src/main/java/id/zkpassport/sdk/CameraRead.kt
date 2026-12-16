@@ -1,6 +1,7 @@
 package id.zkpassport.sdk
 
 import android.app.Activity
+import android.content.Context
 import id.zkpassport.sdk.core.IdData
 
 /** What a camera read of an ID without a chip gives. */
@@ -16,6 +17,12 @@ class CameraRead(
  * library `camera-read` has one made with Regula's Document Reader.
  */
 interface CameraIdReader {
+    /**
+     * Starts a download the camera needs, so the user waits less for it. Called once the user accepts a request that
+     * offers an ID without a chip. A failure shows only when `read` fails too.
+     */
+    fun prepare(context: Context) {}
+
     /**
      * `onStatus` gets a short text for the SDK's waiting screen while the camera is not shown yet. Throws
      * `CancellationException` when the user closes the camera, and an exception with a message when the ID is refused.

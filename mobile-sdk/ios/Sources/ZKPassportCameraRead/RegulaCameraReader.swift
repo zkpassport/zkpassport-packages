@@ -2,9 +2,6 @@ import DocumentReader
 import UIKit
 import ZKPassport
 
-// Every document of every country, with the authenticity checks a phone can run
-private let databaseID = "FullAuthLight"
-
 /// Reads a passport or ID card without a chip with Regula's Document Reader, and checks that it is a real
 /// document with the rules of the ZKPassport app. It changes the settings of Regula's shared reader and replaces
 /// a database the app loaded for its own scans.
@@ -14,6 +11,10 @@ public final class RegulaCameraReader: CameraIDReader {
     /// `licence` is the content of our Regula licence file. Regula accepts it only in an app whose bundle id it lists.
     public init(licence: Data) {
         self.licence = licence
+    }
+
+    public func prepare() {
+        Task { try? await RegulaDatabase.file() }
     }
 
     @MainActor
@@ -56,10 +57,10 @@ public final class RegulaCameraReader: CameraIDReader {
     @MainActor
     private func prepareReader(onStatus: @escaping @MainActor (String) -> Void) async throws {
         let reader = DocReader.shared
-        if !reader.isDocumentReaderIsReady || reader.version?.database.databaseID != databaseID {
+        if !reader.isDocumentReaderIsReady || reader.version?.database.databaseID != RegulaDatabase.id {
             try await loadDatabaseAndStart(onStatus: onStatus)
             // Regula keeps the database it loaded first, so another one is removed before ours can load
-            if let loaded = reader.version?.database.databaseID, loaded != databaseID {
+            if let loaded = reader.version?.database.databaseID, loaded != RegulaDatabase.id {
                 _ = try? await reader.removeDatabase()
                 reader.deinitializeReader()
                 try await loadDatabaseAndStart(onStatus: onStatus)
@@ -74,18 +75,25 @@ public final class RegulaCameraReader: CameraIDReader {
     private func loadDatabaseAndStart(onStatus: @escaping @MainActor (String) -> Void) async throws {
         let reader = DocReader.shared
         onStatus("Almost ready...")
-        try await regulaStep(failure: "The document database could not be loaded") { completion in
-            reader.prepareDatabase(databaseID: databaseID, progressHandler: { progress in
-                let percent = Int(progress.fractionCompleted * 100)
-                Task { @MainActor in onStatus("Loading… \(percent)%") }
-            }, completion: completion)
-        }
+        let database = try await databaseFile(onStatus: onStatus)
         onStatus("Almost ready...")
         let config = DocReader.Config(license: licence)
         // The licence ships with the app, so there is nothing to fetch online
         config.licenseUpdateCheck = false
+        config.databasePath = database.path
         try await regulaStep(failure: "The document reader could not start") { completion in
             reader.initializeReader(config: config, completion: completion)
+        }
+    }
+
+    @MainActor
+    private func databaseFile(onStatus: @escaping @MainActor (String) -> Void) async throws -> URL {
+        RegulaDatabase.onProgress = { done in onStatus("Loading… \(Int(done * 100))%") }
+        defer { RegulaDatabase.onProgress = { _ in } }
+        do {
+            return try await RegulaDatabase.file()
+        } catch {
+            throw CameraReadError("The document database could not be loaded", underlyingError: error)
         }
     }
 }

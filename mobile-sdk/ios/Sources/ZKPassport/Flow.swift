@@ -184,6 +184,7 @@ struct VerificationFlowView: View {
 
     private func chooseDocument() {
         let offered = offeredIdTypes
+        if offered.contains(.cameraRead) { cameraReader?.prepare() }
         if offered.count == 1 {
             scan(offered[0])
         } else {
