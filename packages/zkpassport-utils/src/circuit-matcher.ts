@@ -1577,10 +1577,6 @@ export async function getFacematchCircuitInputs(
 }
 
 /**
- * Generate circuit inputs for the oprf_auth circuit.
- * This circuit proves the blinded OPRF query was derived from the committed DG2 hash.
- */
-/**
  * The inputs of an address circuit that come from the ID and the request, for a document address
  * (tier 2): the ID's salted values and commitment, the address and the request. The device's
  * attestation over the address supplies the rest. The private nullifier is hidden, so the proof
@@ -1629,6 +1625,10 @@ export async function getAddressCircuitInputs(
   }
 }
 
+/**
+ * Generate circuit inputs for the oprf_auth circuit.
+ * This circuit proves the blinded OPRF query was derived from the committed DG2 hash.
+ */
 export async function getOprfAuthCircuitInputs(
   passport: PassportViewModel,
   salts: IntegrityToDisclosureSalts,
@@ -1648,14 +1648,7 @@ export async function getOprfAuthCircuitInputs(
 
   return {
     inputs: {
-      ...(await getSaltedValuesForDisclosureCircuit(
-        passport,
-        idData,
-        privateNullifier,
-        salts,
-        false,
-        true,
-      )),
+      ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
       comm_in: commIn.toHex(),
       beta: `0x${beta.toString(16)}`,
     },
