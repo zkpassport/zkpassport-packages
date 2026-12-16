@@ -23,6 +23,7 @@ import {
   VerificationTier,
   serializeAllowedVerificationMethods,
   isCircuitVersion,
+  isSupportedCircuitVersion,
   isVerificationMethodAllowed,
   normalizeHostname,
   type AllowedVerificationMethod,
@@ -1068,8 +1069,12 @@ export class ZKPassport {
     // state the same well-formed one: a proof without it would be read with the layout of
     // circuits made before the verification method existed, as a chip read
     const version = proofs[0]?.version
-    if (!isCircuitVersion(version) || proofs.some((proof) => proof.version !== version)) {
-      console.warn("The proofs must all state the same circuit version")
+    if (
+      !isCircuitVersion(version) ||
+      !isSupportedCircuitVersion(version) ||
+      proofs.some((proof) => proof.version !== version)
+    ) {
+      console.warn("The proofs must all state the same circuit version, and a supported one")
       return { uniqueIdentifier: undefined, uniqueIdentifierType: undefined, verified: false }
     }
 
