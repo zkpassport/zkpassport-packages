@@ -19,10 +19,12 @@ import com.regula.documentreader.api.params.AuthenticityParams
 import com.regula.documentreader.api.params.LivenessParams
 import com.regula.documentreader.api.params.OcclusionCheckParams
 import com.regula.documentreader.api.results.DocumentReaderResults
+import com.regula.documentreader.api.results.ElementPosition
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 
 // How long the scanner may look for a page it can read
 private const val SCAN_TIMEOUT_MS = 90_000L
@@ -32,6 +34,12 @@ private const val LIVENESS_TIMEOUT_S = 25
 private const val TILT_GRACE_S = 10
 // Tilt checks that end with more than this much of their time left were cut short
 private const val TILT_CUT_SHORT_MARGIN_S = 3
+// A tilted ID turns by about 20 degrees at most in the picture and keeps about 80% of its width
+private const val MAX_TURN_DEGREES = 25
+private const val MIN_WIDTH_SHARE = 0.7
+private const val MAX_AWAY_MS = 1_000L
+// After the tilt, Regula gives no position for up to 4 s while it still reads the ID
+private const val MAX_UNSEEN_MS = 8_000L
 
 // A fingertip on the page's edge covers under 2% of it; a label pasted over a printed field covers more
 private const val MAX_OCCLUSION_PART = 0.02
@@ -64,7 +72,7 @@ private val regulaMessages = mapOf(
 internal class ScanSession(private val activity: Activity, private val twoSided: Boolean) {
     private val reader = DocumentReader.Instance()
     private val timers = Handler(Looper.getMainLooper())
-    private val stillCheckingTimer = Handler(Looper.getMainLooper())
+    private val statusTimer = Handler(Looper.getMainLooper())
     private var continuation: CancellableContinuation<DocumentReaderResults>? = null
     // The page index of the side shown: Regula's results hold the ID's position on every side read so far
     private var side = 0
@@ -79,6 +87,12 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
     private var tiltStartedAtMs: Long? = null
     // Page numbers can't tell whose check ran out of time: Regula renumbers the sides once it knows the front
     private var timedOutChecksOnFirstSide = 0
+    // Where this side was when its tilt checks started
+    private var tiltStartPosition: ElementPosition? = null
+    private var awaySinceMs: Long? = null
+    private var unseenSinceMs: Long? = null
+    // Regula's results keep the position of the side already read
+    private var positionsOfFirstSide = 0
     private var messages = regulaMessages
     // Regula holds this callback only weakly, and its camera screen reads it once, when it opens: so one callback,
     // kept here, serves the whole scan
@@ -89,10 +103,10 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
         set(text) {
             if (text == field) return
             field = text
-            reader.customization().edit().setStatus(text).applyImmediately(activity)
-            stillCheckingTimer.removeCallbacksAndMessages(null)
-            if (text == holdStill) stillCheckingTimer.postDelayed({ fixedText = stillChecking }, STILL_CHECKING_DELAY_MS)
+            fixedTextSetAtMs = SystemClock.elapsedRealtime()
+            showFixedText()
         }
+    private var fixedTextSetAtMs = 0L
 
     // Regula draws the border green only while it sees the ID, and loses it for a moment before it turns the
     // flashlight on: once a frame of this side shows the ID, the border stays green
@@ -111,7 +125,7 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
             this.continuation = continuation
             continuation.invokeOnCancellation {
                 timers.removeCallbacksAndMessages(null)
-                stillCheckingTimer.removeCallbacksAndMessages(null)
+                statusTimer.removeCallbacksAndMessages(null)
             }
             giveUp(SCAN_TIMEOUT_MS, ScanRejection.NoCleanRead)
             val config = ScannerConfig.Builder(Scenario.SCENARIO_FULL_AUTH).build()
@@ -123,7 +137,9 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
 
     private fun handle(action: Int, results: DocumentReaderResults?, error: DocumentReaderException?) {
         if (continuation == null) return
-        if ((action == DocReaderAction.PROCESS || action == DocReaderAction.MORE_PAGES_AVAILABLE) && tiltCutShort(results)) {
+        val sideRead = action == DocReaderAction.MORE_PAGES_AVAILABLE || action == DocReaderAction.COMPLETE
+        val frame = action == DocReaderAction.PROCESS || action == DocReaderAction.PROCESS_WHITE_FLASHLIGHT
+        if ((action == DocReaderAction.PROCESS || sideRead) && tiltCutShort(results) || frame && movedAway(results)) {
             stop(ScanRejection.LeftFrame)
             return
         }
@@ -150,6 +166,10 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
                 // Regula turns the flashlight on only once it found the ID. On Android it sometimes reports nothing
                 // earlier for a card's front.
                 if (!idFoundOnThisSide) idFoundOnThisSide = true
+                if (tiltStartedAtMs == null) {
+                    tiltStartedAtMs = SystemClock.elapsedRealtime()
+                    giveUp((LIVENESS_TIMEOUT_S + TILT_GRACE_S) * 1_000L, ScanRejection.AuthenticityTimeout)
+                }
                 if (!tiltChecksRunning) {
                     tiltChecksRunning = true
                     showMessages()
@@ -160,16 +180,15 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
                 ) {
                     fixedText = holdStill
                 }
-                if (tiltStartedAtMs == null) {
-                    tiltStartedAtMs = SystemClock.elapsedRealtime()
-                    giveUp((LIVENESS_TIMEOUT_S + TILT_GRACE_S) * 1_000L, ScanRejection.AuthenticityTimeout)
-                }
             }
             DocReaderAction.MORE_PAGES_AVAILABLE -> {
                 // Regula reads either side first, and an ID card's code lines are on its back
                 val backRead = results?.mrzPosition.orEmpty().any { it.pageIndex == side }
                 side += 1
                 tiltStartedAtMs = null
+                tiltStartPosition = null
+                unseenSinceMs = null
+                positionsOfFirstSide = results?.documentPosition.orEmpty().size
                 timedOutChecksOnFirstSide = timedOutChecks(results)
                 idFoundOnThisSide = false
                 askForSide(if (backRead) "Now show the front of your ID card" else "Now show the back of your ID card")
@@ -193,6 +212,19 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
         }
     }
 
+    // While the tilt checks run, the seconds they have left count down behind the text, as in the ZKPassport app
+    private fun showFixedText() {
+        statusTimer.removeCallbacksAndMessages(null)
+        val now = SystemClock.elapsedRealtime()
+        val heldStillForLong = fixedText == holdStill && now - fixedTextSetAtMs >= STILL_CHECKING_DELAY_MS
+        val text = if (heldStillForLong) stillChecking else fixedText
+        val secondsLeft = tiltStartedAtMs?.let { LIVENESS_TIMEOUT_S - (now - it) / 1_000 } ?: 0
+        if (secondsLeft > 0) statusTimer.postDelayed({ showFixedText() }, 1_000)
+        reader.customization().edit()
+            .setStatus(if (secondsLeft > 0) "$text · ${secondsLeft}s" else text)
+            .applyImmediately(activity)
+    }
+
     // Once the ID leaves the frame, Regula ends this side's tilt checks for good, with time left, and goes on without
     // them or waits for ever
     private fun tiltCutShort(results: DocumentReaderResults?): Boolean {
@@ -204,6 +236,26 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
     private fun timedOutChecks(results: DocumentReaderResults?): Int =
         results?.authenticityResult?.checks.orEmpty().flatMap { it.elements }
             .count { it.elementDiagnose == eCheckDiagnose.FINISHED_BY_TIMEOUT }
+
+    // Regula never says that the ID is gone: it waits for it, or goes on with anything else it takes for one, at
+    // another place. A short misread does not count.
+    private fun movedAway(results: DocumentReaderResults?): Boolean {
+        if (tiltStartedAtMs == null) return false
+        val now = SystemClock.elapsedRealtime()
+        // The side shown comes first
+        val positions = results?.documentPosition.orEmpty()
+        if (positions.size <= positionsOfFirstSide) {
+            val unseenSince = unseenSinceMs ?: now.also { unseenSinceMs = it }
+            return now - unseenSince >= MAX_UNSEEN_MS
+        }
+        unseenSinceMs = null
+        val position = positions.first()
+        val start = tiltStartPosition ?: position.also { tiltStartPosition = it }
+        val turn = abs(position.angle - start.angle) % 360
+        val jumped = minOf(turn, 360 - turn) > MAX_TURN_DEGREES || position.width < start.width * MIN_WIDTH_SHARE
+        awaySinceMs = if (jumped) awaySinceMs ?: now else null
+        return now - (awaySinceMs ?: now) >= MAX_AWAY_MS
+    }
 
     // A page Regula can never read cleanly would keep the camera open for ever
     private fun giveUp(afterMs: Long, reason: ScanRejection) {
@@ -219,7 +271,7 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
 
     private fun finish(result: Result<DocumentReaderResults>) {
         timers.removeCallbacksAndMessages(null)
-        stillCheckingTimer.removeCallbacksAndMessages(null)
+        statusTimer.removeCallbacksAndMessages(null)
         continuation?.resumeWith(result)
         continuation = null
     }
