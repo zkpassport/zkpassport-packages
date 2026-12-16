@@ -24,8 +24,7 @@ export default defineConfig(
     minify: !isDev,
     // For release builds, externalize workspace deps so outputs stay modular
     // For dev builds, inline them for instant edits
-    ...(isDev
-      ? { noExternal: [/@zkpassport\/.*/] }
-      : { external: ["@zkpassport/utils", "@zkpassport/registry"] }),
+    noExternal: [/^i18n-iso-countries\/langs\//, ...(isDev ? [/@zkpassport\/.*/] : [])],
+    ...(isDev ? {} : { external: ["@zkpassport/utils", "@zkpassport/registry"] }),
   })),
 )

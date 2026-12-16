@@ -1,4 +1,4 @@
-import { Alpha3Code, getAlpha3Code, registerLocale } from "i18n-iso-countries"
+import i18nIsoCountries, { type Alpha3Code } from "i18n-iso-countries"
 import i18en from "i18n-iso-countries/langs/en.json"
 import type {
   BoundData,
@@ -14,6 +14,8 @@ import type {
   SupportedChain,
 } from "@zkpassport/utils"
 import type { OfflineQueryBuilderResult, QueryBuilder } from "./types"
+
+const { getAlpha3Code, registerLocale } = i18nIsoCountries
 
 // Country-name normalization needs the English locale registered (idempotent)
 registerLocale(i18en)

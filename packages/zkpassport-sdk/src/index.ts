@@ -28,7 +28,7 @@ import {
   type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 import { noLogger as logger } from "./logger"
-import { Buffer } from "buffer/"
+import { Buffer } from "buffer/index.js"
 import { createRegistryClient } from "@zkpassport/registry"
 import { Bridge, BridgeInterface, type KeyPair } from "@obsidion/bridge"
 import {

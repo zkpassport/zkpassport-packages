@@ -4,7 +4,7 @@ import {
   type PackagedCircuit,
   type ProofResult,
 } from "@zkpassport/utils"
-import { Buffer } from "buffer/"
+import { Buffer } from "buffer/index.js"
 
 export type BBVersion = "v5" | "v6"
 
