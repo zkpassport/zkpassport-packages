@@ -11,6 +11,16 @@ export const COVERAGE_LEGEND_ITEMS = [
   { color: "#374151", label: "No coverage (0%)" },
 ] as const
 
+const MAP_FILE_NAME_CODES: Record<string, string> = {
+  "Bosnia and Herz.": "BIH",
+  "Dominican Rep.": "DOM",
+  "Eq. Guinea": "GNQ",
+  "Falkland Is.": "FLK",
+  "Macedonia": "MKD",
+  "S. Sudan": "SSD",
+  "Solomon Is.": "SLB",
+}
+
 // Function to get country code from geography object
 export const getCountryCode = (
   geo: GeographyObject,
@@ -38,7 +48,7 @@ export const getCountryCode = (
     if (codeFromName && data[codeFromName]) {
       return codeFromName
     }
-    const codeFromTable = countryCodeFromName(countryName)
+    const codeFromTable = MAP_FILE_NAME_CODES[countryName] ?? countryCodeFromName(countryName)
     if (codeFromTable && data[codeFromTable]) {
       return codeFromTable
     }
