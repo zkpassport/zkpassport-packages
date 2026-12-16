@@ -45,7 +45,7 @@ const fixtures: Record<string, AddressParameters> = {
   },
   "attested-ios": {
     verificationMethod: VerificationMethod.ATTESTED_CAPTURE_IOS,
-    holderLink: AddressHolderLink.SAME_DOCUMENT,
+    holderLink: AddressHolderLink.FACE_MATCH,
     anchors: {
       kind: "attested",
       attestationRootKeyLeaf: APPLE_ROOT_KEY_HASH,
@@ -58,7 +58,7 @@ const fixtures: Record<string, AddressParameters> = {
   },
   "self-declared-android": {
     verificationMethod: VerificationMethod.SELF_DECLARED_ANDROID,
-    holderLink: AddressHolderLink.FACE_MATCH,
+    holderLink: AddressHolderLink.SAME_DOCUMENT,
     anchors: {
       kind: "attested",
       attestationRootKeyLeaf: GOOGLE_ECDSA_ROOT_KEY_HASH,

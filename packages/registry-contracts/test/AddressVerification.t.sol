@@ -78,18 +78,19 @@ contract AddressVerificationTest is Test {
         helper.getAddressVerificationMethod(PROOF_TIME, inputs);
     }
 
-    function testReadsAnAddressTheIosAppAttested() public view {
+    function testReadsAnAddressTheIosAppAttestedFromAnotherDocument() public view {
         bytes memory inputs = fixture("attested-ios");
 
         assertEq(helper.getAddress(PROOF_TIME, inputs), unicode"Heidestraße 17\n51147 Köln");
         assertEq(helper.getAddressVerificationMethod(PROOF_TIME, inputs), VerificationMethod.ATTESTED_CAPTURE_IOS);
+        assertEq(uint8(helper.getAddressHolderLink(PROOF_TIME, inputs)), uint8(AddressHolderLink.FACE_MATCH));
     }
 
-    function testReadsAnEnteredAddressFromAnotherDocumentWithItsLocation() public view {
+    function testReadsAnEnteredAddressWithItsLocation() public view {
         bytes memory inputs = fixture("self-declared-android");
 
         assertEq(helper.getAddressVerificationMethod(PROOF_TIME, inputs), VerificationMethod.SELF_DECLARED_ANDROID);
-        assertEq(uint8(helper.getAddressHolderLink(PROOF_TIME, inputs)), uint8(AddressHolderLink.FACE_MATCH));
+        assertEq(uint8(helper.getAddressHolderLink(PROOF_TIME, inputs)), uint8(AddressHolderLink.SAME_DOCUMENT));
 
         AddressLocation memory location = helper.getAddressLocation(PROOF_TIME, inputs);
         assertEq(location.latitude, 5093753);
@@ -162,7 +163,7 @@ contract AddressVerificationTest is Test {
     }
 
     function testRefusesAnUnknownRecordTrailingBytesOrAWrongLength() public {
-        // A sixth kind of record after the chip's core and disclosed address
+        // A record with an unknown tag after the chip's core and disclosed address
         uint256 afterRecords = AFTER_CORE + 3 + 256;
         bytes memory unknown = withByte(fixture("chip"), afterRecords, 6);
         vm.expectRevert("Invalid address record");
