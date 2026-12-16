@@ -236,21 +236,47 @@ describe("createVerification", () => {
     expect(statuses).toEqual(["in-progress"])
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    const proofs = [{ proof: "0x1" }]
+    expect(received).toMatchObject([{ proofs: [{ proof: "0x1" }], result: {} }])
+    expect(statuses).toEqual(["in-progress", "success"])
+  })
+
+  test("a policy sends the same request and gets the result in the query's layout", () => {
+    const { sentToPopup, emitFromPopup } = setupFakeWindow()
+    const received: unknown[] = []
+    createVerification(
+      () => ({
+        policy: { query: { age: { min: 18 } }, service: { scope: "signup" }, purpose: "Age check" },
+        bind: { chainId: 8453 },
+        onSuccess: (response: unknown) => void received.push(response),
+      }),
+      () => {},
+    ).verify()
+    emitFromPopup({ zkpassport: true, type: "ready" })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const configure = sentToPopup[0] as any
+    expect(configure.request).toEqual({
+      purpose: "Age check",
+      scope: "signup",
+      mode: "compressed-evm",
+    })
+    expect(configure.query).toEqual({ age: { gte: 18 }, bind: { chain: "base" } })
+
+    const proofs = [{ proof: "0x1", version: "0.21.0" }]
+    const result = { age: { gte: { expected: 18, result: true } }, bind: { chain: "base" } }
+    emitFromPopup({ zkpassport: true, type: "success", proofs, result })
     expect(received).toEqual([
       {
-        proofs,
         proof: {
           system: "zkpassport-noir-bb-v1",
-          circuitVersion: "",
-          mode: "fast",
+          circuitVersion: "0.21.0",
+          mode: "compressed-evm",
           proofs,
-          queryResult: {},
+          queryResult: result,
         },
-        result: {},
+        result: { age: { min: 18 } },
+        bind: { chainId: 8453 },
       },
     ])
-    expect(statuses).toEqual(["in-progress", "success"])
   })
 
   test("shows the error status when onSuccess vetoes by returning false", async () => {

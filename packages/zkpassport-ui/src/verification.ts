@@ -9,7 +9,9 @@ import {
 } from "@zkpassport/sdk/popup"
 import {
   getChainFromId,
+  inferProofMode,
   parsePolicyId,
+  toPolicy,
   toRequestResponse,
   toWireQuery,
   UNIQUE_IDENTIFIER_TYPES,
@@ -18,6 +20,7 @@ import {
   type PublicQuery as Query,
   type RequestResponse,
   type ServiceConfig,
+  type VerificationPolicy,
 } from "@zkpassport/sdk"
 
 import { detectMobileOs } from "./app-link"
@@ -54,41 +57,59 @@ export type VerificationOverrides = {
   popupUrl?: string
 }
 
-type Callbacks = {
-  onSuccess?: (
-    response: RequestResponse & {
-      credential?: PopupSuccess["credential"]
-      proofs: PopupSuccess["proofs"]
-    },
-  ) => unknown
-  onError?: (error: ZKPassportError) => void
-}
-
-type BaseVerificationOptions = Callbacks & {
-  purpose?: string
-  service?: ServiceConfig
+type SharedOptions = {
   bind?: BoundData
   overrides?: VerificationOverrides
+  onError?: (error: ZKPassportError) => void
 }
+type Credential = { credential?: PopupSuccess["credential"] }
+type MintBind = BoundData & { account: `0x${string}`; chainId: number }
+
+type PolicyOptions = SharedOptions & {
+  /** A query and service, or a policy id. With `mint`, an on-chain policy id. */
+  policy: VerificationPolicy | string
+  onSuccess?: (response: RequestResponse & Credential) => unknown
+  query?: never
+  policyId?: never
+  service?: never
+  purpose?: never
+} & ({ mode?: ProofMode; mint?: never } | { mint: true; bind: MintBind; mode?: never })
+
+/** @deprecated Pass `policy`. */
+type FlatOptions = SharedOptions & {
+  policy?: undefined
+  purpose?: string
+  service?: ServiceConfig
+  onSuccess?: (
+    response: Omit<PopupSuccess, "zkpassport" | "type" | "session"> &
+      Pick<RequestResponse, "proof">,
+  ) => unknown
+} & (
+    | { query?: Query; policyId?: string; mode?: ProofMode; mint?: never }
+    | { mint: true; policyId: string; bind: MintBind; query?: never; mode?: never }
+  )
 
 /**
  * A verification proves a query, proves a dashboard policy, or mints the credential an on-chain
  * policy defines. An on-chain policy is only evaluated by its contract, so it always mints.
  */
-export type VerificationOptions =
-  | (BaseVerificationOptions & {
-      query?: Query
-      policyId?: string
-      mode?: ProofMode
-      mint?: never
-    })
-  | (BaseVerificationOptions & {
-      mint: true
-      policyId: string
-      bind: BoundData & { account: `0x${string}`; chainId: number }
-      query?: never
-      mode?: never
-    })
+export type VerificationOptions = PolicyOptions | FlatOptions
+
+function flatten(options: VerificationOptions): FlatOptions {
+  if (options.policy === undefined) return options
+  const { query, id, service, purpose } = toPolicy(options.policy)
+  const mode = options.mint ? undefined : (options.mode ?? inferProofMode(options.bind))
+  return {
+    ...options,
+    policy: undefined,
+    onSuccess: undefined,
+    query,
+    policyId: id,
+    service,
+    purpose,
+    mode,
+  } as FlatOptions
+}
 
 export type VerificationController = {
   readonly state: VerificationState
@@ -139,9 +160,10 @@ function watchForHiddenPopup(onHidden: () => void): () => void {
 
 // Opens the hosted popup and tracks the outcome. Shared by both buttons and the React hook.
 export function createVerification(
-  getOptions: () => VerificationOptions,
+  getCallerOptions: () => VerificationOptions,
   onStateChange: (state: VerificationState) => void,
 ): VerificationController {
+  const getOptions = () => flatten(getCallerOptions())
   // A rebuilt tab has nothing else: its callbacks and its window handle went with the old page
   const resumableNow = (status: VerificationStatus) =>
     (status !== "in-progress" || isMobileLike()) &&
@@ -221,7 +243,7 @@ export function createVerification(
         kind,
         openInBrowserUrl ?? null,
       )
-      getOptions().onError?.(new ZKPassportError(kind, message, code))
+      getCallerOptions().onError?.(new ZKPassportError(kind, message, code))
     }
 
     let request: { config: PopupRequestConfig; query: object; credential?: PopupCredentialConfig }
@@ -265,14 +287,16 @@ export function createVerification(
           }
           let verdict: unknown
           try {
-            const current = getOptions()
-            verdict = current.onSuccess?.({
-              ...response,
-              ...toRequestResponse(
-                response,
-                current.mint ? "compressed-evm" : (current.mode ?? "fast"),
-              ),
-            })
+            const { mint, mode = "fast" } = getOptions()
+            const envelope = toRequestResponse(response, mint ? "compressed-evm" : mode)
+            const caller = getCallerOptions()
+            verdict =
+              caller.policy === undefined
+                ? caller.onSuccess?.({ ...response, proof: envelope.proof })
+                : caller.onSuccess?.({
+                    ...envelope,
+                    ...(response.credential && { credential: response.credential }),
+                  })
           } catch (reason) {
             logger.error(reason)
             finish("error")
@@ -348,7 +372,7 @@ export function createVerification(
 }
 
 /** Identifies what a button asks for, so a pending verification is only offered back to its own. */
-function toRequestKey(options: VerificationOptions): string {
+function toRequestKey(options: FlatOptions): string {
   // Everything that reaches the popup: a field left out lets buttons share a verification
   return JSON.stringify([
     options.policyId ?? null,
@@ -362,7 +386,7 @@ function toRequestKey(options: VerificationOptions): string {
   ])
 }
 
-function buildRequest(options: VerificationOptions): {
+function buildRequest(options: FlatOptions): {
   config: PopupRequestConfig
   query: object
   credential?: PopupCredentialConfig

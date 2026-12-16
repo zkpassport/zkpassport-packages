@@ -1,5 +1,6 @@
 import {
   NullifierType,
+  getChainFromId,
   type AllowedVerificationMethod,
   type FacematchMode,
   type ProofMode,
@@ -41,11 +42,21 @@ export const UNIQUE_IDENTIFIER_TYPES = {
   "none": NullifierType.NONE,
 } as const
 
-export type VerifyRequest = {
-  proof: ProofEnvelope
+/** What is proven and verified: a query, or the id of a dashboard policy that supplies one. */
+export type VerificationPolicy = {
+  version?: number
   service?: ServiceConfig
-  overrides?: VerificationConfig
-} & ({ query: PublicQuery; policyId?: never } | { policyId: string; query?: never })
+  purpose?: string
+} & ({ query: PublicQuery; id?: never } | { id: string; query?: never })
+
+export function toPolicy(policy: VerificationPolicy | string): VerificationPolicy {
+  return typeof policy === "string" ? { id: policy } : policy
+}
+
+export function inferProofMode(bind?: PublicBoundData): ProofMode {
+  if (bind?.chainId === undefined) return "fast"
+  return getChainFromId(bind.chainId).startsWith("aztec") ? "compressed" : "compressed-evm"
+}
 
 type DateResult = { min?: string; max?: string; value?: string }
 type CountryResult = { included?: string[]; excluded?: string[]; value?: string }
@@ -78,12 +89,10 @@ export type RequestResponse = {
 }
 
 export type CreateRequestOptions = {
-  purpose?: string
-  mode?: ProofMode
-  service?: ServiceConfig
   bind?: PublicBoundData
+  mode?: ProofMode
   overrides?: { bridgeUrl?: string; cloudProverUrl?: string }
-} & ({ query: PublicQuery; policyId?: never } | { policyId: string; query?: never })
+}
 
 export type LegacyVerifyArguments = {
   proofs: Array<ProofResult>
@@ -101,13 +110,15 @@ export type LegacyVerifyArguments = {
 }
 
 export function toLegacyVerifyArguments(
-  { proof, query, service = {}, overrides }: VerifyRequest,
-  policy?: { id: string; query: WireQuery },
+  proof: ProofEnvelope,
+  { query, id, service = {} }: VerificationPolicy,
+  overrides?: VerificationConfig,
+  policyQuery?: WireQuery,
 ): LegacyVerifyArguments {
   if (!proof.queryResult) {
     throw new Error("The proof envelope has no `queryResult`, which verify() still needs.")
   }
-  const { bind: _, ...originalQuery }: WireQuery = policy ? policy.query : toWireQuery(query ?? {})
+  const { bind: _, ...originalQuery }: WireQuery = policyQuery ?? toWireQuery(query ?? {})
   // Bound data is not an input: the checks hold the client's value to the proofs' committed one
   if (proof.queryResult.bind) (originalQuery as WireQuery).bind = proof.queryResult.bind
   const identifier = service.uniqueIdentifierType
@@ -116,7 +127,7 @@ export function toLegacyVerifyArguments(
     originalQuery,
     queryResult: proof.queryResult,
     validity: service.validity,
-    scope: service.scope ?? policy?.id,
+    scope: service.scope ?? id,
     devMode: service.devMode,
     uniqueIdentifierType: identifier && UNIQUE_IDENTIFIER_TYPES[identifier],
     config: overrides,

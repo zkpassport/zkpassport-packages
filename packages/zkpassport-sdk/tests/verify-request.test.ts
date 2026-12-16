@@ -33,7 +33,7 @@ const proof: ProofEnvelope = {
 }
 const verified = { verified: true, uniqueIdentifier: "uid-1", uniqueIdentifierType: 1 }
 
-describe("verify({ proof })", () => {
+describe("verify(proof, policy)", () => {
   const originalFetch = globalThis.fetch
   let localSpy: ReturnType<typeof spyOn>
   beforeEach(() => {
@@ -45,10 +45,11 @@ describe("verify({ proof })", () => {
   })
 
   test("maps the query and the service to the original arguments", async () => {
-    const result = await new ZKPassport("example.com").verify({
-      proof,
+    const policy = {
       query: { age: { min: 18 } },
       service: { scope: "signup", uniqueIdentifierType: "salted", validity: 60, devMode: true },
+    } as const
+    const result = await new ZKPassport("example.com").verify(proof, policy, {
       overrides: { rpcUrl: "http://rpc.test" },
     })
     expect(result).toEqual({ ...verified, ...publicResult } as any)
@@ -70,12 +71,12 @@ describe("verify({ proof })", () => {
         policies: [{ id: "kyc-v1", query: { age: { gte: 18 } } }],
       })) as unknown as typeof globalThis.fetch
     const zk = new ZKPassport("example.com")
-    expect(await zk.verify({ proof, policyId: "kyc-v1" })).toMatchObject(verified)
+    expect(await zk.verify(proof, "kyc-v1")).toMatchObject(verified)
     expect(localSpy.mock.calls[0][0]).toMatchObject({
       originalQuery: { age: { gte: 18 } },
       scope: "kyc-v1",
     })
-    await expect(zk.verify({ proof, policyId: "0x7b" })).rejects.toThrow("on-chain")
+    await expect(zk.verify(proof, "0x7b")).rejects.toThrow("on-chain")
   })
 
   test("a failing proof and the original call form return the original shape", async () => {
@@ -85,28 +86,26 @@ describe("verify({ proof })", () => {
     const failed = { verified: false, queryResultErrors: { age: { gte: { message: "no" } } } }
     localSpy.mockResolvedValue(failed)
     const overrides = { registryChain: "base" as const }
-    expect(await zk.verify({ proof, query: { age: { min: 18 } }, overrides })).toEqual(
+    expect(await zk.verify(proof, { query: { age: { min: 18 } } }, { overrides })).toEqual(
       failed as any,
     )
   })
 
   test("rejects an envelope without the query result", async () => {
     const zk = new ZKPassport("example.com")
-    await expect(
-      zk.verify({ proof: { ...proof, queryResult: undefined }, query: {} }),
-    ).rejects.toThrow("queryResult")
+    await expect(zk.verify({ ...proof, queryResult: undefined }, { query: {} })).rejects.toThrow(
+      "queryResult",
+    )
   })
 
   test("createRequest builds the request and hands onSuccess the envelope verify() takes", async () => {
     MockWebSocket.clearHub()
     globalThis.fetch = (async () => new Response("{}", { status: 404 })) as any
     const zk = new ZKPassport("example.com")
-    const request = await zk.createRequest({
-      query: { age: { min: 18 } },
-      bind: { account: "0xabc", chainId: 8453 },
-      service: { scope: "signup" },
-      mode: "compressed",
-    })
+    const request = await zk.createRequest(
+      { query: { age: { min: 18 } }, service: { scope: "signup" } },
+      { bind: { account: "0xabc", chainId: 8453 } },
+    )
     expect(request.query).toEqual({
       age: { gte: 18 },
       bind: { user_address: "0xabc", chain: "base" },
@@ -121,7 +120,7 @@ describe("verify({ proof })", () => {
     await internals.handleResult(request.requestId)
     expect(received).toEqual([
       {
-        proof: { ...proof, mode: "compressed" },
+        proof,
         ...publicResult,
       },
     ])

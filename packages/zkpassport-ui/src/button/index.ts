@@ -36,6 +36,11 @@ export type VerifyButtonHandle = {
  * Renders the "Verify with ZKPassport" button into `target`, an element or a selector. Takes the
  * same options as the React `VerifyWithZKPassport` component.
  */
+function render(
+  target: RenderTarget,
+  options: Extract<VerifyWithZKPassportOptions, { policy: unknown }>,
+): VerifyButtonHandle
+function render(target: RenderTarget, options: VerifyWithZKPassportOptions): VerifyButtonHandle
 function render(target: RenderTarget, options: VerifyWithZKPassportOptions): VerifyButtonHandle {
   if (typeof document === "undefined" || typeof window === "undefined") {
     throw new Error("@zkpassport/ui: VerifyWithZKPassport.render() requires a browser environment.")

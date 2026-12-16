@@ -63,12 +63,15 @@ import { parsePolicyId } from "./policy-id"
 import { toWireQuery } from "./public-query"
 import {
   UNIQUE_IDENTIFIER_TYPES,
+  inferProofMode,
   toLegacyVerifyArguments,
+  toPolicy,
   toRequestResponse,
   type CreateRequestOptions,
-  type RequestResponse,
   type LegacyVerifyArguments,
-  type VerifyRequest,
+  type ProofEnvelope,
+  type RequestResponse,
+  type VerificationPolicy,
   type VerifyResponse,
 } from "./verify-request"
 
@@ -217,14 +220,16 @@ export { parsePolicyId, type ParsedPolicyId } from "./policy-id"
 export { toWireQuery, type PublicBoundData, type PublicQuery } from "./public-query"
 export {
   UNIQUE_IDENTIFIER_TYPES,
+  inferProofMode,
+  toPolicy,
   toRequestResponse,
   type CreateRequestOptions,
-  type RequestResponse,
   type LegacyVerifyArguments,
   type ProofEnvelope,
   type PublicQueryResult,
+  type RequestResponse,
   type ServiceConfig,
-  type VerifyRequest,
+  type VerificationPolicy,
   type VerifyResponse,
 } from "./verify-request"
 
@@ -949,19 +954,15 @@ export class ZKPassport {
   }
 
   /**
-   * @notice Create a request from a query object or a dashboard policy, in the shape `verify()` takes.
+   * @notice Create a request for a policy: a query and service, or a dashboard policy id.
    * @returns The same as `request()...done()`, with `onSuccess` giving `{ proof, result, bind }`:
-   * send `proof` to your backend and pass it to `verify()`.
+   * send `proof` to your backend and pass it to `verify()` with the same policy.
    */
-  public async createRequest({
-    query,
-    policyId,
-    service = {},
-    bind,
-    purpose,
-    mode = "fast",
-    overrides,
-  }: CreateRequestOptions) {
+  public async createRequest(
+    policy: VerificationPolicy | string,
+    { bind, mode = inferProofMode(bind), overrides }: CreateRequestOptions = {},
+  ) {
+    const { query, id, service = {}, purpose } = toPolicy(policy)
     const zkPassport = service.domain ? new ZKPassport(service.domain) : this
     const identifier = service.uniqueIdentifierType
     const builder = await zkPassport.request({
@@ -975,7 +976,7 @@ export class ZKPassport {
       ...overrides,
     })
     const request = builder
-      .raw({ ...toWireQuery(query ?? {}, bind), ...(policyId && { policy: policyId }) })
+      .raw({ ...toWireQuery(query ?? {}, bind), ...(id && { policy: id }) })
       .done()
     return {
       ...request,
@@ -1017,41 +1018,52 @@ export class ZKPassport {
    * Defaults to signed credentials only (tier 1).
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
-   * @deprecated Use `verify({ proof, query | policyId, service, overrides })`.
+   * @deprecated Use `verify(proof, policy)`.
    */
   public async verify(args: LegacyVerifyArguments): Promise<VerificationResult>
   /**
-   * @notice Verify a proof envelope against the query or dashboard policy it was requested with.
-   * @returns The same as the original form, plus `result` in the request's layout and `bind`.
+   * @notice Verify a proof envelope against the policy it was requested with.
+   * @returns The same as the original form, plus `result` in the query's layout and `bind`.
    */
-  public async verify(args: VerifyRequest): Promise<VerifyResponse>
-  public async verify(args: LegacyVerifyArguments | VerifyRequest) {
-    return "proof" in args ? this.verifyRequest(args) : this.verifyProofs(args)
+  public async verify(
+    proof: ProofEnvelope,
+    policy: VerificationPolicy | string,
+    options?: { overrides?: VerificationConfig },
+  ): Promise<VerifyResponse>
+  public async verify(
+    args: LegacyVerifyArguments | ProofEnvelope,
+    policy?: VerificationPolicy | string,
+    options?: { overrides?: VerificationConfig },
+  ) {
+    return policy === undefined
+      ? this.verifyProofs(args as LegacyVerifyArguments)
+      : this.verifyPolicy(args as ProofEnvelope, toPolicy(policy), options?.overrides)
   }
 
-  private async verifyRequest(request: VerifyRequest): Promise<VerifyResponse> {
-    if (!request.query === !request.policyId) {
-      throw new Error("verify() requires either a `query` or a `policyId`")
-    }
-    const domain = request.service?.domain
+  private async verifyPolicy(
+    proof: ProofEnvelope,
+    policy: VerificationPolicy,
+    overrides?: VerificationConfig,
+  ): Promise<VerifyResponse> {
+    const domain = policy.service?.domain
     const verifier =
       !domain || normalizeHostname(domain) === this.domain ? this : new ZKPassport(domain)
-    let policy: Policy | undefined
-    if (request.policyId) {
-      const parsed = parsePolicyId(request.policyId)
+    let policyQuery: Query | undefined
+    if (policy.id) {
+      const parsed = parsePolicyId(policy.id)
       if (parsed.kind === "onchain") {
-        throw new Error(`verify() does not support on-chain policies yet: ${request.policyId}`)
+        throw new Error(`verify() does not support on-chain policies yet: ${policy.id}`)
       }
       const config = await verifier.getDashboardConfig()
       if (!config) throw new Error(`No dashboard project found for domain '${verifier.domain}'`)
-      policy = verifier.findPolicy(config, parsed.id)
+      policyQuery = verifier.findPolicy(config, parsed.id).query
     }
-    const legacyArguments = toLegacyVerifyArguments(request, policy)
+    const legacyArguments = toLegacyVerifyArguments(proof, policy, overrides, policyQuery)
     const verification = await verifier.verify(legacyArguments)
     if (!verification.verified) return verification
     const { result, bind } = toRequestResponse(
-      { proofs: legacyArguments.proofs, result: legacyArguments.queryResult },
-      request.proof.mode,
+      { proofs: proof.proofs, result: legacyArguments.queryResult },
+      proof.mode,
     )
     return { ...verification, result, ...(bind && { bind }) }
   }

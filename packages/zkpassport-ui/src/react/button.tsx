@@ -31,6 +31,10 @@ export type VerifyWithZKPassportProps = VerifyWithZKPassportOptions & {
 }
 
 /** Button that opens the hosted verification popup. */
+export function VerifyWithZKPassport(
+  props: Extract<VerifyWithZKPassportProps, { policy: unknown }>,
+): ReactElement
+export function VerifyWithZKPassport(props: VerifyWithZKPassportProps): ReactElement
 export function VerifyWithZKPassport({
   children,
   ...options
