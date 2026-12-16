@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type AadhaarData, buildAadhaarSignedData, parseAadhaarData } from "../circuits/aadhaar"
-import { encodeAddress } from "."
+import { decodeCanonicalAddress, encodeAddress } from "."
 import { MAX_CANONICAL_ADDRESS_BYTES, canonicalAddressBytes } from "./layout"
 
 function tlv(tag: number, value: Uint8Array): Uint8Array {
@@ -166,6 +166,13 @@ describe("encodeAddress from a chip's DG11", () => {
 
   test("keeps the text as signed: UTF-8, its spaces and its letter case", () => {
     expect(dg11Text("HEIDESTRASSE  17 <51147 KÖLN")).toBe("HEIDESTRASSE  17 \n51147 KÖLN")
+  })
+
+  test("keeps a leading byte order mark as signed, both ways", () => {
+    expect(dg11Text("\uFEFFHEIDESTRASSE 17<51147 KOELN")).toBe("\uFEFFHEIDESTRASSE 17\n51147 KOELN")
+    expect(decodeCanonicalAddress(Uint8Array.from([1, 0xef, 0xbb, 0xbf, 0x41])).text).toBe(
+      "\uFEFFA",
+    )
   })
 
   test("finds the address whatever the elements before it and their order", () => {

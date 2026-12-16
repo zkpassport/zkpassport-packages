@@ -32,7 +32,9 @@ export function decodeCanonicalAddress(bytes: Uint8Array): CanonicalAddress {
   while (end > 1 && bytes[end - 1] === 0) {
     end--
   }
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(1, end))
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+    bytes.subarray(1, end),
+  )
   return { version: CANONICAL_ADDRESS_VERSION, text }
 }
 
@@ -75,7 +77,7 @@ function signedLines(evidence: SignedEvidence): string[] {
     evidence.source === "dg11"
       ? splitBytes(dg11Address(evidence.dg11), DG11_LINE_SEPARATOR)
       : aadhaarAddressFields(evidence.signedData)
-  const decoder = new TextDecoder("utf-8", { fatal: true })
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
   return fields.map((field) => decoder.decode(field))
 }
 
