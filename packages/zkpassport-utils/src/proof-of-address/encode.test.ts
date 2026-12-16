@@ -53,6 +53,24 @@ describe("encodeAddress", () => {
     )
   })
 
+  test("refuses C1 controls and invisible formatting characters, and keeps joiners", () => {
+    expect(() => encodeAddress({ source: "printed", address: "MAIN ST\u0085APT 4" })).toThrow(
+      "Address has a control character",
+    )
+    expect(() => encodeAddress({ source: "printed", address: "MAIN ST\u202eLIVE" })).toThrow(
+      "Address has an invisible formatting character",
+    )
+    expect(() => encodeAddress({ source: "printed", address: "\u200b" })).toThrow(
+      "Address has an invisible formatting character",
+    )
+    expect(() => encodeAddress({ source: "printed", address: "\u200d" })).toThrow(
+      "Address has no text",
+    )
+    expect(
+      encodeAddress({ source: "printed", address: "\u0645\u06cc\u200c\u0631\u0648\u0645" }).text,
+    ).toBe("\u0645\u06cc\u200c\u0631\u0648\u0645")
+  })
+
   test("refuses an address with no text", () => {
     expect(() => encodeAddress({ source: "printed", address: " \n\t\n" })).toThrow(
       "Address has no text",
