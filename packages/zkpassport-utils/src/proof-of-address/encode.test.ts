@@ -33,7 +33,15 @@ describe("encodeAddress", () => {
       daj: "CA",
       dak: "937280000  ",
     })
-    expect(licence.text).toBe("655 WEST OLIVE AVE\nAPT 4\nFRESNO CA 937280000")
+    expect(licence.text).toBe("655 WEST OLIVE AVE\nAPT 4\nFRESNO CA 93728")
+  })
+
+  test("prints a licence's postal code as the card does", () => {
+    const withPostalCode = (dak: string) =>
+      encodeAddress({ source: "aamva", dag: "1 MAIN ST", dai: "TOWN", daj: "XX", dak }).text
+    expect(withPostalCode("958221234  ")).toBe("1 MAIN ST\nTOWN XX 95822-1234")
+    expect(withPostalCode("95822")).toBe("1 MAIN ST\nTOWN XX 95822")
+    expect(withPostalCode("M5V3L9     ")).toBe("1 MAIN ST\nTOWN XX M5V 3L9")
   })
 
   test("refuses evidence from an unknown source", () => {
