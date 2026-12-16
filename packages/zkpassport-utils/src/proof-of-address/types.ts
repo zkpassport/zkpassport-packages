@@ -8,7 +8,10 @@ export type AddressEvidence =
   | { source: "dg11"; dg11: Uint8Array }
   | { source: "aadhaar"; signedData: Uint8Array }
 
-/** An address in the one form a proof commits to: NFC lines joined by "\n" */
+/**
+ * An address in the one form a proof commits to: its lines joined by "\n", each
+ * Unicode-normalized (NFC) unless a signature covers it
+ */
 export interface CanonicalAddress {
   version: 1
   text: string
