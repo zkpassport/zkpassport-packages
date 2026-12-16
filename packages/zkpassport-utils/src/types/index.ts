@@ -61,7 +61,7 @@ export type PassportViewModel = {
   sod: SOD
   appVersion: string
   aadhaar?: AadhaarCredential
-  // The address the document carries, once the user confirmed it at scan; absent when it has none
+  /** The address the document carries, once the user confirmed it at scan; absent when it has none */
   address?: DocumentAddress
 }
 
