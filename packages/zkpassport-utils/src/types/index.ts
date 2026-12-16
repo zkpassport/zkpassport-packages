@@ -453,8 +453,6 @@ export type Service = {
   chainId?: number
   cloudProverUrl?: string
   bridgeUrl?: string
-  /** The verification methods the service accepts for an address; unset, the ones it accepts for the ID */
-  allowedAddressVerificationMethods?: AllowedVerificationMethod[]
 }
 
 export type ProofMode = "fast" | "compressed" | "compressed-evm"

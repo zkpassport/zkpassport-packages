@@ -16,6 +16,8 @@ export {
   parseAllowedVerificationMethod,
   parseAllowedVerificationMethods,
   serializeAllowedVerificationMethods,
+  parseAllowedAddressVerificationMethods,
+  serializeAllowedAddressVerificationMethods,
 } from "../types/verification-method"
 export type { AllowedVerificationMethod } from "../types/verification-method"
 

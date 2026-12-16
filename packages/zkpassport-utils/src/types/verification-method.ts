@@ -126,6 +126,21 @@ export function parseAllowedVerificationMethods(
   return value.split(",").map((entry) => parseAllowedIdVerificationMethod(entry.trim()))
 }
 
+/** An address policy as it travels in a request URL, e.g. "1,3" */
+export function serializeAllowedAddressVerificationMethods(
+  allowed: readonly AllowedVerificationMethod[],
+): string {
+  return allowed.map((entry) => parseAllowedVerificationMethod(entry)).join(",")
+}
+
+/** Parse an address policy from a request URL; null when there is none */
+export function parseAllowedAddressVerificationMethods(
+  value: string | null | undefined,
+): AllowedVerificationMethod[] | null {
+  if (value == null || value === "") return null
+  return value.split(",").map((entry) => parseAllowedVerificationMethod(entry.trim()))
+}
+
 // A self-declared method proves no ID, so an ID policy naming one could never be met
 function parseAllowedIdVerificationMethod(
   value: bigint | string | number,

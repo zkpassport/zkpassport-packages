@@ -988,16 +988,21 @@ describe("Address requests", () => {
     })
   })
 
-  test("sends the address methods in the service, and none when the service sets none", async () => {
+  test("sends the address methods in the request URL, and none when the request sets none", async () => {
     const withMethods = await addressRequest({
-      allowedAddressVerificationMethods: [VerificationTier.DEVICE_ATTESTED],
+      allowedAddressVerificationMethods: [
+        VerificationTier.DEVICE_ATTESTED,
+        VerificationMethod.SELF_DECLARED_IOS,
+      ],
     })
-    const service = decode(withMethods.disclose("address").done().url, "s")
-    expect(service.allowedAddressVerificationMethods).toEqual([VerificationTier.DEVICE_ATTESTED])
+    const url = new URL(withMethods.disclose("address").done().url)
+    expect(url.searchParams.get("aac")).toBe("2,300")
+    expect(decode(url.href, "s").allowedAddressVerificationMethods).toBeUndefined()
 
     const withoutMethods = await addressRequest({})
-    const defaulted = decode(withoutMethods.disclose("address").done().url, "s")
-    expect(defaulted.allowedAddressVerificationMethods).toBeUndefined()
+    expect(new URL(withoutMethods.disclose("address").done().url).searchParams.has("aac")).toBe(
+      false,
+    )
   })
 
   test("refuses unknown address methods", async () => {

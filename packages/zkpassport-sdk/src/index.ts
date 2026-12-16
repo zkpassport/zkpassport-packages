@@ -22,7 +22,7 @@ import {
   VerificationMethod,
   VerificationTier,
   serializeAllowedVerificationMethods,
-  parseAllowedVerificationMethod,
+  serializeAllowedAddressVerificationMethods,
   isCircuitVersion,
   isAddressVerificationMethodAllowed,
   isVerificationMethodAllowed,
@@ -265,6 +265,7 @@ export class ZKPassport {
       verifierMode: VerifierMode | undefined
       config: VerificationConfig | undefined
       allowedVerificationMethods: AllowedVerificationMethod[] | undefined
+      allowedAddressVerificationMethods: AllowedVerificationMethod[] | undefined
     }
   > = {}
   private topicToPublicKey: Record<string, string> = {}
@@ -382,7 +383,7 @@ export class ZKPassport {
         config: this.topicToLocalConfig[topic]?.config,
         allowedVerificationMethods: this.topicToLocalConfig[topic]?.allowedVerificationMethods,
         allowedAddressVerificationMethods:
-          this.topicToService[topic]?.allowedAddressVerificationMethods,
+          this.topicToLocalConfig[topic]?.allowedAddressVerificationMethods,
       })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
@@ -875,7 +876,9 @@ export class ZKPassport {
     }
     // Rejects unknown entries now rather than in the app
     if (allowedVerificationMethods) serializeAllowedVerificationMethods(allowedVerificationMethods)
-    allowedAddressVerificationMethods?.forEach((entry) => parseAllowedVerificationMethod(entry))
+    if (allowedAddressVerificationMethods) {
+      serializeAllowedAddressVerificationMethods(allowedAddressVerificationMethods)
+    }
 
     if (oprfKeyId && uniqueIdentifierType === NullifierType.NONE) {
       throw new Error(
@@ -915,7 +918,6 @@ export class ZKPassport {
       projectID,
       cloudProverUrl,
       bridgeUrl,
-      allowedAddressVerificationMethods,
     }
     this.topicToProofs[topic] = []
     this.topicToLocalConfig[topic] = {
@@ -928,6 +930,7 @@ export class ZKPassport {
       verifierMode,
       config,
       allowedVerificationMethods,
+      allowedAddressVerificationMethods,
     }
 
     this.onRequestReceivedCallbacks[topic] = []
@@ -1355,6 +1358,11 @@ export class ZKPassport {
     const allowedVerificationMethods = this.topicToLocalConfig[requestId].allowedVerificationMethods
     if (allowedVerificationMethods) {
       url += `&ac=${serializeAllowedVerificationMethods(allowedVerificationMethods)}`
+    }
+    const allowedAddressVerificationMethods =
+      this.topicToLocalConfig[requestId].allowedAddressVerificationMethods
+    if (allowedAddressVerificationMethods) {
+      url += `&aac=${serializeAllowedAddressVerificationMethods(allowedAddressVerificationMethods)}`
     }
     return url
   }

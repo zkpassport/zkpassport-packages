@@ -12,6 +12,8 @@ import {
   isAddressVerificationMethodAllowed,
   parseAllowedVerificationMethods,
   serializeAllowedVerificationMethods,
+  parseAllowedAddressVerificationMethods,
+  serializeAllowedAddressVerificationMethods,
   getVerificationMethodFromAttestedIdProof,
   getVerificationMethodFromIntegrityProof,
   getVerificationMethodFromOuterProof,
@@ -169,6 +171,17 @@ describe("verification method", () => {
         "A self-declared method proves no ID",
       )
     }
+  })
+
+  test("an address policy round-trips through its request URL form, self-declared entries included", () => {
+    const policy = [VerificationTier.DEVICE_ATTESTED, VerificationMethod.SELF_DECLARED_IOS]
+    expect(serializeAllowedAddressVerificationMethods(policy)).toBe("2,300")
+    expect(parseAllowedAddressVerificationMethods("2, 300")).toEqual(policy)
+    expect(parseAllowedAddressVerificationMethods(null)).toBeNull()
+    expect(parseAllowedAddressVerificationMethods("")).toBeNull()
+    expect(() => parseAllowedAddressVerificationMethods("3,7")).toThrow(
+      "Unknown verification tier or scheme",
+    )
   })
 
   test("the method of a saved ID is what was recorded, else its chip", () => {
