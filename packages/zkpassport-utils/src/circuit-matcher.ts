@@ -1577,13 +1577,7 @@ export async function getFacematchCircuitInputs(
   }
 }
 
-/**
- * The inputs of an address circuit that come from the ID and the request: the ID's salted values
- * and commitment, the address and whether to disclose it, and for a self-declared address (tier 3)
- * its location reading, which a document address leaves zero. The device's attestation over the
- * address supplies the rest. The private nullifier is hidden, so the proof carries no nullifier:
- * the circuit cannot salt one, and another proof in the bundle carries it.
- */
+/** Build an address circuit's inputs from the ID, the request and a typed address's location */
 export async function getAddressCircuitInputs(
   passport: PassportViewModel,
   query: Query,
@@ -1624,6 +1618,7 @@ export async function getAddressCircuitInputs(
     address_len: addressBytes.length,
     location: Array.from(getAddressLocationBytes(location)),
     disclose: query.address?.disclose === true,
+    // The proof carries no nullifier; another proof in the bundle carries it
     nullifier_secret: "0x0",
   }
 }
