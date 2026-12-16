@@ -285,7 +285,6 @@ export type FacematchResult = {
   passed: boolean
 }
 
-/** What a request asks of the holder's address */
 type AddressConfig = {
   disclose?: boolean
 }
@@ -296,11 +295,11 @@ export type Query = {
   bind?: BoundData
   sanctions?: SanctionsConfig
   facematch?: FacematchConfig
+  /** What a request asks of the holder's address */
   address?: AddressConfig
   policy?: string
 }
 
-/** What a proof reports about the holder's address */
 type AddressResult = {
   disclose?: { result: string }
   verificationMethod: VerificationMethod
@@ -318,6 +317,7 @@ export type QueryResult = {
   bind?: BoundData
   sanctions?: SanctionsResult
   facematch?: FacematchResult
+  /** What a proof reports about the holder's address */
   address?: AddressResult
 }
 
