@@ -106,8 +106,7 @@ with `@zkpassport/utils` built. CI regenerates the three and fails when a commit
   Aztec network (`aztec`, `aztec_testnet`) takes two, to the Aztec node. The runner
   only sends the requests: it calls `zkpassport_latest_roots_step` with the replies
   so far until it returns the roots. C ABI: `zkpassport_latest_roots_step`, and for
-  an EVM chain alone `zkpassport_latest_roots_request` and
-  `zkpassport_parse_latest_roots`.
+  an EVM chain's request alone `zkpassport_latest_roots_request`.
 - **WASM bindings** (`zkpassport-wasm`) — same JSON contract via wasm-bindgen
   for the browser prover (bb.js); builds for wasm32-unknown-unknown (1.1 MB).
 - **Platform runner recipe** — the ONLY per-platform orchestration is 5 dumb
