@@ -1055,7 +1055,7 @@ export class ZKPassport {
       allowedVerificationMethods,
     }
     const localParams = { ...params, writingDirectory, config, allowedAddressVerificationMethods }
-    const apiParams = { ...params, domain: this.domain }
+    const apiParams = { ...params, domain: this.domain, allowedAddressVerificationMethods }
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
 
     let result: VerificationResult
