@@ -123,8 +123,9 @@ Test on a real phone: reading a chip needs NFC.
 
 ## Known to fail in this version
 
-What works today in your app: proofs from passports and ID cards with a chip. Our services accept a face match only
-from the ZKPassport app for now, so these fail:
+What works today in your app: proofs from passports and ID cards with a chip. They show that the ID is real, not that
+its owner is present: only a face match shows that. Our services accept a face match only from the ZKPassport app for
+now, so these fail:
 
 - **Face match**: on Android the check stops with an error before the proof. On iOS the proof is made, but `verify()`
   refuses it.
