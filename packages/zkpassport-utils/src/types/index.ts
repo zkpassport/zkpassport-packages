@@ -652,7 +652,7 @@ export type IntegrityToDisclosureSalts = {
   privateNullifierSalt: bigint
 }
 
-export type { CountryName } from "./countries"
+export type { CountryCode, CountryName } from "./countries"
 
 export type {
   ECCurve,

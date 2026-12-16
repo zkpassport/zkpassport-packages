@@ -1,7 +1,9 @@
 import { Alpha3Code, getAlpha3Code, registerLocale } from "i18n-iso-countries"
 import i18en from "i18n-iso-countries/langs/en.json"
+import { countryCodeFromName } from "@zkpassport/utils"
 import type {
   BoundData,
+  CountryCode,
   CountryName,
   DisclosableIDCredential,
   FacematchMode,
@@ -22,10 +24,11 @@ export function normalizeCountry(country: CountryName | Alpha3Code) {
   if (country === "Zero Knowledge Republic") {
     return "ZKR"
   }
-  let normalizedCountry: Alpha3Code | "ZKR" | undefined = undefined
-  const alpha3 = getAlpha3Code(country as CountryName, "en") as Alpha3Code | "ZKR" | undefined
+  let normalizedCountry: Alpha3Code | CountryCode | undefined = undefined
+  const alpha3 = (countryCodeFromName(country) ?? getAlpha3Code(country as CountryName, "en")) as
+    Alpha3Code | CountryCode | undefined
   normalizedCountry = alpha3 || (country as Alpha3Code) || "ZKR"
-  return normalizedCountry as Alpha3Code | "ZKR"
+  return normalizedCountry as Alpha3Code | CountryCode
 }
 
 export function numericalCompare(
