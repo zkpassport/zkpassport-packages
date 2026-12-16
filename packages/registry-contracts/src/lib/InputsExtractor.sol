@@ -528,7 +528,7 @@ library InputsExtractor {
         return string(value[1:end]);
     }
 
-    // Alpha-3 codes up to the first zero, which the circuit follows with zeros only
+    // A location reading: a presence byte, then latitude and longitude in 1e-5 degrees, accuracy and time
     function _readLocation(bytes calldata value) private pure returns (AddressLocation memory) {
         require(uint8(value[0]) == 1, "Invalid address location");
         return AddressLocation({
