@@ -8,6 +8,8 @@ export function normalizeCountryCode(countryCode: string) {
   return countryCode === "D<<" ? "DEU" : countryCode
 }
 
+export type CountryAlpha2Code = keyof typeof ccAlpha2ToAlpha3
+
 export function countryCodeAlpha2ToAlpha3(countryCodeAlpha2: string) {
   return ccAlpha2ToAlpha3[countryCodeAlpha2.toUpperCase() as keyof typeof ccAlpha2ToAlpha3]
 }

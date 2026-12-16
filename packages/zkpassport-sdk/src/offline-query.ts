@@ -1,5 +1,3 @@
-import { Alpha3Code, getAlpha3Code, registerLocale } from "i18n-iso-countries"
-import i18en from "i18n-iso-countries/langs/en.json"
 import { countryCodeFromName } from "@zkpassport/utils"
 import type {
   BoundData,
@@ -17,18 +15,8 @@ import type {
 } from "@zkpassport/utils"
 import type { OfflineQueryBuilderResult, QueryBuilder } from "./types"
 
-// Country-name normalization needs the English locale registered (idempotent)
-registerLocale(i18en)
-
-export function normalizeCountry(country: CountryName | Alpha3Code) {
-  if (country === "Zero Knowledge Republic") {
-    return "ZKR"
-  }
-  let normalizedCountry: Alpha3Code | CountryCode | undefined = undefined
-  const alpha3 = (countryCodeFromName(country) ?? getAlpha3Code(country as CountryName, "en")) as
-    Alpha3Code | CountryCode | undefined
-  normalizedCountry = alpha3 || (country as Alpha3Code) || "ZKR"
-  return normalizedCountry as Alpha3Code | CountryCode
+export function normalizeCountry(country: CountryName | CountryCode): CountryCode {
+  return (countryCodeFromName(country) ?? country) as CountryCode
 }
 
 export function numericalCompare(

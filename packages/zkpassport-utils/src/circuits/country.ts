@@ -1,32 +1,31 @@
-import { Alpha3Code } from "i18n-iso-countries"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { numberToBytesBE, packBeBytesIntoField, rightPadArrayWithZeros } from "../utils"
-import { CountryCommittedInputs } from "../types"
+import type { CountryCode, CountryCommittedInputs } from "../types"
 import { sha256 } from "@noble/hashes/sha2.js"
 import { ProofType, ProofTypeLength } from "."
 
-export function getCountryWeightedSum(country: Alpha3Code): number {
+export function getCountryWeightedSum(country: CountryCode): number {
   return country.charCodeAt(0) * 0x10000 + country.charCodeAt(1) * 0x100 + country.charCodeAt(2)
 }
 
-export function getCountryFromWeightedSum(weightedSum: number): Alpha3Code {
+export function getCountryFromWeightedSum(weightedSum: number): CountryCode {
   return String.fromCharCode(
     Math.floor(weightedSum / 0x10000),
     Math.floor(weightedSum / 0x100) % 256,
     weightedSum % 256,
-  ) as Alpha3Code
+  ) as CountryCode
 }
 
 export function getCountryListFromCommittedInputs(
   committedInputs: CountryCommittedInputs,
-): Alpha3Code[] {
-  const result: Alpha3Code[] = []
+): CountryCode[] {
+  const result: CountryCode[] = []
   for (let i = 0; i < committedInputs.countries.length; i += 3) {
     if (Number(committedInputs.countries[i]) !== 0) {
       result.push(
         new TextDecoder().decode(
           new Uint8Array(committedInputs.countries.slice(i, i + 3).map(Number)),
-        ) as Alpha3Code,
+        ) as CountryCode,
       )
     }
   }
@@ -42,7 +41,7 @@ export function getCountryListFromCommittedInputs(
  */
 export async function getCountryParameterCommitment(
   proofType: ProofType,
-  countries: Alpha3Code[],
+  countries: CountryCode[],
   sorted = false,
 ): Promise<bigint> {
   const countrySums = countries.map((c) => getCountryWeightedSum(c))
@@ -67,7 +66,7 @@ export async function getCountryParameterCommitment(
  */
 export async function getCountryEVMParameterCommitment(
   proofType: ProofType,
-  countries: Alpha3Code[],
+  countries: CountryCode[],
   sorted = false,
 ): Promise<bigint> {
   if (sorted) {

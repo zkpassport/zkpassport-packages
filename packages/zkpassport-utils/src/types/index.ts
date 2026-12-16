@@ -2,9 +2,9 @@ import type { AllowedVerificationMethod, VerificationMethod } from "./verificati
 export * from "./verification-method"
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { Alpha2Code, Alpha3Code } from "i18n-iso-countries"
 import type { SOD } from "../passport"
-import type { CountryName } from "./countries"
+import type { CountryCode, CountryName } from "./countries"
+import type { CountryAlpha2Code } from "../country/country"
 import type { DigestAlgorithm, SignatureAlgorithm } from "../cms/types"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "@/utils"
@@ -162,7 +162,7 @@ export type NumericalIDCredential = "age" | "birthdate" | "expiry_date"
 
 export type IDCredential = NumericalIDCredential | DisclosableIDCredential
 export type IDCredentialValue<T extends IDCredential> = T extends "nationality" | "issuing_country"
-  ? CountryName | Alpha3Code
+  ? CountryName | CountryCode
   : T extends "gender"
     ? "male" | "female"
     : T extends "document_type"
@@ -199,7 +199,7 @@ export type DiscloseFlags = {
 export type QueryResultValue<T extends IDCredential> = {
   eq?: {
     expected: T extends "nationality" | "issuing_country"
-      ? Alpha3Code
+      ? CountryCode
       : T extends "age"
         ? number
         : T extends "birthdate" | "expiry_date"
@@ -228,11 +228,11 @@ export type QueryResultValue<T extends IDCredential> = {
     result: boolean
   }
   in?: {
-    expected: T extends "nationality" | "issuing_country" ? Alpha3Code[] : any[]
+    expected: T extends "nationality" | "issuing_country" ? CountryCode[] : any[]
     result: boolean
   }
   out?: {
-    expected: T extends "nationality" | "issuing_country" ? Alpha3Code[] : any[]
+    expected: T extends "nationality" | "issuing_country" ? CountryCode[] : any[]
     result: boolean
   }
   disclose?: {
@@ -241,12 +241,12 @@ export type QueryResultValue<T extends IDCredential> = {
       : T extends "age"
         ? number
         : T extends "nationality" | "issuing_country"
-          ? Alpha3Code
+          ? CountryCode
           : string
   }
 }
 
-export type ExtendedAlpha2Code = Alpha2Code | "EU" | "UN"
+export type ExtendedAlpha2Code = CountryAlpha2Code | "EU" | "UN"
 // Explicit list of supported countries for sanction lists
 // TODO: extend this list as more countries sanction lists are added
 export type SanctionsAlpha2Code = "US" | "GB" | "CH" | "EU"
@@ -304,7 +304,7 @@ export type AgeCommittedInputs = {
 }
 
 export type CountryCommittedInputs = {
-  countries: Alpha3Code[]
+  countries: CountryCode[]
 }
 
 export type DateCommittedInputs = {
@@ -541,7 +541,7 @@ export type RSACSCPublicKey = {
 export type Certificate = {
   signature_algorithm: SignatureAlgorithm
   public_key: RSACSCPublicKey | ECDSACSCPublicKey
-  country: Alpha3Code
+  country: CountryCode
   validity: {
     not_before: number
     not_after: number
