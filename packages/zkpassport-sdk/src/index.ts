@@ -1071,7 +1071,7 @@ export class ZKPassport {
       allowedAddressVerificationMethods,
       attestationRoots: getAttestationRoots(devMode && acceptTestAttestations),
     }
-    const apiParams = { ...params, domain: this.domain }
+    const apiParams = { ...params, domain: this.domain, allowedAddressVerificationMethods }
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
 
     let result: VerificationResult
