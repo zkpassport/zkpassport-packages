@@ -3,7 +3,7 @@ import i18en from "i18n-iso-countries/langs/en.json"
 import type {
   BoundData,
   CountryName,
-  DisclosableIDCredential,
+  DisclosableCredential,
   FacematchMode,
   IDCredential,
   IDCredentialValue,
@@ -29,7 +29,7 @@ export function normalizeCountry(country: CountryName | Alpha3Code) {
 }
 
 export function discloseCompare(
-  key: DisclosableIDCredential | "address",
+  key: DisclosableCredential,
   requestId: string,
   requestIdToConfig: Record<string, Query>,
 ) {
@@ -149,7 +149,7 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
       generalCompare("out", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
-    disclose: (key: DisclosableIDCredential | "address") => {
+    disclose: (key: DisclosableCredential) => {
       assertNotPolicyLocked("disclose")
       discloseCompare(key, topic, config)
       return builder as unknown as QueryBuilder

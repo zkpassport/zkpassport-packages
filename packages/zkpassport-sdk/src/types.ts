@@ -7,7 +7,7 @@ import {
   QueryResult,
   SanctionsCountries,
   SanctionsLists,
-  DisclosableIDCredential,
+  DisclosableCredential,
   FacematchMode,
   ProofResult,
   SupportedChain,
@@ -318,7 +318,7 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
    * Requires this attribute to be disclosed. `"address"` discloses the holder's whole address.
    * @param key The attribute to disclose.
    */
-  disclose: (key: DisclosableIDCredential | "address") => QueryBuilder
+  disclose: (key: DisclosableCredential) => QueryBuilder
   /**
    * Binds a value to the request.
    * @param key The key of the value to bind.

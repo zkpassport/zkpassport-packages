@@ -1,5 +1,5 @@
 import {
-  type DisclosableIDCredential,
+  type DisclosableCredential,
   type IDCredential,
   type IDCredentialValue,
   type NumericalIDCredential,
@@ -210,6 +210,7 @@ export {
   type AztecCapsule,
   type AztecVerifierParameters,
   type DisclosableIDCredential,
+  type DisclosableCredential,
   type IDCredential,
   type IDCredentialValue,
   type NumericalIDCredential,
@@ -545,7 +546,7 @@ export class ZKPassport {
         generalCompare("out", key, value, topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)
       },
-      disclose: (key: DisclosableIDCredential | "address") => {
+      disclose: (key: DisclosableCredential) => {
         this.assertNotPolicyLocked(topic, "disclose")
         discloseCompare(key, topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)

@@ -162,6 +162,9 @@ export type DisclosableIDCredential =
   | "issuing_country"
   | "gender"
 
+/** A key a request can disclose: an ID credential, or the holder's address */
+export type DisclosableCredential = DisclosableIDCredential | "address"
+
 export type NumericalIDCredential = "age" | "birthdate" | "expiry_date"
 
 export type IDCredential = NumericalIDCredential | DisclosableIDCredential
