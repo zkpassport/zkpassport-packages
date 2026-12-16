@@ -989,6 +989,8 @@ export class ZKPassport {
    * @param validity How many seconds ago the proof checking the expiry date of the ID should have been generated
    * @param scope The scope used in the original request, if any. Proofs generated for a different scope fail verification.
    * @param devMode Whether to enable dev mode. This will allow you to verify mock proofs (i.e. from ZKR)
+   * and, when verifying locally, device attestations made with the test roots of
+   * `@zkpassport/utils/mock-attestations`
    * @param writingDirectory The directory (e.g. `./tmp`) where the necessary temporary artifacts for verification are written to.
    * It should only be needed when running the `verify` function on a server with restricted write access (e.g. Vercel)
    * @param oprfKeyId The OPRF key id used in the original request, if any.
@@ -1002,9 +1004,6 @@ export class ZKPassport {
    * Defaults to signed credentials only (tier 1).
    * @param allowedAddressVerificationMethods The credentials your service accepts for the holder's
    * address. Defaults to `allowedVerificationMethods`.
-   * @param acceptTestAttestations Accept device attestations made with the test roots of
-   * `@zkpassport/utils/mock-attestations`, for end-to-end tests without a phone. Only with
-   * `devMode`, and only when verifying locally.
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
@@ -1022,7 +1021,6 @@ export class ZKPassport {
     config,
     allowedVerificationMethods,
     allowedAddressVerificationMethods = allowedVerificationMethods,
-    acceptTestAttestations = false,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -1037,7 +1035,6 @@ export class ZKPassport {
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
     allowedAddressVerificationMethods?: AllowedVerificationMethod[]
-    acceptTestAttestations?: boolean
   }): Promise<VerificationResult> {
     if (!originalQuery || !queryResult) {
       throw new Error("verify() requires `originalQuery` and `queryResult`")
@@ -1069,7 +1066,7 @@ export class ZKPassport {
       writingDirectory,
       config,
       allowedAddressVerificationMethods,
-      attestationRoots: getAttestationRoots(devMode && acceptTestAttestations),
+      attestationRoots: getAttestationRoots(devMode),
     }
     const apiParams = { ...params, domain: this.domain, allowedAddressVerificationMethods }
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType

@@ -31,7 +31,7 @@ const ANDROID_ATTESTED_ID: AttestedIdCommittedInputs = {
 }
 
 describe("test attestation roots", () => {
-  test("are not among the roots a verifier accepts by default", () => {
+  test("are not among the roots a verifier accepts outside dev mode", () => {
     expect(getAttestationRoots(false)).toBe(GENUINE_ATTESTATION_ROOTS)
     expect(GENUINE_ATTESTATION_ROOTS.ios).not.toContain(TEST_APP_ATTEST_ROOT_KEY_HASH)
     expect(GENUINE_ATTESTATION_ROOTS.android).not.toContain(TEST_ANDROID_ROOT_KEY_HASH)
@@ -40,7 +40,7 @@ describe("test attestation roots", () => {
     )
   })
 
-  test("add to the genuine roots when accepted", () => {
+  test("add to the genuine roots in dev mode", () => {
     expect(TEST_ROOTS.ios).toEqual([
       ...GENUINE_ATTESTATION_ROOTS.ios,
       TEST_APP_ATTEST_ROOT_KEY_HASH,

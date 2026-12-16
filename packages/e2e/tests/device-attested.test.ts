@@ -46,14 +46,12 @@ async function verifyAttested(
     allowedVerificationMethods?: AllowedVerificationMethod[]
     allowedAddressVerificationMethods?: AllowedVerificationMethod[]
   },
-  acceptTestAttestations = true,
 ) {
   const { proofs, result: queryResult } = app.request.result()!
   return testEnv.verify({
     proofs,
     queryResult,
     originalQuery: app.request.query,
-    acceptTestAttestations,
     ...allowed,
   })
 }
@@ -102,14 +100,6 @@ describe.skipIf(!localCircuitsHave("address_attested_ios"))(
         expect(verification.queryResultErrors).toBeUndefined()
         expect(verification.verified).toBe(true)
         expect(verification.verificationMethod).toBe(VerificationMethod.ATTESTED_CAPTURE_IOS)
-
-        const genuineRootsOnly = await verifyAttested(
-          testEnv,
-          app,
-          { allowedVerificationMethods: tier2, allowedAddressVerificationMethods: tier2 },
-          false,
-        )
-        expect(genuineRootsOnly.verified).toBe(false)
       }, 600_000)
 
       test(`in ${mode} mode, a chip ID discloses the address the user typed (tier 3)`, async () => {
@@ -233,9 +223,6 @@ describe.skipIf(!localCircuitsHave(ANDROID_ADDRESS))(
         expect(verification.queryResultErrors).toBeUndefined()
         expect(verification.verified).toBe(true)
         expect(verification.verificationMethod).toBe(VerificationMethod.ATTESTED_CAPTURE_ANDROID)
-
-        const genuineRootsOnly = await verifyAttested(testEnv, app, allowed, false)
-        expect(genuineRootsOnly.verified).toBe(false)
       }, 600_000)
 
       test(`in ${mode} mode, a chip ID discloses the address the user typed and passes a strict face match`, async () => {

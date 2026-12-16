@@ -140,11 +140,11 @@ export const GENUINE_ATTESTATION_ROOTS: AttestationRoots = {
 }
 
 /**
- * The genuine roots and, when asked, the test roots of `@zkpassport/utils/mock-attestations`,
+ * The genuine roots and, in dev mode, the test roots of `@zkpassport/utils/mock-attestations`,
  * which let tests prove attested IDs, face matches and attested addresses without a phone
  */
-export function getAttestationRoots(acceptTestAttestations: boolean): AttestationRoots {
-  if (!acceptTestAttestations) return GENUINE_ATTESTATION_ROOTS
+export function getAttestationRoots(devMode: boolean): AttestationRoots {
+  if (!devMode) return GENUINE_ATTESTATION_ROOTS
   return {
     ios: [...GENUINE_ATTESTATION_ROOTS.ios, TEST_APP_ATTEST_ROOT_KEY_HASH],
     android: [...GENUINE_ATTESTATION_ROOTS.android, TEST_ANDROID_ROOT_KEY_HASH],

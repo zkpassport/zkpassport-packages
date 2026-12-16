@@ -77,8 +77,6 @@ export type TestEnv = {
       originalQuery: Query
       /** The circuit manifest the circuits CDN serves verify(), whichever manifest it asks for */
       circuitManifest?: CircuitManifest
-      /** Accept the device attestations the headless app makes with the test roots, by default */
-      acceptTestAttestations?: boolean
     } & Pick<VerifyOptions, "allowedVerificationMethods" | "allowedAddressVerificationMethods">,
   ) => Promise<VerificationResult>
   /** Stop everything, including the bridges of every headless app it ran */
@@ -145,7 +143,6 @@ export async function startTestEnv(): Promise<TestEnv> {
       queryResult,
       originalQuery,
       circuitManifest,
-      acceptTestAttestations = true,
       allowedVerificationMethods,
       allowedAddressVerificationMethods,
     }) => {
@@ -159,7 +156,6 @@ export async function startTestEnv(): Promise<TestEnv> {
           devMode: true,
           verifierMode: "local",
           config: { rpcUrl: fork.rpcUrl },
-          acceptTestAttestations,
           allowedVerificationMethods,
           allowedAddressVerificationMethods,
         })
