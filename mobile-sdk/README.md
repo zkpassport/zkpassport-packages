@@ -9,11 +9,11 @@ Early version: the API can still change.
 ## Install
 
 **iOS**: add the Swift package `https://github.com/zkpassport/zkpassport-swift` (in Xcode: File > Add Package
-Dependencies), exact version `0.1.3`, and its product `ZKPassport`.
+Dependencies), exact version `0.1.4`, and its product `ZKPassport`.
 
 ```swift
 // Package.swift
-dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.3")],
+dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.4")],
 // your target
 dependencies: [.product(name: "ZKPassport", package: "zkpassport-swift")]
 ```
@@ -25,14 +25,14 @@ maven("https://jitpack.io")
 ```
 
 ```kotlin
-implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.3")
+implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.4")
 ```
 
 **React Native** (Expo): install the package file of the release (not on npm yet), then add `"@zkpassport/react-native"`
 to the `plugins` of the Expo config. It takes the iOS and Android SDK of the same version.
 
 ```sh
-pnpm add https://github.com/zkpassport/zkpassport-packages/releases/download/mobile-sdk-v0.1.3/zkpassport-react-native-0.1.3.tgz
+pnpm add https://github.com/zkpassport/zkpassport-packages/releases/download/mobile-sdk-v0.1.4/zkpassport-react-native-0.1.4.tgz
 ```
 
 ## Use it
