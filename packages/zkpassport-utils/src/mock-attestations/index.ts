@@ -1,6 +1,7 @@
 import { p256, p384 } from "@noble/curves/nist.js"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
 import {
+  AttestationType,
   getAttestationRevocationProofs,
   packLeBytesAndHashPoseidon2,
   TEST_ANDROID_ROOT_KEY_HASH,
@@ -8,12 +9,6 @@ import {
   TEST_PLAY_INTEGRITY_PUBKEY_HASH,
   type CircuitRevocationProof,
 } from "@zkpassport/utils"
-
-/** What a device attests in the client data of a face match */
-export enum MockAttestationType {
-  FACE_MATCH = 1,
-  ATTESTED_ID = 2,
-}
 
 /**
  * A device attestation made with the test roots: the inputs an attestation circuit takes for it,
@@ -41,7 +36,7 @@ export function getFaceMatchClientData({
 }: {
   mode: 1 | 2
   digest: Uint8Array
-  attestationType: MockAttestationType
+  attestationType: AttestationType.FACE_MATCH | AttestationType.ATTESTED_ID
 }): Uint8Array {
   const digestInfo = seq(seq(oid(DIGEST_OIDS[digest.length])), octets(digest))
   const faceMatch = seq(

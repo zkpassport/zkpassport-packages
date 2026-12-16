@@ -7,7 +7,8 @@ import {
   TEST_APP_ATTEST_ROOT_KEY_HASH,
   TEST_PLAY_INTEGRITY_PUBKEY_HASH,
 } from "../circuits"
-import { attestOnAndroid, attestOnIos, getFaceMatchClientData, MockAttestationType } from "."
+import { AttestationType } from "../types"
+import { attestOnAndroid, attestOnIos, getFaceMatchClientData } from "."
 
 const ZKPASSPORT_IOS_APP_ID_HASH =
   "0x1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b"
@@ -17,7 +18,7 @@ const ZKPASSPORT_ANDROID_APP_ID_HASH =
 const CLIENT_DATA = getFaceMatchClientData({
   mode: 2,
   digest: sha256(new TextEncoder().encode("portrait")),
-  attestationType: MockAttestationType.FACE_MATCH,
+  attestationType: AttestationType.FACE_MATCH,
 })
 
 const hashToHex = async (bytes: number[]) =>

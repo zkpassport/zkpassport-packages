@@ -20,6 +20,7 @@ import {
 } from "./layout"
 import { type CanonicalAddress } from "./types"
 import { VerificationTier } from "../types/verification-method"
+import { AttestationType } from "../types/attestation-type"
 
 /** A location reading taken when the proof was made */
 export type AddressLocation = {
@@ -133,7 +134,7 @@ export function decodeAddressClientData(bytes: Uint8Array): {
 } {
   const clientData = AsnConvert.parse(derElement(bytes), ZKPassportAddressAttest)
   const attestation = clientData.attestationData.address
-  if (clientData.attestationType !== ATTESTATION_TYPE_ADDRESS || !attestation) {
+  if (clientData.attestationType !== AttestationType.ADDRESS || !attestation) {
     throw new Error("Not address client data")
   }
 
@@ -145,8 +146,6 @@ export function decodeAddressClientData(bytes: Uint8Array): {
 }
 
 type AddressTier = AddressStatement["tier"]
-
-const ATTESTATION_TYPE_ADDRESS = 3
 const FACE_MATCH_MODE_STRICT = 2
 
 const DIGEST_OIDS: Record<AttestedDigest["algorithm"], string> = {
@@ -279,7 +278,7 @@ class ZKPassportAddressAttest {
   public appVersion: string = ""
 
   @AsnProp({ type: AsnPropTypes.Enumerated })
-  public attestationType: number = ATTESTATION_TYPE_ADDRESS
+  public attestationType: number = AttestationType.ADDRESS
 
   @AsnProp({ type: AddressAttestationData })
   public attestationData: AddressAttestationData = new AddressAttestationData()

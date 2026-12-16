@@ -1,5 +1,6 @@
 import type { AllowedVerificationMethod, VerificationMethod } from "./verification-method"
 export * from "./verification-method"
+export * from "./attestation-type"
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { Alpha2Code, Alpha3Code } from "i18n-iso-countries"

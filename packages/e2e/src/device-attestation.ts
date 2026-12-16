@@ -11,11 +11,11 @@ import {
   getFaceMatchClientData,
   MOCK_ANDROID_CHAIN,
   type MockAttestation,
-  MockAttestationType,
 } from "@zkpassport/utils/mock-attestations"
 import {
   AddressHolderLink,
   type AddressParameters,
+  AttestationType,
   calculateAttestedDigest,
   DG1_INPUT_SIZE,
   type FacematchCommittedInputs,
@@ -109,7 +109,7 @@ export async function getAttestedIdStep(
     getFaceMatchClientData({
       mode: STRICT,
       digest: calculateAttestedDigest(Uint8Array.from(dg1), portraitHash),
-      attestationType: MockAttestationType.ATTESTED_ID,
+      attestationType: AttestationType.ATTESTED_ID,
     }),
     169,
     Math.floor(Date.now() / 1000),
@@ -147,7 +147,7 @@ export async function getFacematchStep(
     getFaceMatchClientData({
       mode: mode === "regular" ? 1 : 2,
       digest: getIdentityDg2Hash(passport).digest,
-      attestationType: MockAttestationType.FACE_MATCH,
+      attestationType: AttestationType.FACE_MATCH,
     }),
     169,
     currentDate,
