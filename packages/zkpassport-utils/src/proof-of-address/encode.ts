@@ -43,7 +43,11 @@ function addressLines(evidence: AddressEvidence): string[] {
     case "printed":
       return evidence.address.split(/\r\n|\r|\n/)
     case "aamva":
-      return [evidence.dag, evidence.dah ?? "", `${evidence.dai} ${evidence.daj} ${evidence.dak}`]
+      return [
+        evidence.dag,
+        evidence.dah ?? "",
+        `${evidence.dai} ${evidence.daj} ${printedPostalCode(evidence.dak)}`,
+      ]
     case "typed":
       return evidence.lines.flatMap((line) => line.split(/\r\n|\r|\n/))
     default:
@@ -65,4 +69,14 @@ function normalizeLine(line: string): string {
     throw new Error("Address isn't well-formed Unicode")
   }
   return /^[\u200c\u200d]*$/.test(normalized) ? "" : normalized
+}
+
+// A barcode writes a US ZIP as 9 digits, zero-filled without a ZIP+4, and a Canadian code without its space
+function printedPostalCode(dak: string): string {
+  const code = dak.trim()
+  const zip = /^(\d{5})(\d{4})$/.exec(code)
+  if (zip) {
+    return zip[2] === "0000" ? zip[1] : `${zip[1]}-${zip[2]}`
+  }
+  return code.replace(/^([A-Z]\d[A-Z])(\d[A-Z]\d)$/, "$1 $2")
 }
