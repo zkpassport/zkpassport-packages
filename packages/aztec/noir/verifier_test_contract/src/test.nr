@@ -1658,7 +1658,7 @@ unconstrained fn verify_self_declared_address<let N: u32>(
 }
 
 #[test]
-unconstrained fn verifies_a_self_declared_address_in_the_requested_countries() {
+unconstrained fn verifies_a_self_declared_address() {
     let result = verify_self_declared_address([(0xb0b0, AGE_FIXTURE_CURRENT_DATE - 100)]);
 
     assert_eq(
