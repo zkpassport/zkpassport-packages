@@ -39,60 +39,60 @@ func getImage() -> UIImage? {
         let data = Data(imageData)
         
         // Try creating image with full JP2 data first
-        print("DataGroup2 getImage: Attempting to decode image (size: \(data.count) bytes)")
+        Log.debug("DataGroup2 getImage: Attempting to decode image (size: \(data.count) bytes)")
         
         if let imageSource = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) {
-            print("DataGroup2 getImage: Image source created with full data")
-            print("DataGroup2 getImage: Type: \(CGImageSourceGetType(imageSource) ?? "unknown" as CFString)")
-            print("DataGroup2 getImage: Image count: \(CGImageSourceGetCount(imageSource))")
+            Log.debug("DataGroup2 getImage: Image source created with full data")
+            Log.debug("DataGroup2 getImage: Type: \(CGImageSourceGetType(imageSource) ?? "unknown" as CFString)")
+            Log.debug("DataGroup2 getImage: Image count: \(CGImageSourceGetCount(imageSource))")
             
             if let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, [kCGImageSourceShouldCache: false] as CFDictionary) {
                 let image = UIImage(cgImage: cgImage)
-                print("DataGroup2 getImage: ✓ Successfully created UIImage with full JP2 data")
+                Log.debug("DataGroup2 getImage: ✓ Successfully created UIImage with full JP2 data")
                 return image
             } else {
-                print("DataGroup2 getImage: ✗ Failed to create CGImage from full JP2 data")
+                Log.debug("DataGroup2 getImage: ✗ Failed to create CGImage from full JP2 data")
             }
         } else {
-            print("DataGroup2 getImage: ✗ Failed to create image source with full JP2 data")
+            Log.debug("DataGroup2 getImage: ✗ Failed to create image source with full JP2 data")
         }
         
         // Fallback: Try extracting just the JPEG2000 codestream from jp2c box
         // Some iOS versions can decode the raw codestream but not the JP2 wrapper
-        print("DataGroup2 getImage: Trying fallback - extract codestream only")
+        Log.debug("DataGroup2 getImage: Trying fallback - extract codestream only")
         
         if let jp2cOffset = findJP2CBox(in: imageData) {
             let codestreamStart = jp2cOffset + 8 // Skip 8-byte box header
             let codestreamData = Data(imageData[codestreamStart...])
-            print("DataGroup2 getImage: Extracted codestream from offset \(codestreamStart), size: \(codestreamData.count) bytes")
+            Log.debug("DataGroup2 getImage: Extracted codestream from offset \(codestreamStart), size: \(codestreamData.count) bytes")
             
             if let imageSource = CGImageSourceCreateWithData(codestreamData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) {
-                print("DataGroup2 getImage: Image source created with codestream")
-                print("DataGroup2 getImage: Type: \(CGImageSourceGetType(imageSource) ?? "unknown" as CFString)")
-                print("DataGroup2 getImage: Image count: \(CGImageSourceGetCount(imageSource))")
+                Log.debug("DataGroup2 getImage: Image source created with codestream")
+                Log.debug("DataGroup2 getImage: Type: \(CGImageSourceGetType(imageSource) ?? "unknown" as CFString)")
+                Log.debug("DataGroup2 getImage: Image count: \(CGImageSourceGetCount(imageSource))")
                 
                 if let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, [kCGImageSourceShouldCache: false] as CFDictionary) {
                     let image = UIImage(cgImage: cgImage)
-                    print("DataGroup2 getImage: ✓ Successfully created UIImage with codestream only!")
+                    Log.debug("DataGroup2 getImage: ✓ Successfully created UIImage with codestream only!")
                     return image
                 } else {
-                    print("DataGroup2 getImage: ✗ Failed to create CGImage from codestream")
+                    Log.debug("DataGroup2 getImage: ✗ Failed to create CGImage from codestream")
                 }
             } else {
-                print("DataGroup2 getImage: ✗ Failed to create image source with codestream")
+                Log.debug("DataGroup2 getImage: ✗ Failed to create image source with codestream")
             }
         } else {
-            print("DataGroup2 getImage: ✗ Could not find jp2c box for codestream extraction")
+            Log.debug("DataGroup2 getImage: ✗ Could not find jp2c box for codestream extraction")
         }
         
         // Final fallback: Try UIImage directly
-        print("DataGroup2 getImage: Final fallback - trying UIImage(data:)")
+        Log.debug("DataGroup2 getImage: Final fallback - trying UIImage(data:)")
         if let image = UIImage(data: data) {
-            print("DataGroup2 getImage: ✓ UIImage(data:) succeeded")
+            Log.debug("DataGroup2 getImage: ✓ UIImage(data:) succeeded")
             return image
         }
         
-        print("DataGroup2 getImage: ✗ All decoding methods failed")
+        Log.debug("DataGroup2 getImage: ✗ All decoding methods failed")
         return nil
     }
 #endif
@@ -186,17 +186,17 @@ func getImage() -> UIImage? {
             // Read box type (4 characters)
             let boxType = String(bytes: data[offset + 4..<offset + 8], encoding: .ascii) ?? ""
             
-            print("DataGroup2 JP2 box: type=\(boxType), length=\(boxLength), offset=\(offset)")
+            Log.debug("DataGroup2 JP2 box: type=\(boxType), length=\(boxLength), offset=\(offset)")
             
             // Handle special box length values
             if boxLength == 0 {
                 // Length 0 means this box extends to the end of the file
                 boxLength = data.count - offset
-                print("DataGroup2 JP2 box length 0 means extends to EOF, actual length=\(boxLength)")
+                Log.debug("DataGroup2 JP2 box length 0 means extends to EOF, actual length=\(boxLength)")
             } else if boxLength == 1 {
                 // Length 1 means there's an extended 64-bit length field
                 guard offset + 16 <= data.count else {
-                    print("DataGroup2 JP2 not enough data for extended length")
+                    Log.debug("DataGroup2 JP2 not enough data for extended length")
                     break
                 }
                 // Read 64-bit length (we'll just use the lower 32 bits for now)
@@ -204,16 +204,16 @@ func getImage() -> UIImage? {
                            (Int(data[offset + 9]) << 16) |
                            (Int(data[offset + 10]) << 8) |
                            Int(data[offset + 11])
-                print("DataGroup2 JP2 extended box length=\(boxLength)")
+                Log.debug("DataGroup2 JP2 extended box length=\(boxLength)")
             } else if boxLength < 8 {
                 // Invalid box length, stop here
-                print("DataGroup2 JP2 invalid box length, stopping at offset \(lastValidOffset)")
+                Log.debug("DataGroup2 JP2 invalid box length, stopping at offset \(lastValidOffset)")
                 break
             }
             
             // Check if the box extends beyond our data
             if offset + boxLength > data.count {
-                print("DataGroup2 JP2 box extends beyond data, stopping at offset \(lastValidOffset)")
+                Log.debug("DataGroup2 JP2 box extends beyond data, stopping at offset \(lastValidOffset)")
                 break
             }
             
@@ -222,7 +222,7 @@ func getImage() -> UIImage? {
         }
         
         if lastValidOffset > 0 && lastValidOffset <= data.count {
-            print("DataGroup2 JP2 trimming from \(data.count) to \(lastValidOffset) bytes")
+            Log.debug("DataGroup2 JP2 trimming from \(data.count) to \(lastValidOffset) bytes")
             return [UInt8](data[0..<lastValidOffset])
         }
         
@@ -290,9 +290,9 @@ func getImage() -> UIImage? {
         let metadataLength = offset - facialRecordStart
         let imageDataLength = facialRecordDataLength - metadataLength
         
-        print("DataGroup2 facialRecordDataLength: \(facialRecordDataLength)")
-        print("DataGroup2 metadataLength: \(metadataLength)")
-        print("DataGroup2 calculated imageDataLength: \(imageDataLength)")
+        Log.debug("DataGroup2 facialRecordDataLength: \(facialRecordDataLength)")
+        Log.debug("DataGroup2 metadataLength: \(metadataLength)")
+        Log.debug("DataGroup2 calculated imageDataLength: \(imageDataLength)")
         
         
         // Make sure that the image data at least has a valid header
@@ -337,16 +337,16 @@ func getImage() -> UIImage? {
             // Find the jp2c box and verify its codestream
             if let jp2cStart = findJP2CBox(in: rawImageData) {
                 let codestreamStart = jp2cStart + 8 // Skip 8-byte box header (4-byte length + 4-byte type)
-                print("DataGroup2 JP2C box found at offset \(jp2cStart)")
-                print("DataGroup2 Codestream starts at \(codestreamStart)")
+                Log.debug("DataGroup2 JP2C box found at offset \(jp2cStart)")
+                Log.debug("DataGroup2 Codestream starts at \(codestreamStart)")
                 
                 if codestreamStart + 10 < rawImageData.count {
                     let codestreamHeader = Array(rawImageData[codestreamStart..<codestreamStart+10])
-                    print("DataGroup2 Codestream first 10 bytes: \(codestreamHeader)")
+                    Log.debug("DataGroup2 Codestream first 10 bytes: \(codestreamHeader)")
                     
                     // JPEG2000 codestream should start with SOC marker (0xFF 0x4F)
                     if codestreamHeader[0] != 0xFF || codestreamHeader[1] != 0x4F {
-                        print("DataGroup2 WARNING: Codestream doesn't start with SOC marker (0xFF 0x4F)")
+                        Log.debug("DataGroup2 WARNING: Codestream doesn't start with SOC marker (0xFF 0x4F)")
                     }
                 }
             }
@@ -357,9 +357,9 @@ func getImage() -> UIImage? {
             // Additional trimming: find the JPEG2000 EOC marker (0xFF 0xD9) and trim anything after it
             if let eocIndex = findLastEOCMarker(in: rawImageData) {
                 let trimmedLength = eocIndex + 2
-                print("DataGroup2 JP2 EOC marker found at \(eocIndex), would trim to \(trimmedLength) (current: \(rawImageData.count))")
+                Log.debug("DataGroup2 JP2 EOC marker found at \(eocIndex), would trim to \(trimmedLength) (current: \(rawImageData.count))")
                 if trimmedLength < rawImageData.count {
-                    print("DataGroup2 JP2 trimming from \(rawImageData.count) to \(trimmedLength)")
+                    Log.debug("DataGroup2 JP2 trimming from \(rawImageData.count) to \(trimmedLength)")
                     rawImageData = [UInt8](rawImageData[0..<trimmedLength])
                 }
             }
@@ -370,10 +370,10 @@ func getImage() -> UIImage? {
             }
         }
         
-        print("DataGroup2 imageFormat: JPEG=\(isJPEG), JP2=\(isJPEG2000Bitmap), J2K=\(isJPEG2000Codestream)")
-        print("DataGroup2 imageData length: \(rawImageData.count)")
-        print("DataGroup2 imageData first 20 bytes: \(Array(rawImageData.prefix(20)))")
-        print("DataGroup2 imageData last 20 bytes: \(Array(rawImageData.suffix(20)))")
+        Log.debug("DataGroup2 imageFormat: JPEG=\(isJPEG), JP2=\(isJPEG2000Bitmap), J2K=\(isJPEG2000Codestream)")
+        Log.debug("DataGroup2 imageData length: \(rawImageData.count)")
+        Log.debug("DataGroup2 imageData first 20 bytes: \(Array(rawImageData.prefix(20)))")
+        Log.debug("DataGroup2 imageData last 20 bytes: \(Array(rawImageData.suffix(20)))")
         imageData = rawImageData
     }
 }

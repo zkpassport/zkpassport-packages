@@ -84,7 +84,7 @@ public class PassportReader : NSObject {
     /// Cached passport model to preserve data across connection restarts
     private var cachedPassportModel: NFCPassportModel?
 
-    public init( logLevel: LogLevel = .info, masterListURL: URL? = nil ) {
+    public init( logLevel: LogLevel = .none, masterListURL: URL? = nil ) {
         super.init()
         
         Log.logLevel = logLevel

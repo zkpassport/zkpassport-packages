@@ -11,7 +11,7 @@ public enum LogLevel : Int, CaseIterable {
 }
 
 public class Log {
-    public static var logLevel : LogLevel = .info
+    public static var logLevel : LogLevel = .none
     public static var storeLogs = false
     public static var logData = [String]()
     

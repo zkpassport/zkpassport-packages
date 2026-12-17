@@ -22,7 +22,7 @@ enum ChipReader {
 
     static func read(_ mrz: MrzScan, wereTyped: Bool) async throws -> NFCPassportModel {
         guard NFCReaderSession.readingAvailable else { throw ReadError("This phone can't read ID chips.") }
-        let reader = PassportReader(logLevel: .info)
+        let reader = PassportReader()
         // The camera may have confused characters of the document number
         let otherReadings = wereTyped ? [] : alternativeDocumentNumbers(documentNumber: mrz.documentNumber).prefix(2)
         let docNumbers = [mrz.documentNumber] + otherReadings

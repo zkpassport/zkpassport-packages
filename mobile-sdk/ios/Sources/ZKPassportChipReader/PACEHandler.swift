@@ -87,18 +87,6 @@ public class PACEHandler {
 
         paceKeyType = PACEHandler.MRZ_PACE_KEY_REFERENCE
         paceKey = try createPaceKey( from: mrzKey )
-        
-        // Temporary logging
-        Log.verbose("doPace - inpit parameters" )
-        Log.verbose("paceOID - \(paceOID)" )
-        Log.verbose("parameterSpec - \(parameterSpec)" )
-        Log.verbose("mappingType - \(mappingType!)" )
-        Log.verbose("agreementAlg - \(agreementAlg)" )
-        Log.verbose("cipherAlg - \(cipherAlg)" )
-        Log.verbose("digestAlg - \(digestAlg)" )
-        Log.verbose("keyLength - \(keyLength)" )
-        Log.verbose("keyLength - \(mrzKey)" )
-        Log.verbose("paceKey - \(binToHexRep(paceKey, asArray:true))" )
 
         // First start the initial auth call
         _ = try await tagReader.sendMSESetATMutualAuth(oid: paceOID, keyType: paceKeyType)
@@ -347,8 +335,8 @@ public class PACEHandler {
         Log.verbose( "Received authentication token from passport - \(piccToken)")
 
         guard piccToken == expectedPICCToken else {
-            Log.error( "Error PICC Token mismatch!\npicToken - \(piccToken)\nexpectedPICCToken - \(expectedPICCToken)" )
-            throw PassportReaderError.PACEError( "Step3 KeyAgreement", "Error PICC Token mismatch!\npicToken - \(piccToken)\nexpectedPICCToken - \(expectedPICCToken)" )
+            Log.error( "Error PICC Token mismatch!" )
+            throw PassportReaderError.PACEError( "Step3 KeyAgreement", "Error PICC Token mismatch!" )
         }
         
         Log.debug( "Auth token from passport matches expected token!" )
