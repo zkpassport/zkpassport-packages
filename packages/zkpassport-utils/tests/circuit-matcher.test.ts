@@ -1,4 +1,4 @@
-import { Alpha3Code } from "i18n-iso-countries"
+import type { CountryCode } from "../src/types"
 import {
   calculateAge,
   getAadhaarAddressCircuitInputs,
@@ -619,7 +619,7 @@ describe("Circuit Matcher - RSA", () => {
       current_date: CURRENT_DATE,
       // Notice how the country code are sorted compared to above
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
       comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
@@ -697,7 +697,7 @@ describe("Circuit Matcher - RSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
       comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
@@ -1125,7 +1125,7 @@ describe("Circuit Matcher - ECDSA", () => {
       current_date: CURRENT_DATE,
       // Notice how the country code are sorted compared to above
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
       comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
@@ -1209,7 +1209,7 @@ describe("Circuit Matcher - ECDSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
       comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(

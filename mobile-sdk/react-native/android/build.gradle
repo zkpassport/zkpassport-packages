@@ -1,0 +1,47 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'id.zkpassport'
+version = new groovy.json.JsonSlurper().parse(file('../package.json')).version
+
+// The Android SDK of this package's version from JitPack. Installed from a checkout, the package takes the local build
+// instead (`./gradlew :zkpassport:publish :camera-read:publish` writes it to mobile-sdk/android/build/maven).
+def fromCheckout = file('../../android/settings.gradle.kts').exists()
+def sdkLibrary = { String name ->
+  fromCheckout ? "id.zkpassport:${name}:0.0.0" : "com.github.zkpassport.zkpassport-packages:${name}:mobile-sdk-v${version}"
+}
+
+// The camera read of an ID without a chip, with Regula. The config plugin's `regulaLicence` sets this to the
+// licence's path, relative to the app's android folder.
+def regulaLicence = findProperty('zkpassport.regulaLicence')
+def regulaLicenceAssets = layout.buildDirectory.dir('generated/regula-licence')
+
+android {
+  namespace "id.zkpassport.reactnative"
+  defaultConfig {
+    versionCode 1
+    versionName version
+  }
+  sourceSets.main {
+    java.srcDirs += regulaLicence ? 'src/cameraRead/java' : 'src/noCameraRead/java'
+    if (regulaLicence) assets.srcDirs += regulaLicenceAssets
+  }
+}
+
+dependencies {
+  implementation sdkLibrary('zkpassport-sdk')
+  // Regula's own libraries come from Regula's Maven repository
+  if (regulaLicence) implementation sdkLibrary('zkpassport-camera-read')
+}
+
+if (regulaLicence) {
+  // Under the one name the module reads (REGULA_LICENCE_ASSET), wherever the app keeps its file
+  def copyRegulaLicence = tasks.register('copyRegulaLicence', Copy) {
+    from rootProject.file(regulaLicence)
+    into regulaLicenceAssets
+    rename { 'zkpassport-regula.license' }
+  }
+  tasks.named('preBuild') { dependsOn copyRegulaLicence }
+}

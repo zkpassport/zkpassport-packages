@@ -636,17 +636,18 @@ describe("the chip question", () => {
     ).toBe("unsupported")
   })
 
-  test("the picker lists states only, unless asked for everything", () => {
+  test("the picker lists accepted issuers only, unless asked for everything", () => {
     const countries = listCountries(BUNDLED_COVERAGE)
     const codes = countries.map((c) => c.code)
     expect(codes).toContain("IND")
-    // States outside the UN that issue passports with supported chips
     expect(codes).toContain("TWN")
     expect(codes).toContain("RKS")
+    expect(codes).toContain("HKG")
     expect(countries.find((c) => c.code === "TWN")?.name).toBe("Taiwan")
+    expect(countries.find((c) => c.code === "TUR")?.name).toBe("Türkiye")
     expect(codes).not.toContain("XCT")
-    expect(codes).not.toContain("UNO")
-    expect(listCountries(BUNDLED_COVERAGE, { unStatesOnly: false }).map((c) => c.code)).toContain(
+    expect(codes).not.toContain("ESH")
+    expect(listCountries(BUNDLED_COVERAGE, { issuersOnly: false }).map((c) => c.code)).toContain(
       "XCT",
     )
     expect(listDocumentTypes(BUNDLED_COVERAGE, "IND")[0]).toMatchObject({ name: "Passport" })

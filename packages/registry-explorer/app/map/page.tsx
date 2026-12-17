@@ -10,6 +10,13 @@ import { coverageCache } from "@/lib/coverageCache"
 import CoverageInfoModal from "@/components/CoverageInfoModal"
 import { Info } from "lucide-react"
 
+const mapDisclaimer = (
+  <p className="flex-shrink-0 border-t border-border bg-background px-4 py-2 text-xs text-muted-foreground">
+    Names, designations and boundaries are displayed solely for document identification purposes and
+    do not imply any position on sovereignty, recognition or territorial status.
+  </p>
+)
+
 function MapPageContent() {
   const [selectedCountry, setSelectedCountry] = useState<{ code: string; name: string } | null>(
     null,
@@ -106,7 +113,7 @@ function MapPageContent() {
   }
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden">
+    <div className="flex flex-col h-screen lg:h-[calc(100dvh-69px)] overflow-hidden">
       {/* Header */}
       <div className="bg-background border-b border-border px-4 py-2 md:py-3 flex-shrink-0 relative z-40">
         <div className="container mx-auto flex justify-between items-start">
@@ -149,20 +156,23 @@ function MapPageContent() {
           />
 
           {/* Map Container */}
-          <div className="flex-1 relative bg-muted/20 dark:bg-muted/10 overflow-hidden">
-            <WorldMap
-              data={isLoading ? {} : countryData}
-              recentlyUpdatedCountries={recentlyUpdatedCountries}
-              registryUpdateDate={
-                historicalRoots.length > 0
-                  ? new Date(
-                      Math.max(...historicalRoots.map((root) => root.validFrom.getTime())),
-                    ).toLocaleDateString()
-                  : "No updates yet"
-              }
-              onCountryClick={handleCountryClick}
-              resetMapView={resetMap}
-            />
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div className="flex-1 min-h-0 relative bg-muted/20 dark:bg-muted/10 overflow-hidden">
+              <WorldMap
+                data={isLoading ? {} : countryData}
+                recentlyUpdatedCountries={recentlyUpdatedCountries}
+                registryUpdateDate={
+                  historicalRoots.length > 0
+                    ? new Date(
+                        Math.max(...historicalRoots.map((root) => root.validFrom.getTime())),
+                      ).toLocaleDateString()
+                    : "No updates yet"
+                }
+                onCountryClick={handleCountryClick}
+                resetMapView={resetMap}
+              />
+            </div>
+            {mapDisclaimer}
           </div>
         </div>
 
@@ -184,6 +194,7 @@ function MapPageContent() {
               resetMapView={resetMap}
             />
           </div>
+          {mapDisclaimer}
 
           {/* Sidebar - Bottom Half */}
           <div className="flex-1 overflow-y-auto bg-background border-t border-border">
