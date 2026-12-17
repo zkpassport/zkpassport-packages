@@ -184,6 +184,8 @@ Run the script again when the Rust core changes. In Xcode, then choose Product >
 
 ## Licence
 
+The mobile SDK is under the Apache-2.0 licence: see [`LICENSE`](LICENSE).
+
 The chip reader in `ios/Sources/ZKPassportChipReader` is based on
 [NFCPassportReader](https://github.com/AndyQ/NFCPassportReader) by Andy Qua, under the MIT licence: see its
 `LICENSE` file.

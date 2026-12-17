@@ -26,6 +26,7 @@ rm -rf "$OUT" && mkdir -p "$SWIFT_PACKAGE"
 git archive HEAD mobile-sdk/ios/Package.swift mobile-sdk/ios/Sources mobile-sdk/ios/Tests |
   tar -x -C "$SWIFT_PACKAGE" --strip-components 2
 cp -R "$SDK_DIR/ios/Sources/ZKPassportMobile" "$SWIFT_PACKAGE/Sources/"
+cp "$SDK_DIR/LICENSE" "$SWIFT_PACKAGE/"
 for FRAMEWORK in ZKPassportMobileFFI ZKPassportOpenSSL; do
   (cd "$SDK_DIR/ios/Binaries" && ditto -c -k --norsrc --keepParent "$FRAMEWORK.xcframework" "$OUT/$FRAMEWORK.xcframework.zip")
   CHECKSUM="$(swift package compute-checksum "$OUT/$FRAMEWORK.xcframework.zip")"
@@ -42,6 +43,7 @@ fi
 REACT_NATIVE="$OUT/react-native"
 mkdir -p "$REACT_NATIVE"
 git archive HEAD mobile-sdk/react-native | tar -x -C "$REACT_NATIVE" --strip-components 2
+cp "$SDK_DIR/LICENSE" "$REACT_NATIVE/"
 (cd "$REACT_NATIVE" && npm pkg set version="$VERSION" && "$SDK_DIR/../node_modules/.bin/tsc" -p . &&
   npm pack --silent --pack-destination "$OUT" > /dev/null)
 rm -rf "$REACT_NATIVE"

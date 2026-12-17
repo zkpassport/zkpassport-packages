@@ -7,6 +7,7 @@ Pod::Spec.new do |s|
   s.version        = package['version']
   s.summary        = package['description']
   s.description    = package['description']
+  s.license        = package['license']
   s.author         = 'ZKPassport'
   s.homepage       = 'https://zkpassport.id'
   s.platforms      = { :ios => '16.4' }

@@ -2,6 +2,7 @@
   "name": "@zkpassport/react-native",
   "version": "0.0.0",
   "description": "ZKPassport SDK for React Native. It runs the check on the screens of the iOS and Android SDKs.",
+  "license": "Apache-2.0",
   "private": true,
   "repository": {
     "type": "git",
