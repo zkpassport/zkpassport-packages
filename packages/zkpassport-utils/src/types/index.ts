@@ -473,6 +473,8 @@ export type QRCodeData = {
   returnDeepLink: string | null
   // The credentials the service accepts; null means the default policy
   allowedVerificationMethods: AllowedVerificationMethod[] | null
+  // The credentials the service accepts for an address; null or absent means the ones it accepts for the ID
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[] | null
   // What the user said on the hosted page about the document they will add, if asked
   issuingCountry?: string | null
   documentType?: string | null
