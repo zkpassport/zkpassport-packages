@@ -10,6 +10,8 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
@@ -27,16 +29,16 @@ internal class DetectedFace(
     /** The edges of the face, in pixels of the picture. */
     val box: RectF,
     /**
-     * How far the head is turned to the left and to the top of the picture. These are not angles: the library
-     * makes them from the distances between the eyes, the nose and the mouth. Both are near 0 for a head that
-     * looks straight at the camera.
+     * How far the head is turned to the left and to the top of the picture, in radians, from the library's face mesh
+     * model. When that model finds no face, they are an estimate from the distances between the eyes, the nose and
+     * the mouth, and not angles.
      */
     val yaw: Float,
     val pitch: Float,
 )
 
 /**
- * Finds faces and makes faceprints on this phone, with the ZKPassport app's face library and its two models.
+ * Finds faces and makes faceprints on this phone, with the ZKPassport app's face library and its models.
  * The library keeps one set of open models for the whole app and has no locks, so every call to it runs on `thread`.
  */
 internal class FaceMatcher private constructor(private val detectorPath: String, private val recognitionPath: String) {
@@ -51,7 +53,7 @@ internal class FaceMatcher private constructor(private val detectorPath: String,
         )
     }
 
-    /** The 512 numbers that describe a face found in the JPEG, or null when the library cannot make them. Call it on `thread`. */
+    /** The 128 numbers that describe a face found in the JPEG, or null when the library cannot make them. Call it on `thread`. */
     fun faceprint(jpeg: ByteArray, face: DetectedFace): FloatArray? {
         val made = reply { analyze_face_embedding(jpeg, jpeg.size.toLong(), recognitionPath, face.landmarks) }
         val faceprint = made.optJSONArray("embedding") ?: return null
@@ -72,10 +74,13 @@ internal class FaceMatcher private constructor(private val detectorPath: String,
         suspend fun open(context: Context): FaceMatcher {
             val detector = detectorModel.onDisk(context)
             val recognition = recognitionModel.onDisk(context)
+            val headPose = headPoseModel.onDisk(context)
             withContext(dispatcher) {
                 // The library refuses to open while the models of an earlier face check are still open
                 reply { facematch_cleanup_sessions() }
-                if (reply { facematch_init_sessions(detector.path, recognition.path) }.has("error")) {
+                if (reply { facematch_init_sessions(detector.path, recognition.path) }.has("error") ||
+                    reply { facematch_init_head_pose_session(headPose.path) }.has("error")
+                ) {
                     throw FlowException("The face check could not start. Please try again.")
                 }
             }
@@ -89,17 +94,26 @@ internal class FaceMatcher private constructor(private val detectorPath: String,
         suspend fun download(context: Context) {
             detectorModel.onDisk(context)
             recognitionModel.onDisk(context)
+            headPoseModel.onDisk(context)
         }
     }
 }
 
-/** The two models the ZKPassport app uses on Android, with their sizes in bytes. */
-private val detectorModel = Model("scrfd_2.5g_bnkps.ort", 3_368_160)
-private val recognitionModel = Model("arcface_int8.onnx", 43_807_506)
+/** The models the ZKPassport app uses on Android, with their sizes in bytes and their SHA-256. */
+private val detectorModel =
+    Model("face_detection_yunet_2023mar.onnx", 232_589, "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4")
+private val recognitionModel = Model(
+    "face_recognition_sface_2021dec_int8.onnx", 9_896_933, "2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a",
+)
+private val headPoseModel =
+    Model("face_landmarker_v2.onnx", 2_628_408, "f7ac9873e738d0bd2ff743353a16f38c09d3bc424c7d7021da6cde69b56f7b2a")
+
+/** The files of the models that older SDK versions downloaded into the app's cache. */
+private val replacedModelFiles = listOf("scrfd_2.5g_bnkps.ort", "arcface_int8.onnx")
 
 private const val DOWNLOAD_TIMEOUT_MILLISECONDS = 30_000
 
-private class Model(val fileName: String, val bytes: Long) {
+private class Model(val fileName: String, val bytes: Long, val sha256: String) {
     // A face scan that starts during the flow's early download waits for it
     private val downloading = Mutex()
 
@@ -117,15 +131,24 @@ private class Model(val fileName: String, val bytes: Long) {
         val download = File(context.cacheDir, "$fileName.part")
         try {
             runInterruptible(Dispatchers.IO) {
+                for (replaced in replacedModelFiles) {
+                    File(context.cacheDir, replaced).delete()
+                    File(context.cacheDir, "$replaced.part").delete()
+                }
+                val digest = MessageDigest.getInstance("SHA-256")
                 val connection = URL("https://cdn.zkpassport.id/models/$fileName").openConnection() as HttpURLConnection
                 try {
                     connection.connectTimeout = DOWNLOAD_TIMEOUT_MILLISECONDS
                     connection.readTimeout = DOWNLOAD_TIMEOUT_MILLISECONDS
-                    connection.inputStream.use { received -> download.outputStream().use { received.copyTo(it) } }
+                    connection.inputStream.use { received ->
+                        download.outputStream().use { DigestInputStream(received, digest).copyTo(it) }
+                    }
                 } finally {
                     connection.disconnect()
                 }
-                if (download.length() != bytes || !download.renameTo(model)) throw IOException("$fileName is not complete")
+                // A swapped model could let any face pass
+                val isExpectedFile = download.length() == bytes && digest.digest().toHex() == sha256
+                if (!isExpectedFile || !download.renameTo(model)) throw IOException("$fileName is not complete or not the expected file")
             }
         } catch (error: IOException) {
             Log.w(LOG_TAG, "The face model did not download", error)
@@ -139,6 +162,7 @@ private class Model(val fileName: String, val bytes: Long) {
 private interface FaceLibrary : Library {
     fun facematch_init_sessions(detectorPath: String, recognitionPath: String): Pointer
     fun facematch_cleanup_sessions(): Pointer
+    fun facematch_init_head_pose_session(modelPath: String): Pointer
 
     // `length` is a size_t, which has 64 bits on the 64-bit ARM phones the SDK is built for
     fun analyze_face_detection(image: ByteArray, length: Long, detectorPath: String): Pointer

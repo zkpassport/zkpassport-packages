@@ -21,7 +21,7 @@ void zkpassport_free_string(char *s);
 char *zkpassport_build_outer_request(const char *request_json);
 
 // Facematch (clip): build client_data to App-Attest-sign.
-// Request {appVersion,mode,dg2Hash(hex),dg2Faceprint[512],cosine,threshold?};
+// Request {appVersion,mode,dg2Hash(hex),dg2Faceprint[128],cosine,threshold?};
 // response {clientData(hex),clientDataHashB64,dg2FaceprintHash(hex)}.
 // Free result with zkpassport_free_string.
 char *zkpassport_facematch_client_data(const char *request_json);
