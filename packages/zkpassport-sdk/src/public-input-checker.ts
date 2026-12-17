@@ -2427,13 +2427,13 @@ export class PublicInputChecker {
       source: selfDeclared ? "self_declared" : "document",
       holderLink:
         parameters.holderLink === AddressHolderLink.FACE_MATCH ? "face_match" : "same_document",
-      location: locationBytes(parameters.location),
+      location: getAddressLocationBytes(parameters.location).join(","),
     }
     const reported = queryResult.address && {
       verificationMethod: queryResult.address.verificationMethod,
       source: queryResult.address.source,
       holderLink: queryResult.address.holderLink,
-      location: locationBytes(queryResult.address.location),
+      location: reportedLocationBytes(queryResult.address.location),
     }
     for (const field of ["verificationMethod", "source", "holderLink", "location"] as const) {
       if (reported?.[field] !== claim[field]) {
@@ -2444,6 +2444,14 @@ export class PublicInputChecker {
           `The address result's ${field} does not match the proof`,
         )
       }
+    }
+    if (reported && reported.location === undefined) {
+      fail(
+        "eq",
+        claim.location,
+        "A reading out of range",
+        "The address result's location is not a valid reading",
+      )
     }
     return { isCorrect, queryResultErrors }
   }
@@ -4737,12 +4745,13 @@ export class PublicInputChecker {
   }
 }
 
-// A reading as a proof encodes it, so a reported reading matches at the proof's precision
-function locationBytes(location?: AddressLocation): string {
+// A reported reading as a proof encodes it, so it matches at the proof's precision, or undefined
+// when it has no encoding
+function reportedLocationBytes(location?: AddressLocation): string | undefined {
   try {
     return getAddressLocationBytes(location).join(",")
   } catch {
-    return "an invalid reading"
+    return undefined
   }
 }
 

@@ -6,6 +6,7 @@ import {
   encodeAddress,
   encodeAddressClientData,
   getAddressLocationBytes,
+  getAddressLocationFromBytes,
 } from "."
 import { getAddressStatementBytes } from "./layout"
 import { VerificationTier } from "../types/verification-method"
@@ -55,6 +56,22 @@ describe("address statement", () => {
     expect(() =>
       getAddressLocationBytes({ latitude: 91, longitude: 0, accuracyMeters: 1, timestamp: 0 }),
     ).toThrow("Coordinate out of range")
+  })
+
+  test("refuses to decode a coordinate out of range", () => {
+    const bytes = getAddressLocationBytes({
+      latitude: 90,
+      longitude: 180,
+      accuracyMeters: 1,
+      timestamp: 0,
+    })
+    expect(getAddressLocationFromBytes(bytes).latitude).toBe(90)
+
+    new DataView(bytes.buffer).setInt32(1, 9_000_001)
+    expect(() => getAddressLocationFromBytes(bytes)).toThrow("Coordinate out of range")
+    new DataView(bytes.buffer).setInt32(1, 0)
+    new DataView(bytes.buffer).setInt32(5, -18_000_001)
+    expect(() => getAddressLocationFromBytes(bytes)).toThrow("Coordinate out of range")
   })
 })
 

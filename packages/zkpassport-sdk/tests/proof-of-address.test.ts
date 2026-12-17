@@ -191,6 +191,20 @@ describe("an address proof", () => {
       expect(checked.isCorrect).toBe(false)
     }
 
+    const invalidReading = await check(
+      proofSet,
+      selfDeclaredQuery,
+      {
+        ...selfDeclaredResult,
+        address: { ...reported, location: { ...LOCATION, latitude: Number.NaN } },
+      },
+      [VerificationTier.SELF_DECLARED],
+    )
+    expect(invalidReading.isCorrect).toBe(false)
+    expect(invalidReading.queryResultErrors.address?.eq?.message).toBe(
+      "The address result's location is not a valid reading",
+    )
+
     const sameReading = await check(
       proofSet,
       selfDeclaredQuery,

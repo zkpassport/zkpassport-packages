@@ -71,7 +71,7 @@ export function getAddressLocationBytes(location?: AddressLocation): Uint8Array 
   return bytes
 }
 
-/** Decode a location reading. Throws on the all-zero bytes of an absent one */
+/** Decode a location reading. Throws on an absent one or a coordinate out of range */
 export function getAddressLocationFromBytes(bytes: Uint8Array): AddressLocation {
   if (bytes.length !== ADDRESS_LOCATION_LENGTH || bytes[0] !== 1) {
     throw new Error("Not a location reading")
@@ -79,8 +79,8 @@ export function getAddressLocationFromBytes(bytes: Uint8Array): AddressLocation 
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return {
-    latitude: view.getInt32(LATITUDE_OFFSET) / 1e5,
-    longitude: view.getInt32(LONGITUDE_OFFSET) / 1e5,
+    latitude: fromMicroDegrees(view.getInt32(LATITUDE_OFFSET), 90),
+    longitude: fromMicroDegrees(view.getInt32(LONGITUDE_OFFSET), 180),
     accuracyMeters: view.getUint32(ACCURACY_OFFSET),
     timestamp: Number(view.getBigUint64(TIMESTAMP_OFFSET)),
   }
@@ -193,6 +193,13 @@ function toMicroDegrees(degrees: number, limit: number): number {
     throw new Error(`Coordinate out of range: ${degrees}`)
   }
   return Math.round(degrees * 1e5)
+}
+
+function fromMicroDegrees(scaled: number, limit: number): number {
+  if (Math.abs(scaled) > limit * 1e5) {
+    throw new Error(`Coordinate out of range: ${scaled / 1e5}`)
+  }
+  return scaled / 1e5
 }
 
 /**
