@@ -15,9 +15,9 @@ export const AndroidAttestationLeafType = {
   REVOKED_SERIAL: 1n,
   /** Verified boot key accepted when the user installed the OS */
   VERIFIED_BOOT_KEY: 2n,
-  /** Certificate a production build of the app is signed with */
+  /** Package name of an app with the certificate its production build is signed with */
   APP_SIGNER_PRODUCTION: 3n,
-  /** Certificate a development build of the app is signed with */
+  /** Package name of an app with the certificate its development build is signed with */
   APP_SIGNER_DEVELOPMENT: 4n,
 } as const
 
@@ -28,16 +28,27 @@ export const ANDROID_DEBUG_APP_SIGNING_DIGEST =
 const fromHex = (hex: string) =>
   Uint8Array.from(hex.replace(/^0x/, "").match(/.{2}/g) ?? [], (byte) => parseInt(byte, 16))
 
+export type AndroidAppSigner = { appId: string; digest: string | Uint8Array }
+
 export type AndroidAttestationList = {
   revokedSerials: bigint[]
   verifiedBootKeys: (string | Uint8Array)[]
-  appSigners: { production: (string | Uint8Array)[]; development: (string | Uint8Array)[] }
+  appSigners: { production: AndroidAppSigner[]; development: AndroidAppSigner[] }
 }
 
+const digestHash = (digest: string | Uint8Array) =>
+  packLeBytesAndHashPoseidon2(typeof digest === "string" ? fromHex(digest) : digest)
+
 const digestLeaf = async (type: bigint, digest: string | Uint8Array) =>
+  poseidon2([type, await digestHash(digest)])
+
+const signerLeaf = async (type: bigint, { appId, digest }: AndroidAppSigner) =>
   poseidon2([
     type,
-    await packLeBytesAndHashPoseidon2(typeof digest === "string" ? fromHex(digest) : digest),
+    await poseidon2([
+      await packLeBytesAndHashPoseidon2(new TextEncoder().encode(appId)),
+      await digestHash(digest),
+    ]),
   ])
 
 /** The leaves of the registry's tree, as they are published next to its root */
@@ -47,8 +58,8 @@ export async function getAndroidAttestationLeaves(list: AndroidAttestationList):
   const leaves = await Promise.all([
     ...list.revokedSerials.map((serial) => poseidon2([REVOKED_SERIAL, serial])),
     ...list.verifiedBootKeys.map((key) => digestLeaf(VERIFIED_BOOT_KEY, key)),
-    ...list.appSigners.production.map((digest) => digestLeaf(APP_SIGNER_PRODUCTION, digest)),
-    ...list.appSigners.development.map((digest) => digestLeaf(APP_SIGNER_DEVELOPMENT, digest)),
+    ...list.appSigners.production.map((signer) => signerLeaf(APP_SIGNER_PRODUCTION, signer)),
+    ...list.appSigners.development.map((signer) => signerLeaf(APP_SIGNER_DEVELOPMENT, signer)),
   ])
   return Array.from(new Set(leaves)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
@@ -81,6 +92,7 @@ export async function buildAndroidAttestationTree(leaves: bigint[]) {
    */
   const getCircuitInputs = async (device: {
     intermediateSerials: bigint[]
+    appId: string
     appSigningDigest: Uint8Array
     environment: "production" | "development"
     verifiedBootKey: Uint8Array
@@ -94,13 +106,15 @@ export async function buildAndroidAttestationTree(leaves: bigint[]) {
       revocationProofs.push(proof)
     }
     const signerIndex = tree.indexOf(
-      await digestLeaf(
+      await signerLeaf(
         device.environment === "production" ? APP_SIGNER_PRODUCTION : APP_SIGNER_DEVELOPMENT,
-        device.appSigningDigest,
+        { appId: device.appId, digest: device.appSigningDigest },
       ),
     )
     if (signerIndex < 0) {
-      throw new Error(`App signing certificate is not accepted for ${device.environment}`)
+      throw new Error(
+        `App signing certificate is not accepted for ${device.appId} in ${device.environment}`,
+      )
     }
     const signer = position(signerIndex)
     const bootKey = position(

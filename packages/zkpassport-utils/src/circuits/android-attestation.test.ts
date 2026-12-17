@@ -27,9 +27,20 @@ const digestLeaf = async (type: bigint, hex: string) =>
 
 const REVOKED = [5n, 9n, 0xc35747a084470c3135aeefe2b8d40cd6n]
 const APP_SIGNING_DIGEST = "8a".repeat(32)
+const APP_ID = "app.zkpassport.zkpassport"
+const signer = (digest: string, appId = APP_ID) => ({ appId, digest })
+const signerLeaf = async (type: bigint, appId: string, hex: string) =>
+  poseidon2([
+    type,
+    await poseidon2([
+      await packLeBytesAndHashPoseidon2(new TextEncoder().encode(appId)),
+      await packLeBytesAndHashPoseidon2(bytes(hex)),
+    ]),
+  ])
 const BOOT_KEY = "b0".repeat(32)
 const device = {
   intermediateSerials: [7n, 1234567n],
+  appId: APP_ID,
   appSigningDigest: bytes(APP_SIGNING_DIGEST),
   environment: "production" as const,
   verifiedBootKey: bytes(BOOT_KEY),
@@ -42,8 +53,8 @@ describe("android attestation tree", () => {
         revokedSerials: REVOKED,
         verifiedBootKeys: [BOOT_KEY],
         appSigners: {
-          production: [APP_SIGNING_DIGEST],
-          development: [ANDROID_DEBUG_APP_SIGNING_DIGEST],
+          production: [signer(APP_SIGNING_DIGEST), signer("c1".repeat(32), "com.client.app")],
+          development: [signer(ANDROID_DEBUG_APP_SIGNING_DIGEST)],
         },
       }),
     )
@@ -55,7 +66,11 @@ describe("android attestation tree", () => {
     expect(inputs.app_signer_path).toHaveLength(ANDROID_REVOCATION_TREE_DEPTH)
     expect(
       await rootFrom(
-        await digestLeaf(AndroidAttestationLeafType.APP_SIGNER_PRODUCTION, APP_SIGNING_DIGEST),
+        await signerLeaf(
+          AndroidAttestationLeafType.APP_SIGNER_PRODUCTION,
+          APP_ID,
+          APP_SIGNING_DIGEST,
+        ),
         inputs.app_signer_index,
         inputs.app_signer_path,
       ),
@@ -103,12 +118,20 @@ describe("android attestation tree", () => {
         ...device,
         appSigningDigest: bytes(ANDROID_DEBUG_APP_SIGNING_DIGEST),
       }),
-    ).rejects.toThrow("App signing certificate is not accepted for production")
+    ).rejects.toThrow("is not accepted for app.zkpassport.zkpassport in production")
     const inputs = await tree.getCircuitInputs({
       ...device,
       appSigningDigest: bytes(ANDROID_DEBUG_APP_SIGNING_DIGEST),
       environment: "development",
     })
+    expect(inputs.revocation_root).toEqual(tree.root)
+  })
+
+  test("refuses another app's listed certificate under our package name", async () => {
+    const tree = await build()
+    const client = { ...device, appSigningDigest: bytes("c1".repeat(32)) }
+    await expect(tree.getCircuitInputs(client)).rejects.toThrow("is not accepted")
+    const inputs = await tree.getCircuitInputs({ ...client, appId: "com.client.app" })
     expect(inputs.revocation_root).toEqual(tree.root)
   })
 
@@ -130,7 +153,7 @@ describe("android attestation tree", () => {
     const leaves = await getAndroidAttestationLeaves({
       revokedSerials: [],
       verifiedBootKeys: [key],
-      appSigners: { production: [APP_SIGNING_DIGEST], development: [] },
+      appSigners: { production: [signer(APP_SIGNING_DIGEST)], development: [] },
     })
     const tree = await buildAndroidAttestationTree(leaves)
     const inputs = await tree.getCircuitInputs({ ...device, intermediateSerials: [5n] })
