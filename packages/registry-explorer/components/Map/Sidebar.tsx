@@ -146,10 +146,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 
           {/* Certificate Summary */}
           {!isLoading && certificates && (
-            <CertificateSummary
-              certificates={certificates}
-              certificatesByCountry={certificatesByCountry}
-            />
+            <CertificateSummary certificates={certificates} countryData={countryData ?? {}} />
           )}
 
           {/* Historical Registry Updates */}
