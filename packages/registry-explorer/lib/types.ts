@@ -1,3 +1,8 @@
+import type { VerificationTier } from "@zkpassport/utils"
+import type { SupportedDocument } from "./tierCoverage"
+
+export type MapColorBy = "tier" | "certificates"
+
 export interface CertificateFilterState {
   searchTerm: string
   selectedCountry: string
@@ -25,6 +30,8 @@ export interface CountryData {
       certificatesWithoutPeriods: number
     }
     hasRecentUpdate?: boolean
+    tier?: VerificationTier | null
+    documents?: SupportedDocument[]
   }
 }
 
@@ -35,6 +42,7 @@ export interface WorldMapProps {
   registryUpdateDate?: string
   onCountrySearch?: (countryCode: string) => void
   resetMapView?: boolean
+  colorBy?: MapColorBy
 }
 
 export interface GeographyProperties {

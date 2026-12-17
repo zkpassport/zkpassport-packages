@@ -3,6 +3,7 @@ import Link from "next/link"
 import { Globe, X, Menu, ChevronLeft } from "lucide-react"
 import type { PackagedCertificate } from "@zkpassport/utils"
 import type { CountryData } from "@/lib/types"
+import { formatSupportedDocument } from "@/lib/tierCoverage"
 import {
   CoverageSummary,
   CertificateTimeline,
@@ -45,11 +46,14 @@ const Sidebar: React.FC<SidebarProps> = ({
   countryData,
 }) => {
   const [isMinimized, setIsMinimized] = useState(false)
+  const selectedCertificates = selectedCountry && certificatesByCountry[selectedCountry.code]
+  const selectedDocuments =
+    (selectedCountry && countryData?.[selectedCountry.code]?.documents) ?? []
 
   // Common content for both mobile and desktop
   const sidebarContent = (
     <>
-      {selectedCountry && certificatesByCountry[selectedCountry.code] ? (
+      {selectedCountry && (selectedCertificates || selectedDocuments.length > 0) ? (
         // Show country details when selected
         <>
           {/* Country Name and Close Button */}
@@ -65,33 +69,43 @@ const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* Coverage Summary */}
-          <CoverageSummary
-            certificatesByCountry={certificatesByCountry}
-            selectedCountry={selectedCountry}
-            isMobileLayout={isMobileLayout}
-            countryData={countryData}
-          />
-
-          <CertificateTimeline certificates={certificatesByCountry[selectedCountry.code]} />
-
-          {/* Certificate Details */}
-          {certificatesByCountry[selectedCountry.code] && (
-            <CertificateDetails
-              certificatesByCountry={certificatesByCountry}
-              selectedCountry={selectedCountry}
-            />
+          {selectedDocuments.length > 0 && (
+            <div className="mb-4">
+              <h4 className="text-sm font-semibold mb-2">Supported IDs</h4>
+              <ul className="space-y-1 text-sm text-muted-foreground">
+                {selectedDocuments.map((document) => (
+                  <li key={document.name}>{formatSupportedDocument(document)}</li>
+                ))}
+              </ul>
+            </div>
           )}
 
-          {/* Actions */}
-          <div className="flex gap-2">
-            <Link
-              href={`/certificates?country=${selectedCountry.code}`}
-              className="flex-1 text-center px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium touch-manipulation"
-            >
-              View Certificate Details
-            </Link>
-          </div>
+          {selectedCertificates && (
+            <>
+              <CoverageSummary
+                certificatesByCountry={certificatesByCountry}
+                selectedCountry={selectedCountry}
+                isMobileLayout={isMobileLayout}
+                countryData={countryData}
+              />
+
+              <CertificateTimeline certificates={selectedCertificates} />
+
+              <CertificateDetails
+                certificatesByCountry={certificatesByCountry}
+                selectedCountry={selectedCountry}
+              />
+
+              <div className="flex gap-2">
+                <Link
+                  href={`/certificates?country=${selectedCountry.code}`}
+                  className="flex-1 text-center px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium touch-manipulation"
+                >
+                  View Certificate Details
+                </Link>
+              </div>
+            </>
+          )}
         </>
       ) : (
         // Show default registry info when no country selected

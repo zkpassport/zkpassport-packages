@@ -1,5 +1,5 @@
 import { countryCodeFromName } from "@zkpassport/utils"
-import { CountryData, GeographyObject } from "./types"
+import { CountryData, GeographyObject, MapColorBy } from "./types"
 
 // Legend data for private key usage period coverage levels
 export const COVERAGE_LEGEND_ITEMS = [
@@ -10,6 +10,20 @@ export const COVERAGE_LEGEND_ITEMS = [
   { color: "#93C5FD", label: "Low (1-25%)" },
   { color: "#374151", label: "No coverage (0%)" },
 ] as const
+
+const TIER_COLORS = { 1: "#1D4ED8", 2: "#60A5FA" } as const
+const TIER_HOVER_COLORS = { 1: "#1E40AF", 2: "#3B82F6" } as const
+
+export const TIER_LEGEND_ITEMS = [
+  { color: TIER_COLORS[1], label: "Tier 1: government signed" },
+  { color: TIER_COLORS[2], label: "Tier 2: camera read only" },
+  { color: "#374151", label: "Not supported" },
+] as const
+
+export const getTierColor = (tier: 1 | 2 | null | undefined, hover = false): string => {
+  if (!tier) return hover ? "#6b7280" : "#374151"
+  return (hover ? TIER_HOVER_COLORS : TIER_COLORS)[tier]
+}
 
 const MAP_FILE_NAME_CODES: Record<string, string> = {
   "Bosnia and Herz.": "BIH",
@@ -64,11 +78,14 @@ export const getCountryColor = (
   geo: GeographyObject,
   data: CountryData,
   countryNameToCode: Record<string, string>,
+  colorBy: MapColorBy = "certificates",
 ): string => {
   const countryCode = getCountryCode(geo, data, countryNameToCode)
 
   if (!countryCode) return "#374151" // Dark gray for countries with no data
   const countryData = data[countryCode]
+
+  if (colorBy === "tier") return getTierColor(countryData?.tier)
 
   if (!countryData || countryData.support === "none") return "#374151" // Dark gray for no support
 
@@ -127,102 +144,4 @@ export const formatCoverage = (countryInfo: CountryData[string]): string => {
   }
 
   return "No coverage data"
-}
-
-// Helper function to derive supported document types
-export const getSupportedDocuments = (countryCode: string): string[] => {
-  const documents = new Set<string>()
-
-  // Countries with ID cards (these are hardcoded as in not sure how to dynamically get this info)
-  const idCardCountries = [
-    // EU countries with ReadID compatible ID cards
-    // Note: These countries may have both compatible and non-compatible ID cards in circulation
-    "BEL",
-    "BGR",
-    "CYP",
-    "ESP",
-    "FRA",
-    "HUN",
-    "ITA",
-    "LUX",
-    "POL",
-    "PRT",
-    "HRV",
-    "CZE",
-    "EST",
-    "ROU",
-    "AUT",
-    "FIN",
-    "SVN",
-    "GRC",
-    "DEU", // Germany: ICAO compliant ID cards since August 2021
-    "SVK",
-    // Non-EU countries with ID cards
-    "BLR",
-    "URY",
-    "ECU",
-    "KAZ",
-    "TUR",
-    "UKR",
-    // Special cases
-    "ISL", // Iceland
-  ]
-
-  // Countries with passport cards (similar to ID cards)
-  const passportCardCountries = ["IRL"]
-
-  // Countries with residence permit support
-  // This is hardcoded from the analytics dashboard and PRADO data
-  const residencePermitCountries = [
-    "GEO",
-    "IRL",
-    "CYP",
-    // Switzerland doesn't have electronic national IDs, but it has electronic residence permits
-    "CHE",
-    "BEL",
-    "CYP",
-    "CZE",
-    "DEU",
-    "DNK",
-    "ESP",
-    "EST",
-    "FIN",
-    "FRA",
-    "GRC",
-    "HRV",
-    "HUN",
-    "ITA",
-    "LTU",
-    "LUX",
-    "LVA",
-    "MLT",
-    "NLD",
-    "POL",
-    "PRT",
-    "ROU",
-    "SVK",
-    "SVN",
-    "SWE",
-    "NOR",
-  ]
-
-  // Passports are supported by default
-  documents.add("Passport")
-
-  // Check if country has ID cards
-  if (idCardCountries.includes(countryCode)) {
-    documents.add("ID Card")
-  }
-
-  // Check if country has passport cards
-  if (passportCardCountries.includes(countryCode)) {
-    documents.add("Passport Card")
-  }
-
-  // Check if country has residence permits
-  if (residencePermitCountries.includes(countryCode)) {
-    documents.add("Residence Permit")
-  }
-
-  return Array.from(documents)
 }
