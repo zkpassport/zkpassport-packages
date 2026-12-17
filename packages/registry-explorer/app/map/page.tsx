@@ -147,7 +147,7 @@ function MapPageContent() {
                 checked={colorBy === "tier"}
                 onChange={(event) => setColorBy(event.target.checked ? "tier" : "certificates")}
               />
-              Coverage by tier
+              Chip and attested ID coverage
             </label>
             <button
               onClick={() => setIsInfoModalOpen(true)}

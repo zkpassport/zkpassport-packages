@@ -45,6 +45,11 @@ export function tierCoverage(coverage: Coverage): Record<string, CountryTierCove
   return result
 }
 
+const TIER_LABELS: Record<VerificationTier, string> = {
+  [VerificationTier.GOVERNMENT_SIGNED]: "Chip based",
+  [VerificationTier.DEVICE_ATTESTED]: "Attested ID",
+}
+
 export function formatSupportedDocument(document: SupportedDocument): string {
-  return `${document.name} (Tier ${document.tiers.join(" & ")})`
+  return `${document.name} (${document.tiers.map((tier) => TIER_LABELS[tier]).join(", ")})`
 }

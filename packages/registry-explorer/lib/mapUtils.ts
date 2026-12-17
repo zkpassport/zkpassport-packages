@@ -15,8 +15,8 @@ const TIER_COLORS = { 1: "#1D4ED8", 2: "#60A5FA" } as const
 const TIER_HOVER_COLORS = { 1: "#1E40AF", 2: "#3B82F6" } as const
 
 export const TIER_LEGEND_ITEMS = [
-  { color: TIER_COLORS[1], label: "Tier 1: government signed" },
-  { color: TIER_COLORS[2], label: "Tier 2: camera read only" },
+  { color: TIER_COLORS[1], label: "Chip based" },
+  { color: TIER_COLORS[2], label: "Attested ID only" },
   { color: "#374151", label: "Not supported" },
 ] as const
 
