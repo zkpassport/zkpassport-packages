@@ -14,6 +14,15 @@ pub fn chain_id(chain: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("Unsupported chain: {chain}"))
 }
 
+/// `getChainFromId` in `@zkpassport/utils`.
+pub fn chain_name(chain_id: u64) -> Result<&'static str, String> {
+    CHAIN_IDS
+        .iter()
+        .find(|(_, id)| *id == chain_id)
+        .map(|(name, _)| *name)
+        .ok_or_else(|| format!("Unsupported chain ID: {chain_id}"))
+}
+
 /// A chain with a registry of certificate, circuit and sanctions roots.
 pub struct Network {
     pub chain_id: u64,

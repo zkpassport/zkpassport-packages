@@ -29,6 +29,9 @@ pub struct OrderedMt {
     entries: Vec<BigUint>, // sorted leaves + sentinels (layer0 minus trailing zero padding)
 }
 
+/// The error of the sanctions inputs when the ID's holder is on the list.
+pub const HOLDER_IS_LISTED: &str = "target exists; use membership proof";
+
 impl OrderedMt {
     /// `fromSerialized`: layers of hex strings; depth = layers-1; entries reconstructed from
     /// layer0 by trimming trailing ZERO_NODE padding.
@@ -122,7 +125,7 @@ impl OrderedMt {
     pub fn non_membership_formatted(&self, target: &BigUint) -> Result<Value, String> {
         let (exists, _idx, left_i, right_i) = self.find_boundaries(target);
         if exists {
-            return Err("target exists; use membership proof".into());
+            return Err(HOLDER_IS_LISTED.into());
         }
         Ok(json!({ "left": self.inclusion_json(left_i), "right": self.inclusion_json(right_i) }))
     }

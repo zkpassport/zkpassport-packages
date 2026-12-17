@@ -84,6 +84,7 @@ pub fn build_disclosures(
     input: &DisclosureInput,
     salts: &IntegrityToDisclosureSalts,
     nullifier_secret: &BigUint,
+    oprf_proof: &Option<Value>,
     service_scope: &BigUint,
     service_subscope: &BigUint,
     current_date: u64,
@@ -117,7 +118,7 @@ pub fn build_disclosures(
     .iter()
     .any(|b| *b);
     if any_disclose {
-        let inputs = get_disclose_circuit_inputs(input, &disclose_fields, salts, z, ss, sub, current_date, None)?;
+        let inputs = get_disclose_circuit_inputs(input, &disclose_fields, salts, z, ss, sub, current_date, oprf_proof.clone())?;
         let mask = disclose_mask(input.mrz, &disclose_fields);
         let committed = json!({
             "disclosedBytes": disclosed_bytes(dg1_padded, &mask),
@@ -140,7 +141,7 @@ pub fn build_disclosures(
         disclose_age: None,
     };
     if query.get("age").map(|a| a.is_object() && !a.as_object().unwrap().is_empty()).unwrap_or(false) {
-        let inputs = get_age_circuit_inputs(input, &age_q, salts, z, ss, sub, current_date, None)?;
+        let inputs = get_age_circuit_inputs(input, &age_q, salts, z, ss, sub, current_date, oprf_proof.clone())?;
         let committed = json!({
             "minAge": inputs["min_age_required"], "maxAge": inputs["max_age_required"],
         });
@@ -151,7 +152,7 @@ pub fn build_disclosures(
     for (field, is_birth, circuit) in [("birthdate", true, "compare_birthdate"), ("expiry_date", false, "compare_expiry")] {
         let bounds = resolve_date_bounds(query, field);
         if let Some(bounds) = bounds {
-            let inputs = get_date_circuit_inputs(input, &bounds, is_birth, salts, z, ss, sub, current_date, None)?;
+            let inputs = get_date_circuit_inputs(input, &bounds, is_birth, salts, z, ss, sub, current_date, oprf_proof.clone())?;
             let committed = json!({
                 "minDateTimestamp": inputs["min_date"], "maxDateTimestamp": inputs["max_date"],
             });
@@ -163,13 +164,13 @@ pub fn build_disclosures(
     for (field, circuit) in [("nationality", "nationality"), ("issuing_country", "issuing_country")] {
         let inc = str_list(query, field, "in");
         if !inc.is_empty() {
-            let inputs = get_country_inclusion_circuit_inputs(input, &inc, salts, z, ss, sub, current_date, None)?;
+            let inputs = get_country_inclusion_circuit_inputs(input, &inc, salts, z, ss, sub, current_date, oprf_proof.clone())?;
             let committed = json!({ "countries": inc });
             out.push(DisclosureResult { name: format!("inclusion_check_{circuit}{sfx}"), inputs, committed_inputs: committed, disclosed: None });
         }
         let exc = str_list(query, field, "out");
         if !exc.is_empty() {
-            let inputs = get_country_exclusion_circuit_inputs(input, &exc, salts, z, ss, sub, current_date, None)?;
+            let inputs = get_country_exclusion_circuit_inputs(input, &exc, salts, z, ss, sub, current_date, oprf_proof.clone())?;
             // committedInputs decodes the weighted-sum list; equals the sorted input set.
             let mut sorted = exc.clone();
             sorted.sort_by_key(|c| country_weighted_sum(c));
@@ -185,7 +186,7 @@ pub fn build_disclosures(
             chain: bind.get("chain").and_then(|v| v.as_str()).map(String::from),
             custom_data: bind.get("custom_data").and_then(|v| v.as_str()).map(String::from),
         };
-        let inputs = get_bind_circuit_inputs(input, &bound, salts, z, ss, sub, current_date, None)?;
+        let inputs = get_bind_circuit_inputs(input, &bound, salts, z, ss, sub, current_date, oprf_proof.clone())?;
         let committed = json!({ "data": bind.clone() });
         out.push(DisclosureResult { name: format!("bind{sfx}"), inputs, committed_inputs: committed, disclosed: None });
     }
@@ -193,7 +194,7 @@ pub fn build_disclosures(
     // Fallback: nothing requested → prove valid ID (disclose nothing).
     if out.is_empty() {
         let empty = DiscloseFields::default();
-        let inputs = get_disclose_circuit_inputs(input, &empty, salts, z, ss, sub, current_date, None)?;
+        let inputs = get_disclose_circuit_inputs(input, &empty, salts, z, ss, sub, current_date, oprf_proof.clone())?;
         let mask = disclose_mask(input.mrz, &empty);
         let committed = json!({
             "disclosedBytes": disclosed_bytes(dg1_padded, &mask), "discloseMask": mask,

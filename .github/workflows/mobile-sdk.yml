@@ -1,0 +1,90 @@
+name: Mobile SDK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile-sdk/**"
+      - "rust/**"
+      - ".github/workflows/mobile-sdk.yml"
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+    paths:
+      - "mobile-sdk/**"
+      - "rust/**"
+      - ".github/workflows/mobile-sdk.yml"
+
+jobs:
+  ios:
+    name: iOS
+    # A macOS runner costs about ten times a Linux one: the path filters above keep this job rare
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache OpenSSL
+        uses: actions/cache@v4
+        with:
+          path: mobile-sdk/ios/Binaries/ZKPassportOpenSSL.xcframework
+          key: ${{ runner.os }}-mobile-sdk-openssl-${{ hashFiles('mobile-sdk/scripts/build-openssl-ios.sh') }}
+
+      - name: Cache Cargo dependencies and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-mobile-sdk-cargo-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mobile-sdk-cargo-
+
+      - name: Build the Rust core and OpenSSL
+        run: sh mobile-sdk/scripts/setup-ios.sh
+
+      - name: Build the Swift package
+        run: xcodebuild build -scheme ZKPassport-Package -destination generic/platform=iOS -configuration Release CODE_SIGNING_ALLOWED=NO
+        working-directory: mobile-sdk/ios
+
+      - name: Test the chip reader
+        run: xcodebuild test -scheme ZKPassport-Package -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ZKPassportChipReaderTests
+        working-directory: mobile-sdk/ios
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: |
+            mobile-sdk/android/**/*.gradle.kts
+            mobile-sdk/android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Cache Cargo dependencies and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+            mobile-sdk/facematch/target
+          key: ${{ runner.os }}-mobile-sdk-cargo-${{ hashFiles('rust/Cargo.lock', 'mobile-sdk/facematch/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mobile-sdk-cargo-
+
+      - name: Build the Rust core and the face library
+        run: sh mobile-sdk/scripts/setup-android.sh
+
+      - name: Build the Android libraries
+        run: ./gradlew :zkpassport:assembleRelease :camera-read:assembleRelease
+        working-directory: mobile-sdk/android
