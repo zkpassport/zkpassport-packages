@@ -60,6 +60,11 @@ export interface CoverageDocument {
   deprecated?: true
   /** Listed ahead of our support for it */
   available?: false
+  /**
+   * Its chips are signed under a certificate our registry doesn't hold, though it holds others
+   * of its country (a passport-only CSCA, say), so its chip can't be verified
+   */
+  chipVerifiable?: false
   regulaId?: number
 }
 

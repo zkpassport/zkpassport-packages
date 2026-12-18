@@ -93,7 +93,7 @@ export function decideVerificationPaths(
   const chipInSeries = chipCount === 0 ? "none" : chipCount === documents.length ? "all" : "mixed"
   // What the user says about their own document outweighs what the series suggest
   const chip = query.hasChip === undefined ? chipInSeries : query.hasChip ? "all" : "none"
-  const chipVerifiable = chip !== "none" && certificatesCover(country, query.issueYear)
+  const chipVerifiable = chip !== "none" && certificatesCover(country, documents, query.issueYear)
   const available = documents.filter((d) => d.available !== false)
   const has = (field: CoverageDocumentField) =>
     field === "chip" && query.hasChip !== undefined
@@ -184,10 +184,16 @@ export function seriesInCirculation(
   return documents.filter((d) => d.from === undefined)
 }
 
-/** Whether our verifiable certificates can have signed a document issued in the year */
-function certificatesCover(country: CoverageCountry, issueYear?: number): boolean {
+/** Whether our verifiable certificates can have signed the chip of a series issued in the year */
+function certificatesCover(
+  country: CoverageCountry,
+  documents: CoverageDocument[],
+  issueYear?: number,
+): boolean {
   const { supported, from } = country.chipCertificates
   if (!supported) return false
+  const chipped = documents.filter((d) => d.chip)
+  if (chipped.length > 0 && chipped.every((d) => d.chipVerifiable === false)) return false
   return issueYear === undefined || from === null || issueYear >= from
 }
 
