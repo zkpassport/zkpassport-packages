@@ -95,6 +95,7 @@ import {
   OPRF_DEFAULT_KEY_ID,
   getOprfPublicKey,
   hashOprfPublicKey,
+  packLeBytesAndHashPoseidon2,
   Query,
 } from "@zkpassport/utils"
 import { QueryResultErrors } from "./types"
@@ -114,6 +115,15 @@ import {
 const CURRENT_DATE_FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000
 // How old an attested ID proof's date may be; the app renews its proofs after 28 days
 const ATTESTED_ID_PROOF_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+/**
+ * The app id hash a face match or attested ID proof commits for an app.
+ * @param appId On iOS `<Team ID>.<bundle id>`, on Android the package name.
+ */
+export async function getAppIdHash(appId: string): Promise<string> {
+  const hash = await packLeBytesAndHashPoseidon2(new TextEncoder().encode(appId))
+  return `0x${hash.toString(16).padStart(64, "0")}`
+}
 
 export function withDocumentType(query: Query): Query {
   const needed = (
@@ -2194,6 +2204,7 @@ export class PublicInputChecker {
     registryClient?: RegistryClient,
     // False for a proof of circuits before 0.23.0, which has no revocation root to check
     commitsRevocationRoot: boolean = true,
+    allowedAppIdHashes: readonly string[] = [],
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
@@ -2231,19 +2242,23 @@ export class PublicInputChecker {
     if (
       facematchCommittedInputs.appIdHash !== ZKPASSPORT_IOS_APP_ID_HASH &&
       facematchCommittedInputs.appIdHash !== ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH &&
-      facematchCommittedInputs.appIdHash !== ZKPASSPORT_ANDROID_APP_ID_HASH
+      facematchCommittedInputs.appIdHash !== ZKPASSPORT_ANDROID_APP_ID_HASH &&
+      !allowedAppIdHashes.includes(facematchCommittedInputs.appIdHash)
     ) {
       console.warn(
-        "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app",
+        "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app or an app in allowedAppIds",
       )
       isCorrect = false
       queryResultErrors.facematch = {
         ...queryResultErrors.facematch,
         eq: {
-          expected: `${ZKPASSPORT_IOS_APP_ID_HASH} (iOS) or ${ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH} (iOS App Clip) or ${ZKPASSPORT_ANDROID_APP_ID_HASH} (Android)`,
+          expected: [
+            `${ZKPASSPORT_IOS_APP_ID_HASH} (iOS) or ${ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH} (iOS App Clip) or ${ZKPASSPORT_ANDROID_APP_ID_HASH} (Android)`,
+            ...allowedAppIdHashes,
+          ].join(" or "),
           received: facematchCommittedInputs.appIdHash,
           message:
-            "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app",
+            "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app or an app in allowedAppIds",
         },
       }
     }
@@ -2481,6 +2496,7 @@ export class PublicInputChecker {
     devMode?: boolean,
     registryClient?: RegistryClient,
     allowedVerificationMethods: readonly AllowedVerificationMethod[] = DEFAULT_ALLOWED_VERIFICATION_METHODS,
+    allowedAppIds: readonly string[] = [],
   ) {
     let commitmentIn: bigint | undefined
     let commitmentOut: bigint | undefined
@@ -2488,6 +2504,7 @@ export class PublicInputChecker {
     let uniqueIdentifier: string | undefined
     let uniqueIdentifierType: NullifierType | undefined
     let oprfPublicKeyHash: bigint | undefined
+    const allowedAppIdHashes = await Promise.all(allowedAppIds.map(getAppIdHash))
     const currentTime = new Date()
     const today = new Date(
       currentTime.getFullYear(),
@@ -2699,6 +2716,7 @@ export class PublicInputChecker {
               committedInputs,
               paramCommitments[0],
               isForEVM,
+              allowedAppIdHashes,
             )
           isCorrect = isCorrect && isCorrectAttestation
           queryResultErrors = { ...queryResultErrors, ...attestationErrors }
@@ -3138,6 +3156,7 @@ export class PublicInputChecker {
               bundleRootTimestamp,
               registryClient,
               commitsRevocationRoot,
+              allowedAppIdHashes,
             )
           isCorrect = isCorrect && isCorrectFacematch
           queryResultErrors = {
@@ -3195,7 +3214,11 @@ export class PublicInputChecker {
             }
           }
           const { isCorrect: isCorrectAttestation, queryResultErrors: attestationErrors } =
-            this.checkAttestedIdParameters(committed, committedKey === "attested_id_android")
+            this.checkAttestedIdParameters(
+              committed,
+              committedKey === "attested_id_android",
+              allowedAppIdHashes,
+            )
           isCorrect = isCorrect && isCorrectAttestation
           queryResultErrors = { ...queryResultErrors, ...attestationErrors }
           if (committedKey === "attested_id_android") {
@@ -4042,6 +4065,7 @@ export class PublicInputChecker {
             bundleRootTimestamp,
             registryClient,
             commitsRevocationRoot,
+            allowedAppIdHashes,
           )
         isCorrect = isCorrect && isCorrectFacematch && isCorrectScope
         queryResultErrors = {
@@ -4247,6 +4271,7 @@ export class PublicInputChecker {
     committedInputs: ProofResult["committedInputs"],
     attestationParamCommitment: bigint | undefined,
     isForEVM: boolean,
+    allowedAppIdHashes: readonly string[] = [],
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
@@ -4287,7 +4312,7 @@ export class PublicInputChecker {
         "The proof's device attestation does not match its committed parameters",
       )
     }
-    const parameters = this.checkAttestedIdParameters(committed, android)
+    const parameters = this.checkAttestedIdParameters(committed, android, allowedAppIdHashes)
     return {
       isCorrect: isCorrect && parameters.isCorrect,
       queryResultErrors: { ...queryResultErrors, ...parameters.queryResultErrors },
@@ -4295,11 +4320,16 @@ export class PublicInputChecker {
   }
 
   /**
-   * The attestation behind a Tier 2 base proof must come from a genuine ZKPassport build on a
-   * real device, in the production attestation environment, with a strict face match: that
-   * face match is the only thing binding a camera-read ID to its holder.
+   * The attestation behind a Tier 2 base proof must come from a genuine build of the ZKPassport
+   * app or of an app the service allows, on a real device, in the production attestation
+   * environment, with a strict face match: that face match is the only thing binding a
+   * camera-read ID to its holder.
    */
-  public static checkAttestedIdParameters(committed: AttestedIdCommittedInputs, android = false) {
+  public static checkAttestedIdParameters(
+    committed: AttestedIdCommittedInputs,
+    android = false,
+    allowedAppIdHashes: readonly string[] = [],
+  ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
     const fail = (expected: string, received: string, message: string) => {
@@ -4317,9 +4347,12 @@ export class PublicInputChecker {
     if (!rootKeys.includes(committed.rootKeyLeaf)) {
       fail(rootKeys.join(" or "), committed.rootKeyLeaf, "Invalid attested ID root key hash")
     }
-    const appIdHash = android ? ZKPASSPORT_ANDROID_APP_ID_HASH : ZKPASSPORT_IOS_APP_ID_HASH
-    if (committed.appIdHash !== appIdHash) {
-      fail(appIdHash, committed.appIdHash, "Invalid attested ID app id hash")
+    const appIdHashes = [
+      android ? ZKPASSPORT_ANDROID_APP_ID_HASH : ZKPASSPORT_IOS_APP_ID_HASH,
+      ...allowedAppIdHashes,
+    ]
+    if (!appIdHashes.includes(committed.appIdHash)) {
+      fail(appIdHashes.join(" or "), committed.appIdHash, "Invalid attested ID app id hash")
     }
     const integrityAnchors = android ? [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH] : [0n]
     if (!integrityAnchors.includes(BigInt(committed.integrityPubkeyHash))) {
