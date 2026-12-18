@@ -204,7 +204,7 @@ function describeField(field: IDCredential, conditions: any, entries: Entry[]): 
   if (conditions.out != null) entries.push(describeSet(field, conditions.out, true))
 }
 
-// "base" -> "Base", "world_chain" -> "World Chain"
+// "base" -> "Base", "ethereum_sepolia" -> "Ethereum Sepolia"
 function chainLabel(chain: string): string {
   return chain
     .split("_")

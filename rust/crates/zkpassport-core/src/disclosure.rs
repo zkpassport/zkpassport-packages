@@ -5,8 +5,9 @@
 //! compare_expiry, nationality/issuing-country inclusion & exclusion, bind.
 //! All share the disclosure prologue (private nullifier + comm_in + the five
 //! salted values) and the common tail (scopes / nullifier_secret / oprf_proof).
-//! OPRF is out of scope: `nullifier_secret` = 0 with the zero proof.
+//! Without a salted unique identifier, `nullifier_secret` = 0 with the zero proof.
 
+use crate::network::chain_id;
 use crate::bytes::right_pad_with_zeros;
 use crate::commitments::{
     calculate_private_nullifier, hash_salt_dg1_dg2_hash_private_nullifier, normalize_dg2_hash,
@@ -14,7 +15,7 @@ use crate::commitments::{
 };
 use crate::integrity::{DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE};
 use num_bigint::BigUint;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// Seconds between 1900-01-01 and the Unix epoch (birthdate circuit offset).
 pub const SECONDS_1900_TO_1970: i64 = 2_208_988_800;
@@ -62,6 +63,12 @@ pub struct DisclosureInput<'a> {
     pub expiry_date: &'a str,
     /// The MRZ string (from DG1), for disclose-mask ranges.
     pub mrz: &'a str,
+    /// The request asks for no unique identifier: the circuit gets the hash of the private
+    /// nullifier in place of its value, so the proof carries no scoped nullifier.
+    pub hide_nullifier: bool,
+    /// The private nullifier of an ID without a chip signature (an Aadhaar). `None` derives it
+    /// from the SOD.
+    pub private_nullifier: Option<BigUint>,
 }
 
 /// The disclosure prologue, computed once and shared by every builder in a run.
@@ -82,11 +89,9 @@ impl DisclosureBase {
         let e_content_padded = right_pad_with_zeros(input.e_content, E_CONTENT_INPUT_SIZE);
         let dg2_hash_normalized = normalize_dg2_hash(input.dg2_hash);
         let dg2_hash_type = hash_algorithm_id_from_length(input.dg2_hash.len())?;
-        let private_nullifier = calculate_private_nullifier(
-            &dg1_padded,
-            &e_content_padded,
-            input.sod_signature_processed,
-        );
+        let private_nullifier = input.private_nullifier.clone().unwrap_or_else(|| {
+            calculate_private_nullifier(&dg1_padded, &e_content_padded, input.sod_signature_processed)
+        });
         let comm_in = hash_salt_dg1_dg2_hash_private_nullifier(
             salts,
             &dg1_padded,
@@ -121,9 +126,15 @@ fn base_object(
     let salted = |value: Value, salt: &BigUint| {
         json!({ "value": value, "salt": hex_min(salt), "hash": "0x0" })
     };
+    let salted_private_nullifier = if input.hide_nullifier {
+        let hash = salted_value_hash_scalar(&salts.private_nullifier_salt, &base.private_nullifier);
+        json!({ "value": "0x0", "salt": "0x0", "hash": hex_min(&hash) })
+    } else {
+        salted(json!(hex_min(&base.private_nullifier)), &salts.private_nullifier_salt)
+    };
     json!({
         "salted_dg1": salted(json!(base.dg1_padded), &salts.dg1_salt),
-        "salted_private_nullifier": salted(json!(hex_min(&base.private_nullifier)), &salts.private_nullifier_salt),
+        "salted_private_nullifier": salted_private_nullifier,
         "salted_expiry_date": salted(json!(input.expiry_date.as_bytes()), &salts.expiry_date_salt),
         "salted_dg2_hash": salted(json!(hex_min(&base.dg2_hash_normalized)), &salts.dg2_hash_salt),
         "salted_dg2_hash_type": salted(json!(hex_min(&BigUint::from(base.dg2_hash_type))), &salts.dg2_hash_salt),
@@ -310,10 +321,13 @@ pub fn country_from_weighted_sum(w: u64) -> String {
     String::from_utf8_lossy(&[a, b, c]).to_string()
 }
 
+/// The number of countries a country circuit's list holds.
+pub const COUNTRY_LIST_LENGTH: usize = 200;
+
 /// Inclusion: `country_list` = 200 raw alpha-3 strings, zero-triple padded.
 fn country_list_strings(countries: &[String]) -> Vec<String> {
     let zero = "\u{0}\u{0}\u{0}".to_string();
-    let mut list = vec![zero; 200];
+    let mut list = vec![zero; COUNTRY_LIST_LENGTH];
     for (i, c) in countries.iter().enumerate() {
         list[i] = c.clone();
     }
@@ -324,7 +338,7 @@ fn country_list_strings(countries: &[String]) -> Vec<String> {
 fn country_list_sums(countries: &[String]) -> Vec<u64> {
     let mut sums: Vec<u64> = countries.iter().map(|c| country_weighted_sum(c)).collect();
     sums.sort_unstable();
-    sums.resize(200, 0);
+    sums.resize(COUNTRY_LIST_LENGTH, 0);
     sums
 }
 
@@ -496,13 +510,22 @@ fn decode_strip(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace('\u{0}', "")
 }
 
-/// Passport `disclosedBytes` → the values the SDK's checker recomputes.
+/// `DisclosedData.fromDisclosedBytes` in @zkpassport/utils: the values the SDK's checker
+/// recomputes from `disclosedBytes`. A cross-repo contract: keep the field positions the same.
 /// `disclosed` is the 90-byte MRZ region (dg1[5..]) with non-disclosed
 /// positions zeroed. Only fields covered by the mask come back non-empty.
-pub fn disclosed_values(disclosed: &[u8]) -> Value {
+pub fn disclosed_values(disclosed: &[u8], mrz: &str) -> Value {
+    let is_id = mrz.len() == 90;
     let slice = |a: usize, b: usize| -> &[u8] { disclosed.get(a..b).unwrap_or(&[]) };
-    // Name field [5,44): SURNAME<<GIVEN1<GIVEN2...
-    let raw_name = decode_strip(slice(5, 44));
+    // The [start, end) range of a field: passport (TD3) or ID card (TD1).
+    let field = |passport: (usize, usize), id_card: (usize, usize)| -> String {
+        let (a, b) = if is_id { id_card } else { passport };
+        decode_strip(slice(a, b))
+    };
+    // `normalizeCountryCode`: Germany's MRZ code is "D<<".
+    let country = |code: String| if code == "D<<" { "DEU".to_string() } else { code };
+    // Name field: SURNAME<<GIVEN1<GIVEN2...
+    let raw_name = field((5, 44), (60, 90));
     let (last, given) = match raw_name.find("<<") {
         Some(i) => (raw_name[..i].to_string(), raw_name[i + 2..].to_string()),
         None => (String::new(), String::new()),
@@ -528,13 +551,13 @@ pub fn disclosed_values(disclosed: &[u8]) -> Value {
         "firstname": format_name(&first),
         "lastname": format_name(&last),
         "fullname": format_name(&full),
-        "nationality": decode_strip(slice(54, 57)),
-        "issuing_country": decode_strip(slice(2, 5)),
-        "document_number": strip_chevrons(&decode_strip(slice(44, 53))),
+        "nationality": country(field((54, 57), (45, 48))),
+        "issuing_country": country(decode_strip(slice(2, 5))),
+        "document_number": strip_chevrons(&field((44, 53), (5, 14))),
         "document_type": doc_type,
-        "gender": decode_strip(slice(64, 65)),
-        "birthdate": decode_strip(slice(57, 63)),   // raw YYMMDD
-        "expiry_date": decode_strip(slice(65, 71)), // raw YYMMDD
+        "gender": field((64, 65), (37, 38)),
+        "birthdate": field((57, 63), (30, 36)),   // raw YYMMDD
+        "expiry_date": field((65, 71), (38, 44)), // raw YYMMDD
     })
 }
 
@@ -545,8 +568,8 @@ pub fn disclosed_values(disclosed: &[u8]) -> Value {
 pub struct BoundData {
     /// 0x-hex address bytes.
     pub user_address: Option<String>,
-    /// Numeric chain id.
-    pub chain_id: Option<u64>,
+    /// Chain name, as the SDK sends it (e.g. "ethereum_sepolia").
+    pub chain: Option<String>,
     pub custom_data: Option<String>,
 }
 
@@ -566,15 +589,9 @@ pub fn format_bound_data(b: &BoundData) -> Result<Vec<u8>, String> {
         out.extend_from_slice(&[(bytes.len() >> 8) as u8, (bytes.len() & 0xff) as u8]);
         out.extend_from_slice(&bytes);
     }
-    if let Some(chain) = b.chain_id {
-        // Binary.fromHex(chainId.toString(16)).toNumberArray()
-        let hex = format!("{chain:x}");
-        let bytes = hex_bytes(if hex.len() % 2 == 1 {
-            // Binary.fromHex left-pads odd to even
-            return Err("odd chain id hex unsupported".into());
-        } else {
-            &hex
-        });
+    if let Some(chain) = &b.chain {
+        // The id's big-endian bytes without leading zeros, as TS gets from its hex string
+        let bytes: Vec<u8> = chain_id(chain)?.to_be_bytes().into_iter().skip_while(|&x| x == 0).collect();
         out.push(2);
         out.extend_from_slice(&[0, bytes.len() as u8]);
         out.extend_from_slice(&bytes);
@@ -612,6 +629,26 @@ pub fn get_bind_circuit_inputs(
     Ok(obj)
 }
 
+// ---- OPRF auth --------------------------------------------------------------
+
+/// `getOprfAuthCircuitInputs`: the salted values and `comm_in` of the disclosure circuits, and
+/// `beta`, which blinds the private nullifier for the OPRF nodes. Also returns the private
+/// nullifier: the value the nodes evaluate.
+pub fn get_oprf_auth_circuit_inputs(
+    input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    beta: &BigUint,
+) -> Result<(Value, BigUint), String> {
+    let base = DisclosureBase::compute(input, salts)?;
+    let zero = BigUint::from(0u8);
+    let mut obj = base_object(&base, input, salts, &zero, &zero, &zero, 0, &None);
+    if let Value::Object(m) = &mut obj {
+        m.retain(|key, _| key.starts_with("salted_") || key == "comm_in");
+    }
+    insert(&mut obj, "beta", json!(hex_min(beta)));
+    Ok((obj, base.private_nullifier))
+}
+
 // ---- Facematch (App Attest) ----------------------------------------------
 // Circuit ABI: circuits src/noir/bin/facematch/ios/standard/src/main.nr +
 // lib/facematch/src/constants.nr. Same disclosure prologue as the other
@@ -638,6 +675,45 @@ pub fn get_facematch_circuit_inputs(
     attestation: &[u8],
     client_data: &[u8],
 ) -> Result<Value, String> {
+    let mut obj = facematch_id_inputs(
+        input, salts, nullifier_secret, service_scope, service_subscope, current_date_timestamp,
+    )?;
+    let att = crate::facematch::facematch_attestation_inputs(attestation, client_data)?;
+    if let Value::Object(m) = &mut obj {
+        m.extend(app_attest_inputs(&att));
+    }
+    insert(&mut obj, "facematch_mode", json!(att.facematch_mode));
+    Ok(obj)
+}
+
+/// The App Attest part of a circuit's inputs, zero-padded to the circuits' sizes: the same for
+/// `facematch_ios` and `attested_id_ios`. Mirrors `parseAppleAttestationInputs` (TS).
+pub(crate) fn app_attest_inputs(att: &crate::facematch::FacematchAttestationInputs) -> Map<String, Value> {
+    let environment: u8 = if att.environment == "production" { 1 } else { 0 };
+    let mut inputs = Map::new();
+    inputs.insert("root_key".into(), json!(att.root_key));
+    inputs.insert("intermediate_key".into(), json!(att.intermediate_key));
+    inputs.insert("intermediate_tbs".into(), json!(right_pad_with_zeros(&att.intermediate_tbs, FM_INTERMEDIATE_TBS_LEN)));
+    inputs.insert("intermediate_sig".into(), json!(att.intermediate_sig));
+    inputs.insert("credential_tbs".into(), json!(right_pad_with_zeros(&att.credential_tbs, FM_CREDENTIAL_TBS_MAX_LEN)));
+    inputs.insert("credential_sig".into(), json!(att.credential_sig));
+    inputs.insert("auth_data".into(), json!(right_pad_with_zeros(&att.auth_data, FM_AUTH_DATA_MAX_LEN)));
+    inputs.insert("client_data".into(), json!(right_pad_with_zeros(&att.client_data, FM_CLIENT_DATA_MAX_LEN)));
+    inputs.insert("environment".into(), json!(environment));
+    inputs.insert("app_id".into(), json!(right_pad_with_zeros(att.app_id.as_bytes(), FM_APP_ID_MAX_LEN)));
+    inputs
+}
+
+/// The part of the face match circuit inputs that comes from the ID, the same on iPhone and
+/// Android. Mirrors `getFacematchCircuitInputs` (TS).
+pub fn facematch_id_inputs(
+    input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    nullifier_secret: &BigUint,
+    service_scope: &BigUint,
+    service_subscope: &BigUint,
+    current_date_timestamp: u64,
+) -> Result<Value, String> {
     let base = DisclosureBase::compute(input, salts)?;
     let mut obj = base_object(
         &base, input, salts, nullifier_secret, service_scope, service_subscope,
@@ -660,18 +736,34 @@ pub fn get_facematch_circuit_inputs(
         json!("0x0"),
         salted_value_hash_scalar(&salts.private_nullifier_salt, &base.private_nullifier),
     ));
-    let att = crate::facematch::facematch_attestation_inputs(attestation, client_data)?;
-    let environment: u8 = if att.environment == "production" { 1 } else { 0 };
-    insert(&mut obj, "root_key", json!(att.root_key));
-    insert(&mut obj, "intermediate_key", json!(att.intermediate_key));
-    insert(&mut obj, "intermediate_tbs", json!(right_pad_with_zeros(&att.intermediate_tbs, FM_INTERMEDIATE_TBS_LEN)));
-    insert(&mut obj, "intermediate_sig", json!(att.intermediate_sig));
-    insert(&mut obj, "credential_tbs", json!(right_pad_with_zeros(&att.credential_tbs, FM_CREDENTIAL_TBS_MAX_LEN)));
-    insert(&mut obj, "credential_sig", json!(att.credential_sig));
-    insert(&mut obj, "auth_data", json!(right_pad_with_zeros(&att.auth_data, FM_AUTH_DATA_MAX_LEN)));
-    insert(&mut obj, "client_data", json!(right_pad_with_zeros(&att.client_data, FM_CLIENT_DATA_MAX_LEN)));
-    insert(&mut obj, "environment", json!(environment));
-    insert(&mut obj, "app_id", json!(right_pad_with_zeros(att.app_id.as_bytes(), FM_APP_ID_MAX_LEN)));
-    insert(&mut obj, "facematch_mode", json!(att.facematch_mode));
     Ok(obj)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The bytes `formatBoundData` in @zkpassport/utils writes for the same bound data.
+    #[test]
+    fn bound_data_writes_an_aztec_networks_rollup_version_as_its_chain_id() {
+        let user_address = format!("0x{}", "ab".repeat(32));
+        let user_address_entry = [vec![1, 0, 32], vec![0xab; 32]].concat();
+        let bound_to = |chain: &str| {
+            format_bound_data(&BoundData {
+                user_address: Some(user_address.clone()),
+                chain: Some(chain.into()),
+                custom_data: None,
+            })
+            .unwrap()
+        };
+
+        assert_eq!(
+            bound_to("aztec_testnet"),
+            [user_address_entry.clone(), vec![2, 0, 4, 0x28, 0x7c, 0xb6, 0x46]].concat()
+        );
+        assert_eq!(
+            bound_to("aztec"),
+            [user_address_entry, vec![2, 0, 4, 0x7b, 0x6e, 0xd2, 0x98]].concat()
+        );
+    }
 }

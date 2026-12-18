@@ -3,14 +3,19 @@
 //!
 //! Composes the ported builders exactly as the TS ProofService pipeline does.
 
+use crate::aadhaar;
+use crate::attested_id;
 use crate::bytes::right_pad_with_zeros;
 use crate::commitments::IntegrityToDisclosureSalts;
 use crate::curves;
 use crate::disclosure::DisclosureInput;
+use crate::document::{sod_dg2_hash, Document, IdSource};
 use crate::dsc::{get_dsc_circuit_inputs, DscInput, PackagedCertsMeta};
 use crate::id_data::{get_id_data_circuit_inputs, DscPublicKey, IdDataInput};
 use crate::integrity::{get_integrity_check_circuit_inputs, IntegrityInputData, DG1_INPUT_SIZE};
-use crate::registry::{hex_to_biguint, PackagedCertificate};
+use crate::plan::{plan_for_names, CircuitManifest};
+use crate::registry::{get_certificate_leaf_hashes, hex_to_biguint, match_csca, PackagedCertificate};
+use crate::select::get_circuit_names;
 use crate::signature::process_ecdsa_signature;
 use crate::sod::{parse_sod, ParsedSod, SodPublicKey};
 use num_bigint::BigUint;
@@ -152,6 +157,10 @@ pub struct GenerateParams<'a> {
     pub query: &'a Value,
     pub evm: bool,
     pub nullifier_secret: BigUint,
+    /// See [`InputsRequest::oprf_proof`].
+    pub oprf_proof: Option<Value>,
+    /// See [`DisclosureInput::hide_nullifier`].
+    pub hide_nullifier: bool,
     pub service_scope: BigUint,
     pub service_subscope: BigUint,
     pub current_date_timestamp: u64,
@@ -263,7 +272,6 @@ pub fn generate_all_inputs(p: &GenerateParams, salts: &InputGenSalts) -> Result<
     );
 
     // 4. Disclosure circuits — whatever the verifier query asks for.
-    let dg1_padded = right_pad_with_zeros(p.dg1, DG1_INPUT_SIZE);
     let disc_input = DisclosureInput {
         dg1: p.dg1,
         e_content: &parsed.e_content,
@@ -271,16 +279,51 @@ pub fn generate_all_inputs(p: &GenerateParams, salts: &InputGenSalts) -> Result<
         dg2_hash: p.dg2_hash,
         expiry_date: &expiry,
         mrz: &mrz,
+        hide_nullifier: p.hide_nullifier,
+        private_nullifier: None,
     };
-    let disclosures = crate::query::build_disclosures(
+    let mut result = disclosure_outputs(
         p.query,
         &disc_input,
         &salts.disclosure,
         &p.nullifier_secret,
+        &p.oprf_proof,
         &p.service_scope,
         &p.service_subscope,
         p.current_date_timestamp,
         p.evm,
+    )?;
+    result["dsc"] = dsc_inputs;
+    result["id_data"] = id_data_inputs;
+    result["integrity"] = integrity_inputs;
+    Ok(result)
+}
+
+/// The disclosure circuits the query asks for, the values they disclose and the QueryResult
+/// (single source of truth — the platform sends it verbatim).
+#[allow(clippy::too_many_arguments)]
+fn disclosure_outputs(
+    query: &Value,
+    disc_input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    nullifier_secret: &BigUint,
+    oprf_proof: &Option<Value>,
+    service_scope: &BigUint,
+    service_subscope: &BigUint,
+    current_date_timestamp: u64,
+    evm: bool,
+) -> Result<Value, String> {
+    let dg1_padded = right_pad_with_zeros(disc_input.dg1, DG1_INPUT_SIZE);
+    let disclosures = crate::query::build_disclosures(
+        query,
+        disc_input,
+        salts,
+        nullifier_secret,
+        oprf_proof,
+        service_scope,
+        service_subscope,
+        current_date_timestamp,
+        evm,
         &dg1_padded,
     )?;
     let disclosures_json: Vec<Value> = disclosures
@@ -294,8 +337,6 @@ pub fn generate_all_inputs(p: &GenerateParams, salts: &InputGenSalts) -> Result<
         })
         .collect();
 
-    // Merge the disclosed values and build the QueryResult (single source of
-    // truth — the platform sends this verbatim).
     let mut disclosed = json!({});
     for d in &disclosures {
         if let (Some(map), Some(disc)) = (disclosed.as_object_mut(), &d.disclosed) {
@@ -306,14 +347,253 @@ pub fn generate_all_inputs(p: &GenerateParams, salts: &InputGenSalts) -> Result<
             }
         }
     }
-    let query_result = crate::query::build_query_result(p.query, &disclosed, p.current_date_timestamp);
+    let query_result = crate::query::build_query_result(query, &disclosed, current_date_timestamp);
 
     Ok(json!({
-        "dsc": dsc_inputs,
-        "id_data": id_data_inputs,
-        "integrity": integrity_inputs,
         "disclosures": disclosures_json,
         "disclosed": disclosed,
         "query_result": query_result,
     }))
+}
+
+pub struct AadhaarParams<'a> {
+    /// The decompressed QR data less its trailing signature.
+    pub signed_data: &'a [u8],
+    pub signature: &'a [u8],
+    pub certificates: &'a [PackagedCertificate],
+    pub certs_meta: &'a PackagedCertsMeta<'a>,
+    pub cert_leaves: &'a [BigUint],
+    pub query: &'a Value,
+    pub evm: bool,
+    pub nullifier_secret: BigUint,
+    /// See [`InputsRequest::oprf_proof`].
+    pub oprf_proof: Option<Value>,
+    pub hide_nullifier: bool,
+    pub service_scope: BigUint,
+    pub service_subscope: BigUint,
+    pub current_date_timestamp: u64,
+}
+
+/// As `generate_all_inputs` for an Aadhaar: the `aadhaar_id` base proof's inputs in place of
+/// the three chip base proofs', then the disclosure circuits on its commitment.
+pub fn generate_aadhaar_inputs(
+    p: &AadhaarParams,
+    salts: &IntegrityToDisclosureSalts,
+) -> Result<Value, String> {
+    if !aadhaar::is_nationality_condition_allowed(p.query) {
+        return Err("An Aadhaar does not prove a nationality, so it can only pass an exclusion check".into());
+    }
+    let parsed = aadhaar::parse_aadhaar(p.signed_data)?;
+    let certificate = aadhaar::find_uidai_certificate(p.certificates, p.signed_data, p.signature)
+        .ok_or("The UIDAI key is not in the Certificate Registry")?;
+    let base_inputs = aadhaar::get_aadhaar_circuit_inputs(
+        p.signed_data,
+        p.signature,
+        &parsed,
+        certificate,
+        p.certs_meta,
+        p.cert_leaves,
+        salts,
+    )?;
+    let mrz = parsed.mrz();
+    let disc_input = DisclosureInput {
+        dg1: &parsed.dg1,
+        e_content: &[],
+        sod_signature_processed: &[],
+        dg2_hash: &parsed.photo_hash,
+        expiry_date: &expiry_from_mrz(mrz)?,
+        mrz,
+        hide_nullifier: p.hide_nullifier,
+        private_nullifier: Some(parsed.private_nullifier()),
+    };
+    let mut result = disclosure_outputs(
+        p.query,
+        &disc_input,
+        salts,
+        &p.nullifier_secret,
+        &p.oprf_proof,
+        &p.service_scope,
+        &p.service_subscope,
+        p.current_date_timestamp,
+        p.evm,
+    )?;
+    result[aadhaar::AADHAAR_CIRCUIT_NAME] = base_inputs;
+    Ok(result)
+}
+
+/// Everything the proofs of one ID need for a query.
+pub struct InputsRequest<'a> {
+    pub id: IdSource<'a>,
+    /// The registry's certificates, to match the CSCA and compute the leaves.
+    pub certificates: Option<&'a [PackagedCertificate]>,
+    pub certs_meta: &'a PackagedCertsMeta<'a>,
+    /// A CSCA matched by the caller, in place of the match in `certificates`.
+    pub csca: Option<&'a PackagedCertificate>,
+    /// Leaf hashes computed by the caller, in place of those of `certificates`.
+    pub cert_leaves: Option<Vec<BigUint>>,
+    pub query: &'a Value,
+    pub evm: bool,
+    /// An ID read by camera: the circuit that checks the phone's attestation, without `_evm`. It
+    /// depends on the phone and, on Android, on its chain of certificates.
+    pub attested_id_circuit: Option<&'a str>,
+    pub nullifier_secret: BigUint,
+    /// The OPRF nodes' proof of `nullifier_secret`, for a salted unique identifier. `None` with a secret of 0.
+    pub oprf_proof: Option<Value>,
+    pub hide_nullifier: bool,
+    pub service_scope: &'a str,
+    pub service_subscope: &'a str,
+    pub current_date_timestamp: u64,
+    /// With a manifest, the result names each circuit's download (`circuits`).
+    pub manifest: Option<&'a CircuitManifest>,
+    pub chain_id: u64,
+}
+
+/// All circuit inputs of one ID, plus the circuits in proving order: `base_circuits` names the
+/// base ones, `circuits` lists all of them (base first, then one per disclosure).
+pub fn generate_inputs(request: &InputsRequest, salts: &InputGenSalts) -> Result<Value, String> {
+    match &request.id {
+        IdSource::Chip { sod, dg1, dg2_hash } => chip_inputs(request, salts, sod, dg1, dg2_hash.as_deref()),
+        IdSource::Aadhaar { signed_data, signature } => aadhaar_inputs(request, salts, signed_data, signature),
+        IdSource::CameraRead { mrz, portrait } => camera_read_inputs(request, salts, mrz, portrait),
+    }
+}
+
+fn chip_inputs(
+    request: &InputsRequest,
+    salts: &InputGenSalts,
+    sod_der: &[u8],
+    dg1: &[u8],
+    dg2_hash: Option<&[u8]>,
+) -> Result<Value, String> {
+    let parsed = parse_sod(sod_der)?;
+    let dg2_hash = match dg2_hash {
+        Some(hash) => hash.to_vec(),
+        None => sod_dg2_hash(&parsed)?,
+    };
+    let computed_leaves;
+    let cert_leaves = match &request.cert_leaves {
+        Some(leaves) => leaves,
+        None => {
+            let certs = request.certificates.ok_or("either cert_leaves or certificates is required")?;
+            computed_leaves = get_certificate_leaf_hashes(certs, request.certs_meta.version)?;
+            &computed_leaves
+        }
+    };
+    let csca = match request.csca {
+        Some(csca) => csca,
+        None => {
+            let certs = request.certificates.ok_or("either csca or certificates is required")?;
+            match_csca(certs, &parsed.dsc_country, parsed.authority_key_identifier.as_deref())
+                .ok_or("could not match a CSCA for this passport's DSC")?
+        }
+    };
+    let params = GenerateParams {
+        sod_der,
+        dg1,
+        dg2_hash: &dg2_hash,
+        csca,
+        certs_meta: request.certs_meta,
+        cert_leaves,
+        query: request.query,
+        evm: request.evm,
+        nullifier_secret: request.nullifier_secret.clone(),
+        oprf_proof: request.oprf_proof.clone(),
+        hide_nullifier: request.hide_nullifier,
+        service_scope: scope_hash(request.service_scope),
+        service_subscope: scope_hash(request.service_subscope),
+        current_date_timestamp: request.current_date_timestamp,
+    };
+    let mut result = generate_all_inputs(&params, salts)?;
+    // Circuit names: base three (from the passport) + one per disclosure
+    // (query-driven, already named in the result), in proving order.
+    let names = get_circuit_names(&parsed, csca, request.evm)?;
+    let mut circuit_names: Vec<String> =
+        vec![names.dsc.clone(), names.id_data.clone(), names.integrity.clone()];
+    if let Some(discs) = result["disclosures"].as_array() {
+        for d in discs {
+            if let Some(n) = d["name"].as_str() {
+                circuit_names.push(n.to_string());
+            }
+        }
+    }
+    let name_refs: Vec<&str> = circuit_names.iter().map(|s| s.as_str()).collect();
+    result["base_circuits"] = json!({
+        "dsc": names.dsc, "id_data": names.id_data, "integrity": names.integrity,
+    });
+    result["circuits"] = match request.manifest {
+        Some(manifest) => plan_for_names(manifest, &name_refs, request.chain_id)?,
+        None => json!({ "list": circuit_names }),
+    };
+    Ok(result)
+}
+
+/// The inputs of an Aadhaar: one `aadhaar_id` base proof in place of the three chip base
+/// proofs. The result has it under `aadhaar_id` and names it in `base_circuits`.
+fn aadhaar_inputs(
+    request: &InputsRequest,
+    salts: &InputGenSalts,
+    signed_data: &[u8],
+    signature: &[u8],
+) -> Result<Value, String> {
+    use aadhaar::AADHAAR_CIRCUIT_NAME;
+    let certificates = request.certificates.ok_or("certificates is required")?;
+    let params = AadhaarParams {
+        signed_data,
+        signature,
+        certificates,
+        certs_meta: request.certs_meta,
+        cert_leaves: &get_certificate_leaf_hashes(certificates, request.certs_meta.version)?,
+        query: request.query,
+        evm: request.evm,
+        nullifier_secret: request.nullifier_secret.clone(),
+        oprf_proof: request.oprf_proof.clone(),
+        hide_nullifier: request.hide_nullifier,
+        service_scope: scope_hash(request.service_scope),
+        service_subscope: scope_hash(request.service_subscope),
+        current_date_timestamp: request.current_date_timestamp,
+    };
+    let mut result = generate_aadhaar_inputs(&params, &salts.disclosure)?;
+    let mut circuit_names = vec![AADHAAR_CIRCUIT_NAME];
+    if let Some(disclosures) = result["disclosures"].as_array() {
+        circuit_names.extend(disclosures.iter().filter_map(|d| d["name"].as_str()));
+    }
+    let circuits = match request.manifest {
+        Some(manifest) => plan_for_names(manifest, &circuit_names, request.chain_id)?,
+        None => json!({ "list": circuit_names }),
+    };
+    result["circuits"] = circuits;
+    result["base_circuits"] = json!({ AADHAAR_CIRCUIT_NAME: AADHAAR_CIRCUIT_NAME });
+    Ok(result)
+}
+
+/// The inputs of an ID read by camera: the disclosure circuits on the commitment of one `attested_id`
+/// base proof. That proof's own inputs need the phone's attestation (`attested_id::ios_inputs` or
+/// `attested_id::android_inputs`).
+fn camera_read_inputs(request: &InputsRequest, salts: &InputGenSalts, mrz: &str, portrait: &[u8]) -> Result<Value, String> {
+    let document = Document::from_camera_read(mrz, portrait)?;
+    let mut result = disclosure_outputs(
+        request.query,
+        &document.disclosure_input(request.hide_nullifier),
+        &salts.disclosure,
+        &request.nullifier_secret,
+        &request.oprf_proof,
+        &scope_hash(request.service_scope),
+        &scope_hash(request.service_subscope),
+        request.current_date_timestamp,
+        request.evm,
+    )?;
+    let attested_id_circuit =
+        request.attested_id_circuit.ok_or("an ID read by camera needs the circuit of its attestation")?;
+    let base_circuit = attested_id::circuit_variant(attested_id_circuit, request.evm);
+    let mut circuit_names = vec![base_circuit.as_str()];
+    if let Some(disclosures) = result["disclosures"].as_array() {
+        circuit_names.extend(disclosures.iter().filter_map(|d| d["name"].as_str()));
+    }
+    let circuits = match request.manifest {
+        Some(manifest) => plan_for_names(manifest, &circuit_names, request.chain_id)?,
+        None => json!({ "list": circuit_names }),
+    };
+    result["circuits"] = circuits;
+    result["base_circuits"] = json!({ "attested_id": base_circuit });
+    Ok(result)
 }

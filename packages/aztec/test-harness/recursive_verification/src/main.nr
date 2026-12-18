@@ -1,5 +1,5 @@
 // Run the `zkpassport` library against a REAL ZKPassport `outer_count_4`
-// proof under the Aztec v6.0.0 toolchain (nargo 1.0.0-rc.3, bb 6.0.0).
+// proof under the Aztec v6.1.0 toolchain (nargo 1.0.0-rc.3, bb 6.1.0).
 // The recursion constraint is a no-op during witness generation, so the
 // pass/fail signal is `bb prove` + `bb verify` on this circuit.
 //
@@ -15,13 +15,13 @@ global K: u32 = 4;
 fn main(
     verification_key: [Field; 115],
     proof: [Field; 458],
-    public_inputs: pub [Field; K + 5],
+    public_inputs: pub [Field; K + 6],
     expected_vk_hash: pub Field,
     disclose_mask: [bool; 90],
     disclosed_bytes: [u8; 90],
 ) {
     let expected = [disclose_commitment(disclose_mask, disclosed_bytes)];
-    let out = verify_outer_proof_core::<K>(
+    let out = verify_outer_proof_core(
         verification_key,
         proof,
         public_inputs,

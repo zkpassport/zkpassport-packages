@@ -34,6 +34,9 @@ rust/
     src/bytes.rs           #   ported: pack*IntoField(s) from utils.ts
     src/poseidon2.rs       #   ported: @zkpassport/poseidon2 hash (sponge over taceo t4)
     tests/differential.rs  # asserts Rust output == TS oracle vectors
+  crates/zkpassport-mobile/  # the mobile SDKs' logic for Swift and Kotlin (UniFFI): request types,
+                             #   consent items, MRZ reading, and the proof flow over two platform
+                             #   interfaces (send an HTTP request or open a WebSocket, prove a circuit)
   scripts/gen-vectors.ts   # dumps oracle vectors from the TS source
   vectors/vectors.json     # generated; commit so CI can run cargo test without bun
 ```
@@ -46,6 +49,10 @@ cd packages/zkpassport-utils && bun ../../rust/scripts/gen-vectors.ts
 
 # run the differential tests
 cd rust && cargo test
+
+# generate the Swift and Kotlin bindings of zkpassport-mobile
+cd rust && cargo build -p zkpassport-mobile && cargo run -p zkpassport-mobile --features bindgen --bin uniffi-bindgen -- \
+  generate --library target/debug/libzkpassport_mobile.dylib --language swift --language kotlin --out-dir <folder>
 ```
 
 ## Status: base + age input generation fully ported
@@ -68,6 +75,9 @@ against the TS oracle (both the john RSA-2048 and mary ECDSA-P256 fixtures):
 
 Generated tables (never hand-edit): `curves_gen.rs`, `oids_gen.rs` — regenerate with
 `bun ../../rust/scripts/gen-curves.ts` / `gen-oids.ts` from the utils package dir.
+`networks_gen.rs`, the chains a proof can be bound to and the chains with a registry — regenerate with
+`bun ../../rust/scripts/gen-networks.ts` from the registry package dir (`packages/registry-sdk`),
+with `@zkpassport/utils` built. CI regenerates the three and fails when a committed one differs.
 
 ## Also done
 
@@ -96,11 +106,14 @@ Generated tables (never hand-edit): `curves_gen.rs`, `oids_gen.rs` — regenerat
   plan, legacy integrity-name fallback, and the single-SRS sizing rule
   (bb v5: one SRS per process, max circuit size, 500k floor). Returned in the
   FFI response when a `manifest` is supplied.
-- **Latest registry roots** (`latest_roots.rs`) — the JSON-RPC request for the
-  latest certificate, circuit and sanctions roots (port of `getLatestRoot` and the
-  endpoints in `@zkpassport/registry`) and the check of the reply. The runner
-  only sends the request. C ABI: `zkpassport_latest_roots_request`,
-  `zkpassport_parse_latest_roots`.
+- **Latest registry roots** (`latest_roots.rs`, `aztec_registry.rs`) — the JSON-RPC
+  requests for the latest certificate, circuit and sanctions roots (port of
+  `getLatestRoot` and the endpoints in `@zkpassport/registry`) and the check of the
+  replies. An EVM chain's Root Registry takes one request; ZKPassportRegistry on an
+  Aztec network (`aztec`, `aztec_testnet`) takes two, to the Aztec node. The runner
+  only sends the requests: it calls `zkpassport_latest_roots_step` with the replies
+  so far until it returns the roots. C ABI: `zkpassport_latest_roots_step`, and for
+  an EVM chain's request alone `zkpassport_latest_roots_request`.
 - **WASM bindings** (`zkpassport-wasm`) — same JSON contract via wasm-bindgen
   for the browser prover (bb.js); builds for wasm32-unknown-unknown (1.1 MB).
 - **Platform runner recipe** — the ONLY per-platform orchestration is 5 dumb

@@ -2,33 +2,187 @@ use crate::query::Query;
 use aztec::{
     context::PrivateContext,
     oracle::capsules,
-    protocol::{address::AztecAddress, hash::sha256_to_field, traits::FromField},
+    protocol::{
+        address::AztecAddress,
+        hash::sha256_to_field,
+        traits::{Deserialize, FromField, Serialize},
+    },
 };
 use poseidon::poseidon2::Poseidon2;
 use zkpassport::constants::{
-    CURRENT_DATE_MAX_SKEW, DISCLOSE_CAPSULE_SLOT, NULLIFIER_TYPE_NON_SALTED,
-    NULLIFIER_TYPE_NON_SALTED_MOCK, NULLIFIER_TYPE_NONE, NULLIFIER_TYPE_SALTED,
-    NULLIFIER_TYPE_SALTED_MOCK, PROOF_CAPSULE_SLOT, PROOF_FIELDS, SANCTIONS_CAPSULE_SLOT, VK_FIELDS,
+    ATTESTED_ID_CAPSULE_SLOT, CURRENT_DATE_MAX_SKEW, DISCLOSE_CAPSULE_SLOT, FACE_MATCH_CAPSULE_SLOT,
+    FACE_MATCH_MODE_STRICT, NULLIFIER_TYPE_NON_SALTED, NULLIFIER_TYPE_NON_SALTED_MOCK,
+    NULLIFIER_TYPE_NONE, NULLIFIER_TYPE_SALTED, NULLIFIER_TYPE_SALTED_MOCK, PROOF_CAPSULE_SLOT,
+    PROOF_FIELDS, SANCTIONS_CAPSULE_SLOT, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID,
+    VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS, VERIFICATION_METHOD_ICAO_CHIP,
+    VERIFICATION_METHOD_UIDAI_AADHAAR, VERIFICATION_TIER_DEVICE_ATTESTED,
+    VERIFICATION_TIER_GOVERNMENT_SIGNED, VK_FIELDS,
 };
 use zkpassport::disclosed_data::{
     disclosed_birthdate, disclosed_document_number, disclosed_document_type, disclosed_expiry_date,
     disclosed_gender, disclosed_issuing_country, disclosed_name, disclosed_nationality,
 };
-use zkpassport::verify::verify_outer_proof_core;
+use zkpassport::face_match::{
+    assert_attested_id_policy, assert_face_match_policy, FaceMatch, parse_face_match_payload,
+};
+use zkpassport::parse::PublicInputs;
+use zkpassport::verify::{verification_tier, verify_outer_proof_core};
+use zkpassport::version::{assert_circuit_version_supported, MIN_SUPPORTED_CIRCUIT_VERSION};
 use zkpassport_registry_contract::{
     local_network_registry::LOCAL_NETWORK_REGISTRY_ADDRESS, ZKPassportRegistry,
 };
 
+#[derive(Eq)]
 pub struct ServiceConfig {
-    // Circuit-manifest version this app accepts (the registry keys vks by it). Convention:
-    // CircuitManifest.version packed as 2-byte BE major/minor/patch, left-aligned bytes32 —
-    // the same encoding the ZKPassport SDK sends as L1's params.version.
-    pub version: Field,
+    // The oldest circuits release the app accepts, as `circuit_version(major, minor, patch)`
+    // packs it. The proof capsule carries the release the proof was made with, which the registry
+    // authenticates; MIN_SUPPORTED_CIRCUIT_VERSION accepts every release the library
+    // can verify.
+    pub min_version: Field,
     pub domain: Field, // scope_hash of the domain the app's requests come from, never 0
     pub scope: Field, // scope_hash of a scope within the domain, 0 for the whole domain
     pub unique_identifier_type: u8, // the real NULLIFIER_TYPE_* the proof must carry
     pub validity_period: u64, // max proof age in seconds
     pub dev_mode: bool,
+    // The verification tiers (1, 2) and methods (100, 101, 200, 201) accepted, as the L1
+    // PolicyEvaluator's allowedVerificationMethods: empty accepts tier 1
+    pub verification_methods: BoundedVec<Field, 6>,
+}
+
+impl ServiceConfig {
+    /// A config for proofs requested from `domain`, a hostname such as "example.com". It accepts
+    /// proofs from every circuits release the library verifies, covers the whole domain, requires
+    /// a non-salted unique identifier, accepts proofs up to 7 days old, as the ZKPassport SDK does
+    /// by default, and rejects mock documents. The methods below change each of these.
+    ///
+    /// The domain is lowercased, as the SDK lowercases it, so their hashes match. It must be ASCII,
+    /// as the hostname a browser reports is: write an internationalized domain in its `xn--` form.
+    ///
+    /// Build it in a global, so the domain is hashed at compile time and a mistake such as an
+    /// empty domain fails to compile:
+    /// `global SERVICE: ServiceConfig = ServiceConfig::new("example.com");`
+    pub fn new<let N: u32>(domain: str<N>) -> Self {
+        assert(N != 0, "service domain required");
+
+        let mut hostname = domain.as_bytes();
+        for i in 0..N {
+            let byte = hostname[i];
+            assert(
+                byte < 128,
+                "service domain must be ASCII, with an internationalized domain in its xn-- form",
+            );
+            if (byte >= 65) & (byte <= 90) {
+                hostname[i] = byte + 32;
+            }
+            // What the SDK would strip: whitespace, and the ':', '/', '?' and '#' of a URL
+            let byte = hostname[i];
+            let stripped = (byte == 9)
+                | (byte == 10)
+                | (byte == 13)
+                | (byte == 32)
+                | (byte == 35)
+                | (byte == 47)
+                | (byte == 58)
+                | (byte == 63);
+            assert(!stripped, "service domain must be a hostname, such as example.com");
+        }
+
+        ServiceConfig::from_domain_hash(sha256_to_field(hostname))
+    }
+
+    /// `new` for a domain already hashed with `scope_hash`, such as one a contract reads from
+    /// storage.
+    pub fn from_domain_hash(domain: Field) -> Self {
+        assert(domain != 0, "service domain required");
+
+        ServiceConfig {
+            min_version: MIN_SUPPORTED_CIRCUIT_VERSION,
+            domain,
+            scope: 0,
+            unique_identifier_type: NULLIFIER_TYPE_NON_SALTED,
+            validity_period: DEFAULT_VALIDITY_PERIOD,
+            dev_mode: false,
+            verification_methods: BoundedVec::new(),
+        }
+    }
+
+    /// Accept only proofs from the circuits release `version` or later, packed with
+    /// `circuit_version`, such as a release that fixed an issue the app cares about.
+    pub fn min_version(mut self, version: Field) -> Self {
+        self.min_version = version;
+        self
+    }
+
+    /// Accept only proofs for `scope`, a scope within the domain.
+    pub fn scope<let N: u32>(mut self, scope: str<N>) -> Self {
+        self.scope = scope_hash(scope);
+        self
+    }
+
+    /// Require a unique identifier of this type: `NULLIFIER_TYPE_NONE`, `NULLIFIER_TYPE_NON_SALTED`
+    /// or `NULLIFIER_TYPE_SALTED`. A mock document's proof counts as the type it mocks.
+    pub fn unique_identifier_type(mut self, unique_identifier_type: u8) -> Self {
+        assert(
+            (unique_identifier_type == NULLIFIER_TYPE_NONE)
+                | (unique_identifier_type == NULLIFIER_TYPE_NON_SALTED)
+                | (unique_identifier_type == NULLIFIER_TYPE_SALTED),
+            "unique identifier type must be NULLIFIER_TYPE_NONE, NULLIFIER_TYPE_NON_SALTED or NULLIFIER_TYPE_SALTED",
+        );
+        self.unique_identifier_type = unique_identifier_type;
+        self
+    }
+
+    /// Accept proofs up to `seconds` old.
+    pub fn validity_period(mut self, seconds: u64) -> Self {
+        self.validity_period = seconds;
+        self
+    }
+
+    /// Accept proofs of mock documents too, such as the ones ZKPassport's apps make in dev mode.
+    pub fn dev_mode(mut self) -> Self {
+        self.dev_mode = true;
+        self
+    }
+
+    /// Accept every verification method of `tier`: `VERIFICATION_TIER_GOVERNMENT_SIGNED` (1), an
+    /// ID its issuer signed, or `VERIFICATION_TIER_DEVICE_ATTESTED` (2), an ID read by the camera
+    /// of ZKPassport's app, which `verify_device_attested_proof` verifies. Without any
+    /// `allow_tier` or `allow_method`, a config accepts tier 1 only.
+    pub fn allow_tier(mut self, tier: Field) -> Self {
+        assert(
+            (tier == VERIFICATION_TIER_GOVERNMENT_SIGNED)
+                | (tier == VERIFICATION_TIER_DEVICE_ATTESTED),
+            "verification tier must be 1 or 2",
+        );
+        self.verification_methods.push(tier);
+        self
+    }
+
+    /// Accept proofs made under `method`: `VERIFICATION_METHOD_ICAO_CHIP` (100),
+    /// `VERIFICATION_METHOD_UIDAI_AADHAAR` (101), `VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS` (200)
+    /// or `VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID` (201).
+    pub fn allow_method(mut self, method: Field) -> Self {
+        assert(
+            (method == VERIFICATION_METHOD_ICAO_CHIP)
+                | (method == VERIFICATION_METHOD_UIDAI_AADHAAR)
+                | (method == VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS)
+                | (method == VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID),
+            "verification method must be 100, 101, 200 or 201",
+        );
+        self.verification_methods.push(method);
+        self
+    }
+
+    /// Whether the config accepts a proof made under `method`, as the L1 `VerificationMethods`
+    /// library's `isAllowed` decides it for a method in tier 1 or 2. No other method is accepted.
+    pub fn accepts_method(self, method: Field) -> bool {
+        let tier = verification_tier(method);
+        if self.verification_methods.len() == 0 {
+            tier == VERIFICATION_TIER_GOVERNMENT_SIGNED
+        } else {
+            (tier != 0) & self.verification_methods.any(|entry| (entry == method) | (entry == tier))
+        }
+    }
 }
 
 /// The payload of a disclose subproof: which of the 90 MRZ bytes are disclosed, and the bytes.
@@ -37,11 +191,22 @@ pub struct Disclosure {
     pub bytes: [u8; 90],
 }
 
+/// A proof's unique identifier: the passport's identifier, scoped to the app's domain and scope.
+#[derive(Deserialize, Eq, Serialize)]
+pub struct UniqueIdentifier {
+    pub value: Field,
+}
+
 pub struct VerifiedProof {
-    pub unique_identifier: Field,
+    pub unique_identifier: UniqueIdentifier,
     pub current_date: u64,
+    pub verification_method: Field, // how the ID's data was verified, VERIFICATION_METHOD_*
+    // The device attestation of a camera-read ID, some exactly for a proof of
+    // verify_device_attested_proof
+    pub attestation: Option<FaceMatch>,
     pub disclosure: Option<Disclosure>, // some exactly when the query discloses a field
     pub sanctions_root: Option<Field>, // some exactly when the query asks for sanctions
+    pub face_match: Option<FaceMatch>, // some exactly when the query asks for a face match
 }
 
 impl VerifiedProof {
@@ -100,9 +265,14 @@ impl VerifiedProof {
     }
 }
 
-// Domain separator for the uniqueness nullifier.
+// The ZKPassport SDK's default for how old a proof may be: 7 days, in seconds.
+global DEFAULT_VALIDITY_PERIOD: u64 = 7 * 86400;
+
+// Domain separators for the uniqueness nullifiers.
 global UNIQUENESS_NULLIFIER_DOMAIN: Field =
     sha256_to_field("ZKPASSPORT::AZTEC::UNIQUENESS_NULLIFIER".as_bytes());
+global CUSTOM_UNIQUENESS_NULLIFIER_DOMAIN: Field =
+    sha256_to_field("ZKPASSPORT::AZTEC::CUSTOM_UNIQUENESS_NULLIFIER".as_bytes());
 
 // The L1 chain id and the rollup version TXE reports.
 global TXE_CHAIN_ID: Field = 1;
@@ -149,43 +319,310 @@ pub fn scope_hash<let N: u32>(value: str<N>) -> Field {
     }
 }
 
-/// Verify a zkPassport outer proof end-to-end, against ZKPassport's registry on this network.
+/// The registry for an app that deploys its own in TXE and on a local network, to pass to
+/// `verify_zkpassport_proof_with_registry` or `verify_device_attested_proof_with_registry`:
+/// `local_registry` in TXE and on a local network (L1 chain id 31337, any rollup version), and
+/// ZKPassport's registry on the Aztec testnet and mainnet, ignoring `local_registry`.
+///
+/// Use it when the app's local network registry isn't at `LOCAL_NETWORK_REGISTRY_ADDRESS`, such as
+/// on a local network of another Aztec version than this library's, whose test accounts, the
+/// registry's admin and operator, have other addresses.
+///
+/// On any other network it fails with "no default ZKPassport registry on this network", as
+/// `verify_zkpassport_proof` does. It never returns `local_registry` outside TXE and local
+/// networks.
+pub fn registry_or(context: &mut PrivateContext, local_registry: AztecAddress) -> AztecAddress {
+    default_registry_or(context.chain_id(), context.version(), local_registry)
+}
+
+/// Verify a zkPassport outer proof of an ID its issuer signed (tier 1) end-to-end, against
+/// ZKPassport's registry on this network.
 ///
 /// `capsule_scope` is the PXE account scope the proof capsule was delivered under. Consider the
 /// transaction sender (`msg_sender`) is not necessarily the subject of the proof. It only
 /// selects where the capsule is read from, nothing about the proof's validity depends on it.
 ///
 /// `query` says what the proof must show. A query that discloses a field also reads the disclose
-/// capsule, and one that asks for sanctions reads the sanctions capsule.
+/// capsule, one that asks for sanctions reads the sanctions capsule, and one that asks for a face
+/// match reads the face match capsule.
+///
+/// The proof capsule is `vk ‖ proof ‖ public inputs (K + 6) ‖ circuit version`: an outer_count_K
+/// proof, or the outer_aadhaar_count_(K - 2) proof answering the same request, and the release it
+/// was made with, packed as `circuit_version` does. The proof's verification method must be the
+/// chip (100) or Aadhaar (101), and `config` must accept it, which a config does unless it lists
+/// only other methods; `allow_method(VERIFICATION_METHOD_ICAO_CHIP)` accepts chips only.
+///
+/// An Aadhaar passes only a query that asks for a `strict_face_match()`, as anyone with a copy of
+/// its QR code could otherwise prove with it, and that asks nothing about nationality, which an
+/// Aadhaar doesn't prove. It has another unique identifier than its holder's passport.
 ///
 /// In TXE and on a local network this is the local network registry, see
-/// `zkpassport_registry_contract::local_network_registry`. Use
-/// `verify_zkpassport_proof_with_registry` on a network without a ZKPassport registry.
-pub fn verify_zkpassport_proof<let K: u32, let D: u32>(
+/// `zkpassport_registry_contract::local_network_registry`. An app that deploys its own registry
+/// there passes `registry_or(context, its_registry)` to `verify_zkpassport_proof_with_registry`.
+/// On another network without a ZKPassport registry, use `verify_zkpassport_proof_with_registry`.
+pub fn verify_zkpassport_proof<let K: u32, let D: u32, let B: u32, let F: u32>(
     context: &mut PrivateContext,
     capsule_scope: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D>,
+    query: Query<K, D, B, F>,
 ) -> VerifiedProof {
     let registry = default_registry(context.chain_id(), context.version());
     verify_zkpassport_proof_with_registry(context, registry, capsule_scope, config, query)
 }
 
+/// `verify_zkpassport_proof` for a proof bound to `user`. Use it whenever the proof grants
+/// something to `user`: a proof bound to no one can be submitted by anyone who sees it. A query
+/// that also binds custom data binds both itself and goes to `verify_zkpassport_proof`.
+pub fn verify_zkpassport_proof_for_user<let K: u32, let D: u32, let F: u32>(
+    context: &mut PrivateContext,
+    capsule_scope: AztecAddress,
+    user: AztecAddress,
+    config: ServiceConfig,
+    query: Query<K, D, 0, F>,
+) -> VerifiedProof {
+    verify_zkpassport_proof(
+        context,
+        capsule_scope,
+        config,
+        query.bind_user_address(user),
+    )
+}
+
 /// `verify_zkpassport_proof` against the registry at `registry`.
 ///
-/// For a network without a ZKPassport registry, such as a local network or TXE tests, or an app
-/// that trusts a registry of its own.
-pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32>(
+/// For a network without a ZKPassport registry, or an app that trusts a registry of its own. An app
+/// that deploys its own registry in TXE or on a local network passes `registry_or(context,
+/// its_registry)`, which keeps ZKPassport's registry on the testnet and mainnet.
+pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32>(
     context: &mut PrivateContext,
     registry: AztecAddress,
     capsule_scope: AztecAddress,
     config: ServiceConfig,
-    query: Query<K, D>,
+    query: Query<K, D, B, F>,
 ) -> VerifiedProof {
+    let capsule: ProofCapsule<K + 6> = load_proof_capsule(context, capsule_scope, config);
+    let (disclosure, sanctions_root) = load_payloads(context, capsule_scope, query);
+
+    let face_match = if query.face_match_mode().is_some() {
+        // Safety: the loaded payload is untrusted input; parse_face_match_payload range-checks it,
+        // the policy checks it the way the L1 verifier does, and the query's face match commitment
+        // binds it to the proof.
+        let payload: Option<[Field; 6]> = unsafe {
+            capsules::load(
+                context.this_address(),
+                FACE_MATCH_CAPSULE_SLOT,
+                capsule_scope,
+            )
+        };
+
+        assert(payload.is_some(), "missing face match capsule");
+        let face_match = parse_face_match_payload(payload.unwrap());
+        assert_face_match_policy(face_match, query.face_match_mode().unwrap());
+        Option::some(face_match)
+    } else {
+        Option::none()
+    };
+
+    // Stateless core: recursion, domain and scope, nullifier policy, multiset commitment coverage.
+    let out = verify_outer_proof_core::<K - 3>(
+        capsule.vk,
+        capsule.proof,
+        capsule.public_inputs,
+        config.domain,
+        config.scope,
+        config.dev_mode,
+        query.expected_commitments(disclosure, sanctions_root, face_match, context.version()),
+    );
+    let parsed = out.parsed;
+
+    assert(
+        (parsed.verification_method == VERIFICATION_METHOD_ICAO_CHIP)
+            | (parsed.verification_method == VERIFICATION_METHOD_UIDAI_AADHAAR),
+        "unsupported verification method",
+    );
+    assert(config.accepts_method(parsed.verification_method), "verification method not allowed");
+    if parsed.verification_method == VERIFICATION_METHOD_UIDAI_AADHAAR {
+        // Whoever holds a copy of the QR code holds the photo the face match compares against,
+        // which only a strict face match's liveness checks stop
+        assert(
+            query.face_match_mode() == Option::some(FACE_MATCH_MODE_STRICT),
+            "an Aadhaar needs a strict face match",
+        );
+        assert(!query.asks_nationality(), "an Aadhaar proves no nationality");
+    }
+
+    assert_proof_valid_now(
+        context,
+        registry,
+        config,
+        capsule.version,
+        out.vk_hash,
+        parsed,
+        sanctions_root,
+        face_match,
+    );
+
+    VerifiedProof {
+        unique_identifier: UniqueIdentifier { value: parsed.scoped_nullifier },
+        current_date: parsed.current_date,
+        verification_method: parsed.verification_method,
+        attestation: Option::none(),
+        disclosure,
+        sanctions_root,
+        face_match,
+    }
+}
+
+/// Verify a zkPassport outer proof of an ID read by the camera of ZKPassport's app and attested by
+/// the device (tier 2) end-to-end, against ZKPassport's registry on this network. `config` must
+/// accept the proof's method: `allow_tier(VERIFICATION_TIER_DEVICE_ATTESTED)` accepts both
+/// platforms, `allow_method(VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS)` iPhones only. With a config
+/// fixed at compile time that accepts neither, such as the default, no proof can pass, and bb
+/// refuses the contract function as an unsatisfiable circuit.
+///
+/// The proof capsule is `vk ‖ proof ‖ public inputs (K + 7 - F) ‖ circuit version`: the
+/// outer_attested_id_count_(K - 2 - F) proof answering the same request as an outer_count_K proof
+/// would. The attestation stands in for the three chip proofs, and for the face match proof: it
+/// covers a strict face match, so a query's `strict_face_match()` is met by it and `face_match()`
+/// (regular) is refused, as on L1.
+///
+/// The device attestation arrives in the attested ID capsule (`ATTESTED_ID_CAPSULE_SLOT`), its six
+/// parameters as in the face match capsule. The proof commits it first; the library checks it as
+/// the L1 verifier does, and an Android attestation's revocation root against the registry.
+///
+/// A passport read by camera has another unique identifier than the same passport read by chip, so
+/// a contract that accepts both tiers sees a passport once per tier.
+pub fn verify_device_attested_proof<let K: u32, let D: u32, let B: u32, let F: u32>(
+    context: &mut PrivateContext,
+    capsule_scope: AztecAddress,
+    config: ServiceConfig,
+    query: Query<K, D, B, F>,
+) -> VerifiedProof {
+    let registry = default_registry(context.chain_id(), context.version());
+    verify_device_attested_proof_with_registry(context, registry, capsule_scope, config, query)
+}
+
+/// `verify_device_attested_proof` for a proof bound to `user`, as
+/// `verify_zkpassport_proof_for_user` is for tier 1.
+pub fn verify_device_attested_proof_for_user<let K: u32, let D: u32, let F: u32>(
+    context: &mut PrivateContext,
+    capsule_scope: AztecAddress,
+    user: AztecAddress,
+    config: ServiceConfig,
+    query: Query<K, D, 0, F>,
+) -> VerifiedProof {
+    verify_device_attested_proof(
+        context,
+        capsule_scope,
+        config,
+        query.bind_user_address(user),
+    )
+}
+
+/// `verify_device_attested_proof` against the registry at `registry`.
+pub fn verify_device_attested_proof_with_registry<let K: u32, let D: u32, let B: u32, let F: u32>(
+    context: &mut PrivateContext,
+    registry: AztecAddress,
+    capsule_scope: AztecAddress,
+    config: ServiceConfig,
+    query: Query<K, D, B, F>,
+) -> VerifiedProof {
+    // The query is fixed when the contract compiles, so a regular face match fails compilation
+    // rather than every call
+    if query.face_match_mode().is_some() {
+        std::static_assert(
+            query.face_match_mode().unwrap() == FACE_MATCH_MODE_STRICT,
+            "a device-attested ID comes with a strict face match, not a regular one",
+        );
+    }
+
+    let capsule: ProofCapsule<K - 2 - F + 9> = load_proof_capsule(context, capsule_scope, config);
+    let (disclosure, sanctions_root) = load_payloads(context, capsule_scope, query);
+
+    // Safety: the loaded payload is untrusted input; parse_face_match_payload range-checks it, the
+    // policy below checks it the way the L1 verifier does, and the proof's first param commitment
+    // binds it.
+    let payload: Option<[Field; 6]> = unsafe {
+        capsules::load(
+            context.this_address(),
+            ATTESTED_ID_CAPSULE_SLOT,
+            capsule_scope,
+        )
+    };
+    assert(payload.is_some(), "missing attested ID capsule");
+    let attestation = parse_face_match_payload(payload.unwrap());
+
+    // The attested ID entry, then what the query asks for, but for the face match it stands for
+    let asked = query.commitments_of(disclosure, sanctions_root, Option::none(), context.version());
+    assert(asked.len() == K - 3 - F, "wrong number of expected commitments");
+    let mut expected = [0; K - 2 - F];
+    expected[0] = attestation.attested_id_commitment();
+    for i in 0..K - 3 - F {
+        expected[i + 1] = asked.get_unchecked(i);
+    }
+
+    let out = verify_outer_proof_core::<K - 2 - F>(
+        capsule.vk,
+        capsule.proof,
+        capsule.public_inputs,
+        config.domain,
+        config.scope,
+        config.dev_mode,
+        expected,
+    );
+    let parsed = out.parsed;
+
+    assert(
+        verification_tier(parsed.verification_method) == VERIFICATION_TIER_DEVICE_ATTESTED,
+        "not a device-attested proof",
+    );
+    assert(config.accepts_method(parsed.verification_method), "verification method not allowed");
+    assert_attested_id_policy(attestation, parsed.verification_method);
+
+    assert_proof_valid_now(
+        context,
+        registry,
+        config,
+        capsule.version,
+        out.vk_hash,
+        parsed,
+        sanctions_root,
+        Option::some(attestation),
+    );
+
+    VerifiedProof {
+        unique_identifier: UniqueIdentifier { value: parsed.scoped_nullifier },
+        current_date: parsed.current_date,
+        verification_method: parsed.verification_method,
+        attestation: Option::some(attestation),
+        disclosure,
+        sanctions_root,
+        face_match: if F == 1 {
+            Option::some(attestation)
+        } else {
+            Option::none()
+        },
+    }
+}
+
+// The proof capsule, `vk ‖ proof ‖ public inputs (N) ‖ circuit version`, split
+struct ProofCapsule<let N: u32> {
+    vk: [Field; VK_FIELDS],
+    proof: [Field; PROOF_FIELDS],
+    public_inputs: [Field; N],
+    version: Field,
+}
+
+// Loads the proof capsule and checks its circuits release against `config`
+fn load_proof_capsule<let N: u32>(
+    context: &mut PrivateContext,
+    capsule_scope: AztecAddress,
+    config: ServiceConfig,
+) -> ProofCapsule<N> {
     // Capsule load is unconstrained oracle data, everything downstream constrains it (as it must).
     // Safety: the loaded blob is untrusted input; verify_outer_proof_core and the freshness/
-    // registry checks below constrain every field derived from it.
-    let blob: Option<[Field; VK_FIELDS + PROOF_FIELDS + K + 5]> =
+    // registry checks constrain every field derived from it.
+    let blob: Option<[Field; VK_FIELDS + PROOF_FIELDS + N + 1]> =
         unsafe { capsules::load(context.this_address(), PROOF_CAPSULE_SLOT, capsule_scope) };
 
     assert(blob.is_some(), "missing zkpassport proof capsule");
@@ -202,14 +639,27 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32>(
         proof[i] = blob[VK_FIELDS + i];
     }
 
-    let mut public_inputs = [0; K + 5];
-    for i in 0..K + 5 {
+    let mut public_inputs = [0; N];
+    for i in 0..N {
         public_inputs[i] = blob[VK_FIELDS + PROOF_FIELDS + i];
     }
 
-    // The disclose payload and the sanctions root are loaded once, here: a second load is a
-    // separate oracle call the sender's PXE can answer differently, so only these copies are
-    // bound to the proof.
+    // The registry only accepts the proof's vk under the release that built it, which
+    // authenticates this value.
+    let version = blob[VK_FIELDS + PROOF_FIELDS + N];
+    assert_circuit_version_supported(version, config.min_version);
+
+    ProofCapsule { vk, proof, public_inputs, version }
+}
+
+// The disclose payload and the sanctions root, when the query asks for them. They are loaded once,
+// here: a second load is a separate oracle call the sender's PXE can answer differently, so only
+// these copies are bound to the proof.
+fn load_payloads<let K: u32, let D: u32, let B: u32, let F: u32>(
+    context: &mut PrivateContext,
+    capsule_scope: AztecAddress,
+    query: Query<K, D, B, F>,
+) -> (Option<Disclosure>, Option<Field>) {
     let disclosure = if D == 1 {
         // Safety: the loaded payload is untrusted input; parse_disclose_payload range-constrains
         // every element, and the query's disclose commitment binds the result to the proof.
@@ -226,7 +676,7 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32>(
 
     let sanctions_root = if query.sanctions_requested() {
         // Safety: the loaded root is untrusted input; the query's sanctions commitment binds it
-        // to the proof, and the registry checks it below.
+        // to the proof, and the registry checks it.
         let root: Option<Field> = unsafe {
             capsules::load(
                 context.this_address(),
@@ -241,18 +691,22 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32>(
         Option::none()
     };
 
-    // Stateless core: recursion, domain and scope, nullifier policy, multiset commitment coverage.
-    let out = verify_outer_proof_core::<K>(
-        vk,
-        proof,
-        public_inputs,
-        config.domain,
-        config.scope,
-        config.dev_mode,
-        query.expected_commitments(disclosure, sanctions_root),
-    );
-    let parsed = out.parsed;
+    (disclosure, sanctions_root)
+}
 
+// The checks both tiers share after the proof itself: the service policy, freshness, and the
+// registry's view of the proof's roots, vk and OPRF key, its sanctions root and, for an Android
+// device attestation, its revocation root
+fn assert_proof_valid_now<let P: u32>(
+    context: &mut PrivateContext,
+    registry: AztecAddress,
+    config: ServiceConfig,
+    version: Field,
+    vk_hash: Field,
+    parsed: PublicInputs<P>,
+    sanctions_root: Option<Field>,
+    attestation: Option<FaceMatch>,
+) {
     assert_service_policy(config, parsed.nullifier_type, parsed.scoped_nullifier);
 
     // Freshness vs the anchor-block timestamp
@@ -264,8 +718,8 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32>(
     let registry = ZKPassportRegistry::at(registry);
     registry
         .assert_proof_valid(
-            config.version,
-            out.vk_hash,
+            version,
+            vk_hash,
             parsed.certificate_registry_root,
             parsed.circuit_registry_root,
             parsed.current_date,
@@ -278,28 +732,51 @@ pub fn verify_zkpassport_proof_with_registry<let K: u32, let D: u32>(
             context,
         );
     }
-
-    VerifiedProof {
-        unique_identifier: parsed.scoped_nullifier,
-        current_date: parsed.current_date,
-        disclosure,
-        sanctions_root,
+    if attestation.is_some() {
+        let attestation = attestation.unwrap();
+        // As on L1, when the transaction lands rather than at the proof's date
+        if attestation.is_android() {
+            registry.assert_attestation_revocation_root_accepted(attestation.revocation_root).view(
+                context,
+            );
+        }
     }
 }
 
 /// One-proof-per-passport-per-service: pushes a domain-separated nullifier derived from the
 /// unique identifier. Siloed per app contract by the kernel → per-app uniqueness.
-pub fn emit_uniqueness_nullifier(context: &mut PrivateContext, unique_identifier: Field) {
-    // zkpassport::verify's "zero scoped nullifier" assert exempts a hidden nullifier
-    // (NULLIFIER_TYPE_NONE, or a mock type in dev mode), so a zero identifier CAN reach here.
-    // This is where it actually matters: pushing it would burn one single global nullifier slot
-    // and permanently block every future caller of this function, in every app, for the rest of
-    // time.
-    assert(unique_identifier != 0, "no unique identifier in this proof");
+pub fn emit_uniqueness_nullifier(
+    context: &mut PrivateContext,
+    unique_identifier: UniqueIdentifier,
+) {
+    assert_unique_identifier(unique_identifier);
     context.push_nullifier_unsafe(Poseidon2::hash(
-        [UNIQUENESS_NULLIFIER_DOMAIN, unique_identifier],
+        [UNIQUENESS_NULLIFIER_DOMAIN, unique_identifier.value],
         2,
     ));
+}
+
+/// One proof per passport per set of `components`. Use it when an app counts something other than
+/// one claim per passport. It never equals `emit_uniqueness_nullifier`'s for the same passport.
+pub fn emit_custom_uniqueness_nullifier<let N: u32>(
+    context: &mut PrivateContext,
+    unique_identifier: UniqueIdentifier,
+    components: [Field; N],
+) {
+    std::static_assert(N != 0, "custom uniqueness nullifier needs components");
+    assert_unique_identifier(unique_identifier);
+    context.push_nullifier_unsafe(Poseidon2::hash(
+        [CUSTOM_UNIQUENESS_NULLIFIER_DOMAIN, unique_identifier.value].concat(components),
+        N + 2,
+    ));
+}
+
+fn assert_unique_identifier(unique_identifier: UniqueIdentifier) {
+    // zkpassport::verify's "zero scoped nullifier" assert exempts a hidden nullifier
+    // (NULLIFIER_TYPE_NONE, or a mock type in dev mode), so a zero identifier CAN reach here.
+    // Pushing it would burn one nullifier shared by every such proof, so the first one would block
+    // every later caller in this contract.
+    assert(unique_identifier.value != 0, "no unique identifier in this proof");
 }
 
 pub(crate) fn default_registry(chain_id: Field, version: Field) -> AztecAddress {
@@ -315,6 +792,20 @@ pub(crate) fn default_registry(chain_id: Field, version: Field) -> AztecAddress 
 
     assert(registry.is_some(), "no default ZKPassport registry on this network");
     registry.unwrap()
+}
+
+pub(crate) fn default_registry_or(
+    chain_id: Field,
+    version: Field,
+    local_registry: AztecAddress,
+) -> AztecAddress {
+    let registry = default_registry(chain_id, version);
+    // REGISTRY_DEPLOYMENTS maps only TXE and local networks to the local network registry
+    if registry == LOCAL_NETWORK_REGISTRY_ADDRESS {
+        local_registry
+    } else {
+        registry
+    }
 }
 
 // The checks this library adds to the core's. A proof made for no domain (0) would pass in every
@@ -366,38 +857,88 @@ fn parse_disclose_payload(payload: [Field; 180]) -> Disclosure {
 
 mod test {
     use crate::verify::{
-        ANVIL_CHAIN_ID, assert_service_policy, default_registry, Disclosure, MAINNET_CHAIN_ID,
-        MAINNET_REGISTRY_ADDRESS, MAINNET_VERSION, parse_disclose_payload, scope_hash,
-        ServiceConfig, TESTNET_CHAIN_ID, TESTNET_REGISTRY_ADDRESS, TESTNET_VERSION, TXE_CHAIN_ID,
-        TXE_VERSION, VerifiedProof,
+        ANVIL_CHAIN_ID, assert_service_policy, default_registry, default_registry_or, Disclosure,
+        emit_custom_uniqueness_nullifier, MAINNET_CHAIN_ID, MAINNET_REGISTRY_ADDRESS,
+        MAINNET_VERSION, parse_disclose_payload, registry_or, scope_hash, ServiceConfig,
+        TESTNET_CHAIN_ID, TESTNET_REGISTRY_ADDRESS, TESTNET_VERSION, TXE_CHAIN_ID, TXE_VERSION,
+        UniqueIdentifier, VerifiedProof,
     };
+    use aztec::protocol::{address::AztecAddress, traits::FromField};
     use aztec::test::helpers::test_environment::TestEnvironment;
     use zkpassport::constants::{
         NULLIFIER_TYPE_NON_SALTED, NULLIFIER_TYPE_NON_SALTED_MOCK, NULLIFIER_TYPE_NONE,
         NULLIFIER_TYPE_SALTED, NULLIFIER_TYPE_SALTED_MOCK,
     };
+    use zkpassport::version::{circuit_version, MIN_SUPPORTED_CIRCUIT_VERSION};
     use zkpassport_registry_contract::local_network_registry::{
         deploy_local_network_registry, LOCAL_NETWORK_REGISTRY_ADDRESS,
     };
 
     fn service_config(domain: Field, unique_identifier_type: u8) -> ServiceConfig {
         ServiceConfig {
-            version: 0,
+            min_version: 0,
             domain,
             scope: 0,
             unique_identifier_type,
             validity_period: 86400,
             dev_mode: false,
+            verification_methods: BoundedVec::new(),
         }
     }
 
     fn verified_proof(disclosure: Option<Disclosure>) -> VerifiedProof {
         VerifiedProof {
-            unique_identifier: 1,
+            unique_identifier: UniqueIdentifier { value: 1 },
             current_date: 0,
+            verification_method: 100,
+            attestation: Option::none(),
             disclosure,
             sanctions_root: Option::none(),
+            face_match: Option::none(),
         }
+    }
+
+    #[test]
+    fn accepts_tier_1_by_default() {
+        let config = ServiceConfig::new("example.com");
+        assert(config.accepts_method(100));
+        assert(config.accepts_method(101));
+        assert(!config.accepts_method(200));
+        assert(!config.accepts_method(201));
+    }
+
+    // As on L1, a listed tier or method replaces the default: tier 2 alone no longer accepts tier 1
+    #[test]
+    fn accepts_the_listed_tiers_and_methods_only() {
+        let tier_2 = ServiceConfig::new("example.com").allow_tier(2);
+        assert(tier_2.accepts_method(200) & tier_2.accepts_method(201));
+        assert(!tier_2.accepts_method(100));
+
+        let both = ServiceConfig::new("example.com").allow_tier(1).allow_tier(2);
+        assert(both.accepts_method(100) & both.accepts_method(200));
+
+        let iphones = ServiceConfig::new("example.com").allow_method(200);
+        assert(iphones.accepts_method(200));
+        assert(!iphones.accepts_method(201) & !iphones.accepts_method(100));
+    }
+
+    #[test]
+    fn accepts_no_method_outside_the_tiers() {
+        let config = ServiceConfig::new("example.com").allow_tier(1).allow_tier(2);
+        assert(!config.accepts_method(0));
+        assert(!config.accepts_method(1));
+        assert(!config.accepts_method(300));
+    }
+
+    #[test(should_fail_with = "verification tier must be 1 or 2")]
+    fn rejects_an_unknown_tier() {
+        let _ = ServiceConfig::new("example.com").allow_tier(3);
+    }
+
+    // JPKI (102) and mDoc (103) have no circuits yet
+    #[test(should_fail_with = "verification method must be 100, 101, 200 or 201")]
+    fn rejects_a_method_no_circuit_proves() {
+        let _ = ServiceConfig::new("example.com").allow_method(102);
     }
 
     #[test]
@@ -412,6 +953,100 @@ mod test {
     #[test]
     fn scope_hash_of_empty_string_is_zero() {
         assert(scope_hash("") == 0);
+    }
+
+    #[test]
+    fn new_service_config_has_the_sdk_defaults() {
+        let config = ServiceConfig::new("example.com");
+
+        assert(config.min_version == MIN_SUPPORTED_CIRCUIT_VERSION);
+        assert(config.domain == scope_hash("example.com"));
+        assert(config.scope == 0);
+        assert(config.unique_identifier_type == NULLIFIER_TYPE_NON_SALTED);
+        assert(config.validity_period == 7 * 86400);
+        assert(!config.dev_mode);
+    }
+
+    #[test(should_fail_with = "service domain required")]
+    fn new_service_config_rejects_an_empty_domain() {
+        let _ = ServiceConfig::new("");
+    }
+
+    #[test]
+    fn service_config_methods_set_their_own_fields() {
+        let config = ServiceConfig::new("example.com")
+            .min_version(circuit_version(0, 23, 2))
+            .scope("age-check")
+            .unique_identifier_type(NULLIFIER_TYPE_SALTED)
+            .validity_period(86400)
+            .dev_mode();
+
+        assert(config.min_version == circuit_version(0, 23, 2));
+        assert(config.domain == scope_hash("example.com"));
+        assert(config.scope == scope_hash("age-check"));
+        assert(config.unique_identifier_type == NULLIFIER_TYPE_SALTED);
+        assert(config.validity_period == 86400);
+        assert(config.dev_mode);
+    }
+
+    #[test]
+    fn new_service_config_lowercases_the_domain_as_the_sdk_does() {
+        assert(ServiceConfig::new("Example.COM").domain == scope_hash("example.com"));
+    }
+
+    #[test]
+    fn new_service_config_keeps_what_the_sdk_keeps() {
+        assert(ServiceConfig::new("xn--bcher-kva.de").domain == scope_hash("xn--bcher-kva.de"));
+        assert(ServiceConfig::new("my_app.example.com").domain == scope_hash("my_app.example.com"));
+    }
+
+    #[test(should_fail_with = "service domain must be a hostname, such as example.com")]
+    fn new_service_config_rejects_a_url() {
+        let _ = ServiceConfig::new("https://example.com");
+    }
+
+    #[test(should_fail_with = "service domain must be a hostname, such as example.com")]
+    fn new_service_config_rejects_a_port() {
+        let _ = ServiceConfig::new("example.com:443");
+    }
+
+    #[test(should_fail_with = "service domain must be a hostname, such as example.com")]
+    fn new_service_config_rejects_a_path() {
+        let _ = ServiceConfig::new("example.com/app");
+    }
+
+    #[test(should_fail_with = "service domain must be a hostname, such as example.com")]
+    fn new_service_config_rejects_a_query() {
+        let _ = ServiceConfig::new("example.com?ref=1");
+    }
+
+    #[test(should_fail_with = "service domain must be a hostname, such as example.com")]
+    fn new_service_config_rejects_whitespace() {
+        let _ = ServiceConfig::new(" example.com");
+    }
+
+    #[test(should_fail_with = "service domain must be ASCII, with an internationalized domain in its xn-- form")]
+    fn new_service_config_rejects_a_non_ascii_domain() {
+        let _ = ServiceConfig::new("bücher.example");
+    }
+
+    #[test]
+    fn a_service_config_from_a_domain_hash_has_the_same_defaults() {
+        assert(
+            ServiceConfig::from_domain_hash(scope_hash("example.com"))
+                == ServiceConfig::new("example.com"),
+        );
+    }
+
+    #[test(should_fail_with = "service domain required")]
+    fn a_service_config_from_a_domain_hash_rejects_zero() {
+        let _ = ServiceConfig::from_domain_hash(0);
+    }
+
+    #[test(should_fail_with = "unique identifier type must be NULLIFIER_TYPE_NONE, NULLIFIER_TYPE_NON_SALTED or NULLIFIER_TYPE_SALTED")]
+    fn rejects_a_mock_unique_identifier_type() {
+        let _ =
+            ServiceConfig::new("example.com").unique_identifier_type(NULLIFIER_TYPE_SALTED_MOCK);
     }
 
     #[test]
@@ -516,6 +1151,14 @@ mod test {
         let _ = default_registry(TXE_CHAIN_ID, TXE_VERSION + 1);
     }
 
+    #[test(should_fail_with = "no unique identifier in this proof")]
+    unconstrained fn a_custom_uniqueness_nullifier_rejects_a_zero_identifier() {
+        let env = TestEnvironment::new();
+        env.private_context(|context| {
+            emit_custom_uniqueness_nullifier(context, UniqueIdentifier { value: 0 }, [1]);
+        });
+    }
+
     #[test]
     unconstrained fn verify_finds_the_local_network_registry_in_txe() {
         let mut env = TestEnvironment::new();
@@ -535,6 +1178,39 @@ mod test {
     fn a_local_network_of_any_version_uses_the_local_network_registry() {
         assert_eq(default_registry(ANVIL_CHAIN_ID, 1), LOCAL_NETWORK_REGISTRY_ADDRESS);
         assert_eq(default_registry(ANVIL_CHAIN_ID, 2), LOCAL_NETWORK_REGISTRY_ADDRESS);
+    }
+
+    global APP_REGISTRY: AztecAddress = AztecAddress::from_field(0xa99);
+
+    #[test]
+    fn the_testnet_and_mainnet_ignore_the_apps_registry() {
+        assert_eq(
+            default_registry_or(TESTNET_CHAIN_ID, TESTNET_VERSION, APP_REGISTRY),
+            TESTNET_REGISTRY_ADDRESS,
+        );
+        assert_eq(
+            default_registry_or(MAINNET_CHAIN_ID, MAINNET_VERSION, APP_REGISTRY),
+            MAINNET_REGISTRY_ADDRESS,
+        );
+    }
+
+    #[test]
+    fn a_local_network_of_any_version_uses_the_apps_registry() {
+        assert_eq(default_registry_or(ANVIL_CHAIN_ID, 1, APP_REGISTRY), APP_REGISTRY);
+        assert_eq(default_registry_or(ANVIL_CHAIN_ID, 2, APP_REGISTRY), APP_REGISTRY);
+    }
+
+    #[test(should_fail_with = "no default ZKPassport registry on this network")]
+    fn another_rollup_on_chain_1_does_not_get_the_apps_registry() {
+        let _ = default_registry_or(TXE_CHAIN_ID, TXE_VERSION + 1, APP_REGISTRY);
+    }
+
+    #[test]
+    unconstrained fn registry_or_finds_the_apps_registry_in_txe() {
+        let env = TestEnvironment::new();
+        env.private_context(|context| {
+            assert_eq(registry_or(context, APP_REGISTRY), APP_REGISTRY);
+        });
     }
 
     // The conformance disclose payload: a TD3 mask disclosing only the nationality, "AUS"

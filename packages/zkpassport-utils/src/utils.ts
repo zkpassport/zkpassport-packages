@@ -109,6 +109,18 @@ export function strip0x(input: string): string {
 }
 
 /**
+ * Normalise a hash to a 0x-prefixed, 64 character lowercase hex string
+ * @param hash - The hash to normalise
+ * @returns The normalised hash
+ */
+export function normaliseHash(hash: string | bigint): string {
+  if (typeof hash === "bigint") {
+    return `0x${hash.toString(16).toLowerCase().padStart(64, "0")}`
+  }
+  return `0x${strip0x(hash).toLowerCase().padStart(64, "0")}`
+}
+
+/**
  * Normalise a hex string or bigint into a 0x-prefixed even 0-padded hex string
  * @param hex - The hex string or bigint to normalise
  * @returns A normalised hex string, e.g. 0x0123
@@ -248,29 +260,18 @@ export function stringToAsciiStringArray(str: string): string[] {
   return asciiStringArray.map((b) => `0x${b.toString(16)}`)
 }
 
-const CHAIN_IDS = {
+/** The ID each supported chain is bound to a proof by */
+export const CHAIN_IDS: Record<SupportedChain, number> = {
   // Mainnets
   ethereum: 1,
   base: 8453,
-  arbitrum: 42161,
-  optimism: 10,
-  polygon: 137,
-  celo: 42220,
-  gnosis: 100,
-  scroll: 534352,
-  linea: 59144,
-  world_chain: 480,
   robinhood: 4663,
+  // An Aztec network has no EIP-155 chain id, so its id is its rollup version, which an Aztec
+  // contract reads as context.version()
+  aztec: 2070860440,
   // Testnets
   ethereum_sepolia: 11155111,
-  base_sepolia: 84532,
-  arbitrum_sepolia: 421614,
-  polygon_amoy: 80002,
-  celo_sepolia: 11142220,
-  gnosis_chiado: 10200,
-  scroll_sepolia: 534351,
-  linea_sepolia: 59141,
-  world_chain_sepolia: 4801,
+  aztec_testnet: 679261766,
   local: 31337,
 }
 

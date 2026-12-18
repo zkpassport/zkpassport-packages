@@ -112,10 +112,16 @@ impl Session {
                 let chain = self.chain_id();
                 let ver = self.config.get("circuit_version").and_then(|v| v.as_str()).unwrap_or("");
                 let root = self.config.get("certificates_root").and_then(|v| v.as_str()).unwrap_or("");
-                json!({ "action": "fetch", "requests": [
-                    { "id": "certs", "url": zkpassport_core::plan::certificates_url(chain, root) },
-                    { "id": "manifest", "url": zkpassport_core::plan::manifest_url_by_version(chain, ver) },
-                ]})
+                let urls = zkpassport_core::plan::certificates_url(chain, root).and_then(|certs| {
+                    Ok((certs, zkpassport_core::plan::manifest_url_by_version(chain, ver)?))
+                });
+                match urls {
+                    Ok((certs, manifest)) => json!({ "action": "fetch", "requests": [
+                        { "id": "certs", "url": certs },
+                        { "id": "manifest", "url": manifest },
+                    ]}),
+                    Err(e) => self.fail(e),
+                }
             }
             Phase::FetchCircuits => {
                 self.phase = Phase::AwaitCircuits;
@@ -269,16 +275,17 @@ impl Session {
         let out = super::run(&req.to_string())?;
         // Extract proving order + inputs + plan.
         let base = &out["base_circuits"];
-        self.circuit_names = vec![
-            base["dsc"].as_str().unwrap_or("").to_string(),
-            base["id_data"].as_str().unwrap_or("").to_string(),
-            base["integrity"].as_str().unwrap_or("").to_string(),
-        ];
-        self.circuit_inputs = vec![
-            out["dsc"].clone(),
-            out["id_data"].clone(),
-            out["integrity"].clone(),
-        ];
+        // An Aadhaar has one base proof in place of the three chip base proofs
+        let base_keys: &[&str] = if base["aadhaar_id"].is_string() {
+            &["aadhaar_id"]
+        } else {
+            &["dsc", "id_data", "integrity"]
+        };
+        self.circuit_names = base_keys
+            .iter()
+            .map(|key| base[key].as_str().unwrap_or("").to_string())
+            .collect();
+        self.circuit_inputs = base_keys.iter().map(|key| out[key].clone()).collect();
         if let Some(discs) = out["disclosures"].as_array() {
             for d in discs {
                 self.circuit_names.push(d["name"].as_str().unwrap_or("").to_string());
@@ -413,15 +420,13 @@ mod tests {
             "{root}/../../../packages/zkpassport-utils/tests/fixtures/manifest.json"
         ))
         .unwrap();
-        let sod_json: Value = serde_json::from_str(
-            &std::fs::read_to_string(format!(
-                "{root}/../../../packages/zkpassport-utils/tests/fixtures/john-miller-smith-rsa-2048-sha256.json"
-            ))
-            .unwrap(),
+        let vectors: Value = serde_json::from_str(
+            &std::fs::read_to_string(format!("{root}/../../vectors/vectors.json")).unwrap(),
         )
         .unwrap();
+        let john = vectors["sod"].as_array().unwrap().iter().find(|sod| sod["name"] == "john").unwrap();
         // Minimal config: the input-gen fields + driver fields.
-        let sod_b64 = sod_json["encoded"].as_str().unwrap();
+        let sod_b64 = john["sod_base64"].as_str().unwrap();
         // dg1 from the john fixture MRZ (recreate as the app does)
         let dg1_b64 = {
             use base64::Engine;

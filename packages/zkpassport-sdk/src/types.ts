@@ -50,6 +50,7 @@ export type QueryResultErrors = {
     commitment?: QueryResultError<string>
     date?: QueryResultError<string>
     certificate?: QueryResultError<string>
+    circuit?: QueryResultError<string>
     revocation?: QueryResultError<string>
     scope?: QueryResultError<string>
   }
@@ -62,11 +63,18 @@ export type VerifierMode = "auto" | "local" | "api"
 
 export type VerificationConfig = {
   /**
-   * Ethereum RPC used for the on-chain reads during local verification: the registry root checks
-   * and the Solidity verifier. It must serve the chain the query binds to, or Sepolia in dev mode
-   * and Ethereum otherwise. Defaults to the built-in endpoint for that chain.
+   * RPC used for the on-chain reads during local verification: the registry root checks
+   * and the Solidity verifier. It must serve the chain whose registry checks the proofs (see
+   * `registryChain`). Defaults to the built-in endpoint for that chain.
    */
   rpcUrl?: string
+  /**
+   * The chain whose registry checks the proofs' roots during local verification. Defaults to the
+   * chain the query binds to, or Sepolia in dev mode and Ethereum otherwise. For a verifier that
+   * receives proofs without their query's binding, such as an OPRF node's auth bundle, and finds
+   * the chain from the proofs' roots.
+   */
+  registryChain?: SupportedChain
   /**
    * Where to fetch the circuit manifest and the packaged circuits (the verification keys) from,
    * instead of ZKPassport's CDN. For verifying proofs made with locally packaged circuits, served
@@ -335,12 +343,11 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
    * @param lists The specific lists from a given country to check against. Defaults to "all".
    * e.g. ["OFAC_SDN"], "all"
    * @param options The options to use for the sanction check.
-   * @param options.strict Whether to use a strict sanction check. Defaults to false.
+   * @param options.strict Whether to use a strict sanction check. Defaults to true.
    *
-   * If set to true, this means the checks will be done against just the lastname and firstname,
-   * while when set to false, matches will need to include either the date of birth and name or
-   * the passport number and nationality.
-   * Strict mode has therefore a higher false positive rate but is harder to evade.
+   * Both modes reject a match on name and date of birth, name and year of birth, or passport
+   * number and nationality. Strict mode also rejects a match on first and last name alone, so it
+   * has a higher false positive rate but is harder to evade.
    */
   sanctions: (
     countries?: SanctionsCountries,

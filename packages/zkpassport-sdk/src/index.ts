@@ -4,6 +4,7 @@ import {
   type IDCredentialValue,
   type NumericalIDCredential,
   type ProofResult,
+  type AztecVerifierParameters,
   type QueryResult,
   type CountryName,
   type JsonRpcRequest,
@@ -23,6 +24,7 @@ import {
   serializeAllowedVerificationMethods,
   isCircuitVersion,
   isVerificationMethodAllowed,
+  normalizeHostname,
   type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 import { noLogger as logger } from "./logger"
@@ -52,6 +54,7 @@ import {
 } from "./offline-query"
 import { PublicInputChecker, withDocumentType } from "./public-input-checker"
 import { SolidityVerifier } from "./solidity-verifier"
+import { AztecVerifier, type AztecNetwork } from "./aztec-verifier"
 import { submitProof } from "./dashboard-api"
 import { BBVerifier } from "./bb-verifier"
 import { verifyWithVerifierApi } from "./verifier-api"
@@ -66,6 +69,21 @@ if (typeof globalThis.Buffer === "undefined") {
 }
 
 const DEFAULT_PURPOSE = "Verify identity privately"
+const BRIDGE_CONNECT_TIMEOUT_MS = 10_000
+
+/** Resolves once the bridge connection is open, or after the timeout if it never opens */
+function waitForBridgeConnection(bridge: BridgeInterface, timeoutMs: number): Promise<void> {
+  if (bridge.isBridgeConnected()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const settle = () => {
+      clearTimeout(timer)
+      unsubscribe.forEach((stop) => stop())
+      resolve()
+    }
+    const timer = setTimeout(settle, timeoutMs)
+    const unsubscribe = [bridge.onConnect(settle), bridge.onFailedToConnect(settle)]
+  })
+}
 
 type RegistryClientOptions = NonNullable<Parameters<typeof createRegistryClient>[1]>
 
@@ -74,7 +92,7 @@ export function getRegistryClientOptions(
   config: VerificationConfig | undefined,
 ): RegistryClientOptions {
   if (!config) return {}
-  const { circuitsUrl, ...options } = config
+  const { circuitsUrl, registryChain: _registryChain, ...options } = config
   if (!circuitsUrl) return options
   const base = circuitsUrl.replace(/\/+$/, "")
   return {
@@ -142,16 +160,12 @@ function enforceUniqueIdentifierType(
 export {
   getChainFromId,
   getIdFromChain,
-  SANCTIONED_COUNTRIES,
-  EU_COUNTRIES,
-  EEA_COUNTRIES,
-  SCHENGEN_COUNTRIES,
-  ASEAN_COUNTRIES,
-  MERCOSUR_COUNTRIES,
   ProofType,
   ProofTypeLength,
   NullifierType,
   type ProofResult,
+  type AztecCapsule,
+  type AztecVerifierParameters,
   type DisclosableIDCredential,
   type IDCredential,
   type IDCredentialValue,
@@ -178,6 +192,7 @@ export {
 
 export * from "./types"
 export { createOfflineQuery, normalizeCountry } from "./offline-query"
+export type { AztecNetwork } from "./aztec-verifier"
 export type { KeyPair } from "@obsidion/bridge"
 export { VERSION } from "./constants"
 
@@ -205,7 +220,6 @@ export class ZKPassport {
       returnDeepLink: string | undefined
       verifierMode: VerifierMode | undefined
       config: VerificationConfig | undefined
-      appClip: boolean
       allowedVerificationMethods: AllowedVerificationMethod[] | undefined
     }
   > = {}
@@ -250,30 +264,12 @@ export class ZKPassport {
   private onErrorCallbacks: Record<string, Array<(topic: string) => void>> = {}
   //private wasmVerifierInit: boolean = false
 
-  private normalizeDomain(domain: string) {
-    return (
-      domain
-        .trim()
-        // Remove protocol
-        .replace(/^https?:\/\//, "")
-        // Remove trailing slash and anything after it
-        .replace(/\/[^/]*$/, "")
-        // Remove port
-        .replace(/:[0-9]+/, "")
-        // Remove query parameters
-        .replace(/\?.*$/, "")
-        // Remove hash
-        .replace(/#.*$/, "")
-        .toLowerCase()
-    )
-  }
-
   constructor(_domain?: string) {
     if (!_domain && typeof window === "undefined") {
       throw new Error("Domain argument is required in Node.js environment")
     }
     this.domainProvided = !!_domain
-    this.domain = this.normalizeDomain(_domain || window.location.hostname)
+    this.domain = normalizeHostname(_domain || window.location.hostname)
   }
 
   private async handleResult(topic: string) {
@@ -529,7 +525,7 @@ export class ZKPassport {
       sanctions: (
         countries: SanctionsCountries = "all",
         lists: SanctionsLists = "all",
-        options: { strict?: boolean } = { strict: false },
+        options: { strict?: boolean } = { strict: true },
       ) => {
         this.assertNotPolicyLocked(topic, "sanctions")
         this.topicToConfig[topic].sanctions = {
@@ -554,7 +550,7 @@ export class ZKPassport {
               : Array.isArray(lists)
                 ? [...(this.topicToConfig[topic].sanctions?.lists ?? []), ...lists]
                 : [...(this.topicToConfig[topic].sanctions?.lists ?? []), lists],*/
-          strict: options.strict ?? false,
+          strict: options.strict ?? true,
         }
         return this.getZkPassportRequest(topic)
       },
@@ -799,7 +795,6 @@ export class ZKPassport {
     returnDeepLink,
     verifierMode,
     config,
-    overrides,
     allowedVerificationMethods,
   }: {
     name?: string
@@ -820,8 +815,6 @@ export class ZKPassport {
     returnDeepLink?: string
     verifierMode?: VerifierMode
     config?: VerificationConfig
-    /** `appClip` allows the popup to send a chip-only request to the no-install App Clip lane */
-    overrides?: { appClip?: boolean }
     allowedVerificationMethods?: AllowedVerificationMethod[]
   }): Promise<QueryBuilder> {
     if (topicOverride === "offline-query") {
@@ -851,6 +844,11 @@ export class ZKPassport {
       replayFrom: replayMissedMessages ? 1 : undefined,
     })
 
+    // The bridge takes the first connection to a request as the website's. The request must not
+    // be handed out, to be scanned, before this connection is open: a phone that got there first
+    // would be reported as the website, and its handshake would be missed.
+    await waitForBridgeConnection(bridge, BRIDGE_CONNECT_TIMEOUT_MS)
+
     const topic = bridge.connection.getBridgeId()
 
     this.topicToConfig[topic] = {}
@@ -874,7 +872,6 @@ export class ZKPassport {
       returnDeepLink,
       verifierMode,
       config,
-      appClip: overrides?.appClip ?? false,
       allowedVerificationMethods,
     }
 
@@ -1009,9 +1006,13 @@ export class ZKPassport {
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
 
     let result: VerificationResult
-    // The hosted verifier only knows the published circuits, so proofs made with circuits
-    // served from elsewhere can only be verified locally, and its errors would be misleading
-    if (verifierMode === "local" || (verifierMode === "auto" && config?.circuitsUrl)) {
+    // The hosted verifier only knows the published circuits and checks roots on the query's chain,
+    // so proofs made with circuits served from elsewhere, or checked on another registry chain,
+    // can only be verified locally, and its errors would be misleading
+    if (
+      verifierMode === "local" ||
+      (verifierMode === "auto" && (config?.circuitsUrl || config?.registryChain))
+    ) {
       result = await this.verifyLocally(localParams)
     } else if (verifierMode === "api") {
       result = (await verifyWithVerifierApi(apiParams)) ?? notVerified
@@ -1081,7 +1082,7 @@ export class ZKPassport {
     let verificationMethod: VerificationMethod | undefined
     try {
       const registryClient = createRegistryClient(
-        getChainFromQuery(originalQuery, devMode),
+        config?.registryChain ?? getChainFromQuery(originalQuery, devMode),
         getRegistryClientOptions(config),
       )
       const {
@@ -1089,6 +1090,8 @@ export class ZKPassport {
         uniqueIdentifier: uniqueIdentifierFromPublicInputs,
         uniqueIdentifierType: uniqueIdentifierTypeFromPublicInputs,
         queryResultErrors: queryResultErrorsFromPublicInputs,
+        rootTimestamp,
+        circuitRegistryRoot,
         verificationMethod: verificationMethodFromPublicInputs,
       } = await PublicInputChecker.checkPublicInputs(
         this.domain,
@@ -1122,11 +1125,33 @@ export class ZKPassport {
       }
       // Only proceed with the proof verification if the public inputs are correct
       if (verified) {
-        const circuitManifest = await registryClient.getCircuitManifest(undefined, {
-          // We assume all proofs have the same version
-          version: proofs[0].version,
-        })
+        // The public input checks accepted the root an outer proof commits to
+        const circuitManifest = circuitRegistryRoot
+          ? await registryClient.getCircuitManifest(circuitRegistryRoot)
+          : await registryClient.getCircuitManifest(undefined, {
+              // We assume all proofs have the same version
+              version: proofs[0].version,
+            })
+
+        if (!circuitRegistryRoot) {
+          const circuitRootCheck = await PublicInputChecker.checkCircuitRegistryRoot(
+            circuitManifest.root,
+            {},
+            devMode,
+            rootTimestamp,
+            originalQuery,
+            registryClient,
+          )
+          verified = circuitRootCheck.isCorrect
+          queryResultErrors = verified ? undefined : circuitRootCheck.queryResultErrors
+        }
+
         for (const proof of proofs) {
+          if (!verified) {
+            // Break the loop if the proof is not valid
+            // and don't bother checking the other proofs
+            break
+          }
           const isOuterEVM = proof.name?.startsWith("outer_evm_")
           const proofName = proof.name!
           const hostedPackagedCircuit = await registryClient.getPackagedCircuit(
@@ -1146,11 +1171,6 @@ export class ZKPassport {
             })
           } else {
             verified = await bbVerifier.verify(proof, hostedPackagedCircuit)
-          }
-          if (!verified) {
-            // Break the loop if the proof is not valid
-            // and don't bother checking the other proofs
-            break
           }
         }
       }
@@ -1206,6 +1226,29 @@ export class ZKPassport {
     })
   }
 
+  /**
+   * Get the capsules an Aztec contract's `verify_zkpassport_proof` reads for a proof, as plain
+   * data: `{ capsules: [{ slot, fields }] }`, fields as 0x-prefixed hex. `@zkpassport/aztec`'s
+   * `toAztecCapsules` turns them into aztec.js capsules for a contract and a sender.
+   * @param proof The `outer_count_N` proof of a circuits 0.23.x request made in `compressed` mode.
+   * @param network The Aztec network the proof will be verified on, `aztec` or `aztec_testnet`.
+   * Required for a proof bound to no Aztec network; for a bound one it must be the bound network.
+   * @returns The proof capsule, then a disclose, sanctions or face match capsule for each of those
+   * the proof carries.
+   */
+  public async getAztecVerifierParameters({
+    proof,
+    network,
+  }: {
+    proof: ProofResult
+    network?: AztecNetwork
+  }): Promise<AztecVerifierParameters> {
+    return AztecVerifier.getParameters({
+      proof,
+      registryClient: createRegistryClient(AztecVerifier.getChain(proof, network)),
+    })
+  }
+
   private _getUrl(requestId: string) {
     const base64Config = Buffer.from(JSON.stringify(this.topicToConfig[requestId])).toString(
       "base64",
@@ -1220,8 +1263,8 @@ export class ZKPassport {
     const nullifierType = this.topicToLocalConfig[requestId].uniqueIdentifierType
     const oprfKeyId = this.topicToLocalConfig[requestId].oprfKeyId
     const returnDeepLink = this.topicToLocalConfig[requestId].returnDeepLink
-    // The popup moves a request to the App Clip lane (`/c`) when its policy accepts chip reads
-    // only and `overrides.appClip` allows it; the SDK's own URL stays on `/r`
+    // The popup moves a request the App Clip can start to the `/c` link; the SDK's own URL
+    // stays on `/r`
     let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}`
     if (nullifierType != null) {
       url += `&nt=${nullifierType}`
@@ -1265,6 +1308,51 @@ export class ZKPassport {
    */
   public getRequestKeyPair(requestId: string): KeyPair | undefined {
     return this.topicToBridge[requestId]?.getKeyPair()
+  }
+
+  /**
+   * @notice Checks whether the phone that picked up a request is still on its bridge, by sending a
+   * ping that the phone answers. A request read back after a reload only knows how far the phone
+   * once got, not that it is still there.
+   * @param requestId The request ID.
+   * @param timeoutMs How long to wait for the phone to answer.
+   * @returns True when the phone answers in time; false when it does not, or the request is gone.
+   */
+  public isPhoneConnected(requestId: string, timeoutMs = 5000): Promise<boolean> {
+    const bridge = this.topicToBridge[requestId]
+    if (!bridge) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      let settled = false
+      const ping = () => {
+        try {
+          bridge.connection
+            .getWebSocket()
+            ?.send(JSON.stringify({ method: "ping", params: {}, nocache: true }))
+        } catch (reason) {
+          logger.debug("Could not ping the phone:", reason)
+        }
+      }
+      const stopListening = bridge.onRawMessage((raw: unknown) => {
+        let method: unknown
+        try {
+          method = JSON.parse(String(raw))?.method
+        } catch {
+          return
+        }
+        if (method === "pong" || method === "ping") finish(true)
+      })
+      const stopWaitingForConnect = bridge.onConnect(ping)
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      function finish(connected: boolean) {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        stopListening()
+        stopWaitingForConnect()
+        resolve(connected)
+      }
+      if (bridge.isBridgeConnected()) ping()
+    })
   }
 
   /**

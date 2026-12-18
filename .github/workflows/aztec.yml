@@ -7,11 +7,15 @@ on:
     branches: [main]
     paths:
       - "packages/aztec/**"
+      # core/src/app_attest.nr is generated from its AppAttest library
+      - "packages/registry-contracts/src/lib/Constants.sol"
       - ".github/workflows/aztec.yml"
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
     paths:
       - "packages/aztec/**"
+      # core/src/app_attest.nr is generated from its AppAttest library
+      - "packages/registry-contracts/src/lib/Constants.sol"
       - ".github/workflows/aztec.yml"
 
 jobs:
@@ -74,7 +78,9 @@ jobs:
 
       # The anchors in core/src/fixtures.nr must mirror the conformance
       # vectors published by @zkpassport/utils (the nargo tests above hold the Noir
-      # side to the anchors; the SDK's own suite holds it to the vectors).
+      # side to the anchors; the SDK's own suite holds it to the vectors), and
+      # core/src/app_attest.nr must be what test-harness/generate-app-attest.ts
+      # generates from the L1 verifier's AppAttest library.
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -84,12 +90,15 @@ jobs:
         run: bun test packages/aztec/test-harness/fixture-conformance.test.ts
 
       # Recursion-opcode coverage: nargo test no-ops std::verify_proof, so replay the
-      # checked-in disclose proof fixture through bb.
+      # checked-in disclose and sanctions_facematch proof fixtures through bb.
       - name: Run bb recursion harness
         run: |
           ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json
-          ! ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-proof
-          ! ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-public-input
+          ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-proof
+          ./test-recursive-verification.sh fixtures/outer_count_4_disclose.json --tamper-public-input
+          ./test-recursive-verification.sh fixtures/outer_count_7_sanctions_facematch.json
+          ./test-recursive-verification.sh fixtures/outer_count_7_sanctions_facematch.json --tamper-proof
+          ./test-recursive-verification.sh fixtures/outer_count_7_sanctions_facematch.json --tamper-public-input
         working-directory: packages/aztec/test-harness
 
       - name: Install workspace dependencies
@@ -111,3 +120,7 @@ jobs:
       - name: Test TS package
         run: bun run test
         working-directory: packages/aztec/ts
+
+      - name: Test deployment scripts
+        run: bun test ./deployment
+        working-directory: packages/aztec/scripts
