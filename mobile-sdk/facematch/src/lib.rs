@@ -13,6 +13,8 @@ use jni::{
 mod facematch;
 #[cfg(not(target_abi = "sim"))]
 use facematch::{analyze_detection, analyze_embedding, init_sessions, cleanup_sessions, Timing};
+#[cfg(target_os = "android")]
+use facematch::init_head_pose_session;
 
 // Re-export for tests
 #[cfg(not(target_abi = "sim"))]
@@ -168,12 +170,23 @@ pub extern "C" fn facematch_cleanup_sessions() -> *mut c_char {
     cstring("{\"success\":true}")
 }
 
+/// Loads the face mesh model that gives the head angles. Android only: iOS reads them from Apple Vision.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn facematch_init_head_pose_session(model_path_ptr: *const c_char) -> *mut c_char {
+    let model_path = unsafe { CStr::from_ptr(model_path_ptr) }.to_string_lossy();
+    match init_head_pose_session(&model_path) {
+        Ok(_) => cstring("{\"success\":true}"),
+        Err(err) => cstring(&format!("{{\"error\":\"{}\"}}", escape_json(&err.to_string()))),
+    }
+}
+
 #[cfg(all(target_os = "ios", target_abi = "sim"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn analyze_face_detection(
     image_bytes_ptr: *const u8,
     len: usize,
-    scrfd_path_ptr: *const c_char,
+    detector_path_ptr: *const c_char,
 ) -> *mut c_char {
     return cstring("{}");
 }
@@ -183,7 +196,7 @@ pub extern "C" fn analyze_face_detection(
 pub extern "C" fn analyze_face_detection(
     image_bytes_ptr: *const u8,
     len: usize,
-    scrfd_path_ptr: *const c_char,
+    detector_path_ptr: *const c_char,
 ) -> *mut c_char {
     // Safety: caller guarantees pointer+len is valid for read
     let slice = unsafe { std::slice::from_raw_parts(image_bytes_ptr, len as usize) };
@@ -197,11 +210,16 @@ pub extern "C" fn analyze_face_detection(
         Err(_) => return cstring("{\"error\":\"image_format_guess_failed\"}"),
     };
 
-    // Run SCRFD detection only (using global session)
+    // Run detection only (using global session)
     match analyze_detection(img) {
         Ok((detection, timings)) => {
             // Compute pose from 5 points
             let pf = pose::pose_from_5pts(detection.landmarks);
+            // The detector's own estimate barely notices a head tilt up or down
+            let (pitch, yaw) = match detection.head_angles {
+                Some(head) => (head.pitch, head.yaw),
+                None => (pf.pitch, pf.yaw),
+            };
 
             // Compute gaze direction from pitch and yaw
             let gaze_options = GazeDirectionOptions {
@@ -209,12 +227,12 @@ pub extern "C" fn analyze_face_detection(
                 invert_x: false,
                 invert_y: true,
             };
-            let gaze = compute_gaze_direction(pf.pitch, pf.yaw, gaze_options);
+            let gaze = compute_gaze_direction(pitch, yaw, gaze_options);
 
             let out = FaceDetectionResponse {
                 landmarks: detection.landmarks,
-                pitch: pf.pitch,
-                yaw: pf.yaw,
+                pitch,
+                yaw,
                 roll: pf.roll_deg,
                 gaze_magnitude: gaze.magnitude,
                 gaze_angle_deg: gaze.angle_deg,
@@ -239,7 +257,7 @@ pub extern "C" fn analyze_face_detection(
 pub extern "C" fn analyze_face_embedding(
     image_bytes_ptr: *const u8,
     len: usize,
-    arcface_path_ptr: *const c_char,
+    recognition_path_ptr: *const c_char,
     landmarks_json_ptr: *const c_char,
 ) -> *mut c_char {
     return cstring("{}");
@@ -250,7 +268,7 @@ pub extern "C" fn analyze_face_embedding(
 pub extern "C" fn analyze_face_embedding(
     image_bytes_ptr: *const u8,
     len: usize,
-    arcface_path_ptr: *const c_char,
+    recognition_path_ptr: *const c_char,
     landmarks_json_ptr: *const c_char,
 ) -> *mut c_char {
     // Convert C string pointers
@@ -280,7 +298,7 @@ pub extern "C" fn analyze_face_embedding(
         Err(_) => return cstring("{\"error\":\"image_format_guess_failed\"}"),
     };
 
-    // Run ArcFace embedding only (using global session)
+    // Run embedding only (using global session)
     match analyze_embedding(img, landmarks) {
         Ok((embedding, timings)) => {
             let out = FaceEmbeddingResponse {
@@ -339,6 +357,33 @@ fn init_sessions_jni(
     Ok("{\"success\":true}".to_string())
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_facematch_FaceMatchJNI_initHeadPoseSession(
+    mut env: JNIEnv,
+    _class: JClass,
+    model_path: JString,
+) -> jstring {
+    let result = match init_head_pose_session_jni(&mut env, model_path) {
+        Ok(msg) => msg,
+        Err(err) => format!("{{\"error\":\"{}\"}}", escape_json(&err.to_string())),
+    };
+
+    env.new_string(result)
+        .expect("Couldn't create java string!")
+        .into_raw()
+}
+
+#[cfg(target_os = "android")]
+fn init_head_pose_session_jni(
+    env: &mut JNIEnv,
+    model_path: JString,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let model_path_str: String = env.get_string(&model_path)?.into();
+    init_head_pose_session(&model_path_str)?;
+    Ok("{\"success\":true}".to_string())
+}
+
 // NEW: Android JNI binding for session cleanup
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -359,9 +404,9 @@ pub extern "system" fn Java_expo_modules_facematch_FaceMatchJNI_analyzeFaceDetec
     mut env: JNIEnv,
     _class: JClass,
     image_bytes: JByteArray,
-    scrfd_path: JString,
+    detector_path: JString,
 ) -> jstring {
-    let result = match analyze_face_detection_jni(&mut env, image_bytes, scrfd_path) {
+    let result = match analyze_face_detection_jni(&mut env, image_bytes, detector_path) {
         Ok(json) => json,
         Err(err) => format!("{{\"error\":\"{}\"}}", escape_json(&err.to_string())),
     };
@@ -375,7 +420,7 @@ pub extern "system" fn Java_expo_modules_facematch_FaceMatchJNI_analyzeFaceDetec
 fn analyze_face_detection_jni(
     env: &mut JNIEnv,
     image_bytes: JByteArray,
-    _scrfd_path: JString,
+    _detector_path: JString,
 ) -> Result<String, Box<dyn std::error::Error>> {
     // Convert Java byte array to Vec<u8>
     let bytes = env.convert_byte_array(image_bytes)?;
@@ -389,6 +434,11 @@ fn analyze_face_detection_jni(
     match analyze_detection(img) {
         Ok((detection, timings)) => {
             let pf = pose::pose_from_5pts(detection.landmarks);
+            // The detector's own estimate barely notices a head tilt up or down
+            let (pitch, yaw) = match detection.head_angles {
+                Some(head) => (head.pitch, head.yaw),
+                None => (pf.pitch, pf.yaw),
+            };
 
             // Compute gaze direction from pitch and yaw
             let gaze_options = GazeDirectionOptions {
@@ -396,12 +446,12 @@ fn analyze_face_detection_jni(
                 invert_x: false,
                 invert_y: true,
             };
-            let gaze = compute_gaze_direction(pf.pitch, pf.yaw, gaze_options);
+            let gaze = compute_gaze_direction(pitch, yaw, gaze_options);
 
             let out = FaceDetectionResponse {
                 landmarks: detection.landmarks,
-                pitch: pf.pitch,
-                yaw: pf.yaw,
+                pitch,
+                yaw,
                 roll: pf.roll_deg,
                 gaze_magnitude: gaze.magnitude,
                 gaze_angle_deg: gaze.angle_deg,
@@ -422,10 +472,10 @@ pub extern "system" fn Java_expo_modules_facematch_FaceMatchJNI_analyzeFaceEmbed
     mut env: JNIEnv,
     _class: JClass,
     image_bytes: JByteArray,
-    arcface_path: JString,
+    recognition_path: JString,
     landmarks_json: JString,
 ) -> jstring {
-    let result = match analyze_face_embedding_jni(&mut env, image_bytes, arcface_path, landmarks_json) {
+    let result = match analyze_face_embedding_jni(&mut env, image_bytes, recognition_path, landmarks_json) {
         Ok(json) => json,
         Err(err) => format!("{{\"error\":\"{}\"}}", escape_json(&err.to_string())),
     };
@@ -439,7 +489,7 @@ pub extern "system" fn Java_expo_modules_facematch_FaceMatchJNI_analyzeFaceEmbed
 fn analyze_face_embedding_jni(
     env: &mut JNIEnv,
     image_bytes: JByteArray,
-    _arcface_path: JString,
+    _recognition_path: JString,
     landmarks_json: JString,
 ) -> Result<String, Box<dyn std::error::Error>> {
     // Convert Java byte array to Vec<u8>

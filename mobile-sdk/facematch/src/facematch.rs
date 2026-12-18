@@ -1,9 +1,11 @@
 use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgb};
 use nalgebra as na;
-use ndarray::{Array, Array4, Axis, Ix2};
+use ndarray::{Array, Array4, Axis, Ix2, Ix3};
 use ort::{session::Session, value::Tensor};
 use serde::{Deserialize, Serialize};
+
+use crate::pose::{self, HeadAngles};
 
 #[cfg(target_os = "ios")]
 use ort::execution_providers::coreml::{CoreMLComputeUnits, CoreMLExecutionProvider};
@@ -11,16 +13,24 @@ use ort::execution_providers::coreml::{CoreMLComputeUnits, CoreMLExecutionProvid
 // Global sessions for reuse across calls
 static mut DETECTION_SESSION: Option<Session> = None;
 static mut RECOGNITION_SESSION: Option<Session> = None;
+static mut HEAD_POSE_SESSION: Option<Session> = None;
 
-const FACE_DETECTION_THRESHOLD: f32 = 0.3;
-const FACE_NMS_THRESHOLD: f32 = 0.45;
+// The values the OpenCV model zoo uses for YuNet
+const FACE_DETECTION_THRESHOLD: f32 = 0.6;
+const FACE_NMS_THRESHOLD: f32 = 0.3;
 
 const IN_W: usize = 640;
 const IN_H: usize = 640;
-const ARC_W: usize = 112;
-const ARC_H: usize = 112;
+// YuNet finds faces of about 10 to 300 pixels. The photo is scaled to fill only this part of
+// the model input, so that a face filling the whole photo stays in that range.
+const MAX_PHOTO_SIDE: u32 = 320;
+const ALIGNED_W: usize = 112;
+const ALIGNED_H: usize = 112;
+// The face mesh model wants the face upright in the middle of its input, with margin around it
+const HEAD_POSE_INPUT: usize = 256;
+const HEAD_POSE_CROP_SCALE: f32 = 1.5;
 
-// ArcFace reference 5 points
+// Where the 5 landmarks sit in the aligned crop. SFace was trained on crops aligned this way.
 const REF_5PTS: [[f32; 2]; 5] = [
     [38.2946, 51.6963],
     [73.5318, 51.5014],
@@ -50,10 +60,12 @@ pub struct DetectionResult {
     pub landmarks: [[f32; 2]; 5],
     pub bbox: [f32; 4],
     pub score: f32,
+    #[serde(skip)]
+    pub head_angles: Option<HeadAngles>,
 }
 
 #[cfg(target_os = "ios")]
-fn make_session(model: &str) -> ort::Result<Session> {
+fn detection_session(model: &str) -> Result<Session> {
     let ep = CoreMLExecutionProvider::default()
         .with_compute_units(CoreMLComputeUnits::CPUAndNeuralEngine) // try ALL vs CPUAndNE vs CPUOnly
         .with_profile_compute_plan(true) // log per-op HW
@@ -61,14 +73,19 @@ fn make_session(model: &str) -> ort::Result<Session> {
         .with_subgraphs(false) // usually avoid unless your model needs it
         .build();
 
-    Session::builder()?
+    let session = Session::builder()?
         .with_execution_providers([ep])?
         // .with_optimization_level(GraphOptimizationLevel::Level3)? // enable fusions
-        .commit_from_file(model)
+        .commit_from_file(model)?;
+    Ok(session)
 }
 
 #[cfg(not(target_os = "ios"))]
-fn make_session(model: &str) -> Result<Session> {
+fn detection_session(model: &str) -> Result<Session> {
+    cpu_session(model)
+}
+
+fn cpu_session(model: &str) -> Result<Session> {
     let session = Session::builder()?
         .commit_from_file(model)
         .with_context(|| format!("loading model at {}", model))?;
@@ -86,16 +103,29 @@ pub fn init_sessions(detector_path: &str, recognition_path: &str) -> Result<()> 
     if (*det_ptr).is_some() {
       return Err(anyhow::anyhow!("sessions already initialized - call cleanup_sessions first"));
     }
-    let det = make_session(detector_path)
-      .with_context(|| format!("loading SCRFD detector at {}", detector_path))?;
-    let rec = make_session(recognition_path)
-      .with_context(|| format!("loading ArcFace recognition at {}", recognition_path))?;
+    let det = detection_session(detector_path)
+      .with_context(|| format!("loading detector at {}", detector_path))?;
+    // Core ML cannot run the 8-bit layers of the recognition model. It would cut the model into
+    // about 30 pieces and run slower than the CPU alone.
+    let rec = cpu_session(recognition_path)
+      .with_context(|| format!("loading recognition model at {}", recognition_path))?;
 
     *det_ptr = Some(det);
     *rec_ptr = Some(rec);
 
     Ok(())
   }
+}
+
+/// Loads the face mesh model that gives the head angles. Only Android uses it: iOS reads the
+/// angles from Apple Vision.
+#[cfg(target_os = "android")]
+pub fn init_head_pose_session(model_path: &str) -> Result<()> {
+  let session = cpu_session(model_path)?;
+  unsafe {
+    *std::ptr::addr_of_mut!(HEAD_POSE_SESSION) = Some(session);
+  }
+  Ok(())
 }
 
 /// Cleanup both sessions and free memory.
@@ -107,12 +137,13 @@ pub fn cleanup_sessions() {
 
     *det_ptr = None;
     *rec_ptr = None;
+    *std::ptr::addr_of_mut!(HEAD_POSE_SESSION) = None;
   }
 }
 
-/// Runs ArcFace on a preprocessed 112x112 RGB tensor and returns the raw embedding row.
+/// Runs the recognition model on a preprocessed 112x112 RGB tensor and returns the raw embedding row.
 /// TODO: Remove timings
-pub fn embed_arcface(sess: &mut Session, x: &Array4<f32>) -> Result<(Vec<f32>, Vec<Timing>)> {
+pub fn embed_face(sess: &mut Session, x: &Array4<f32>) -> Result<(Vec<f32>, Vec<Timing>)> {
     let mut timings = Vec::new();
     let start = std::time::Instant::now();
 
@@ -126,18 +157,18 @@ pub fn embed_arcface(sess: &mut Session, x: &Array4<f32>) -> Result<(Vec<f32>, V
 
     let end = std::time::Instant::now();
     let duration = end.duration_since(start);
-    timings.push(Timing { name: "embed_arcface".to_string(), duration_ms: duration.as_secs_f32() * 1000.0 });
+    timings.push(Timing { name: "embed_face".to_string(), duration_ms: duration.as_secs_f32() * 1000.0 });
 
     Ok((row.into_raw_vec_and_offset().0, timings))
 }
 
-/// SCRFD face detection only
+/// Face detection only
 pub fn analyze_detection(
     img: DynamicImage,
 ) -> Result<(DetectionResult, Vec<Timing>)> {
     let mut timings = Vec::new();
 
-    // Get global SCRFD session
+    // Get global detection session
     let start_session = std::time::Instant::now();
     let det_sess = unsafe {
         let det_ptr = std::ptr::addr_of_mut!(DETECTION_SESSION);
@@ -147,73 +178,71 @@ pub fn analyze_detection(
     let duration_ms = start_session.elapsed().as_secs_f32() * 1000.0;
     timings.push(Timing { name: "fetch detection session".to_string(), duration_ms });
 
-    // Letterbox to 640x640 RGB (done once, reused for all runs)
     let start_letterbox = std::time::Instant::now();
 
-    let (tensor, scale, pad_x, pad_y) = letterbox_to_rgb_tensor(&img, IN_W as u32, IN_H as u32)?;
+    let (tensor, scale, pad_x, pad_y) =
+        letterbox_to_bgr_tensor(&img, IN_W as u32, IN_H as u32, MAX_PHOTO_SIDE)?;
     let duration_ms = start_letterbox.elapsed().as_secs_f32() * 1000.0;
-    timings.push(Timing { name: "letterbox_to_rgb_tensor".to_string(), duration_ms });
+    timings.push(Timing { name: "letterbox_to_bgr_tensor".to_string(), duration_ms });
 
     let start_inference = std::time::Instant::now();
-    // SCRFD inference
+    // Detector inference
     let t = Tensor::from_array(tensor.into_dyn())?;
     let outs = det_sess.run(ort::inputs![t])?;
     let duration_ms = start_inference.elapsed().as_secs_f32() * 1000.0;
-    timings.push(Timing { name: "SCRFD inference".to_string(), duration_ms });
+    timings.push(Timing { name: "detector inference".to_string(), duration_ms });
 
     let start_decode = std::time::Instant::now();
-    // SCRFD decode (same as analyze())
+    // YuNet scores every cell of three grids, one grid per stride. Box centers and landmarks
+    // are offsets from the cell, in units of the stride.
     let mut cands = Vec::new();
-    for (si, &stride) in [8usize, 16, 32].iter().enumerate() {
-        let cls_view = outs[0 + si].try_extract_array::<f32>()?;
-        let bbox_view = outs[3 + si].try_extract_array::<f32>()?;
-        let kps_view = outs[6 + si].try_extract_array::<f32>()?;
+    for stride in [8usize, 16, 32] {
+        let cls = outs[format!("cls_{stride}").as_str()].try_extract_array::<f32>()?;
+        let obj = outs[format!("obj_{stride}").as_str()].try_extract_array::<f32>()?;
+        let bbox = outs[format!("bbox_{stride}").as_str()].try_extract_array::<f32>()?;
+        let kps = outs[format!("kps_{stride}").as_str()].try_extract_array::<f32>()?;
 
-        let cls2 = cls_view.into_dimensionality::<Ix2>()?;
-        let bbox2 = bbox_view.into_dimensionality::<Ix2>()?;
-        let kps2 = kps_view.into_dimensionality::<Ix2>()?;
+        let cls = cls.into_dimensionality::<Ix3>()?;
+        let obj = obj.into_dimensionality::<Ix3>()?;
+        let bbox = bbox.into_dimensionality::<Ix3>()?;
+        let kps = kps.into_dimensionality::<Ix3>()?;
 
-        let n = cls2.shape()[0];
-        let ws = IN_W / stride;
-        let hs = IN_H / stride;
-        let grid = ws * hs;
-        assert!(
-            n % grid == 0,
-            "SCRFD: N {} not divisible by grid {} for stride {}",
-            n,
-            grid,
+        let cols = IN_W / stride;
+        let rows = IN_H / stride;
+        anyhow::ensure!(
+            cls.shape()[1] == cols * rows,
+            "detector output has {} cells, expected {} for stride {}",
+            cls.shape()[1],
+            cols * rows,
             stride
         );
-        let anchors_per_loc = n / grid;
+        let stride = stride as f32;
 
-        for p in 0..n {
-            let s = cls2[[p, 0]];
+        for p in 0..cols * rows {
+            let s = (cls[[0, p, 0]].clamp(0.0, 1.0) * obj[[0, p, 0]].clamp(0.0, 1.0)).sqrt();
             if s < FACE_DETECTION_THRESHOLD {
                 continue;
             }
 
-            let q = p / anchors_per_loc;
-            let i = q / ws;
-            let j = q % ws;
+            let col = (p % cols) as f32;
+            let row = (p / cols) as f32;
 
-            let cx = (j as f32) * stride as f32;
-            let cy = (i as f32) * stride as f32;
+            let cx = (col + bbox[[0, p, 0]]) * stride;
+            let cy = (row + bbox[[0, p, 1]]) * stride;
+            let w = bbox[[0, p, 2]].exp() * stride;
+            let h = bbox[[0, p, 3]].exp() * stride;
 
-            let dl = bbox2[[p, 0]].max(0.0) * stride as f32;
-            let dt = bbox2[[p, 1]].max(0.0) * stride as f32;
-            let dr = bbox2[[p, 2]].max(0.0) * stride as f32;
-            let db = bbox2[[p, 3]].max(0.0) * stride as f32;
-
-            let x1 = cx - dl;
-            let y1 = cy - dt;
-            let x2 = cx + dr;
-            let y2 = cy + db;
+            let x1 = cx - w / 2.0;
+            let y1 = cy - h / 2.0;
+            let x2 = cx + w / 2.0;
+            let y2 = cy + h / 2.0;
 
             let mut pts = [[0f32; 2]; 5];
             for k in 0..5 {
-                let dx = kps2[[p, 2 * k]] * stride as f32;
-                let dy = kps2[[p, 2 * k + 1]] * stride as f32;
-                pts[k] = [cx + dx, cy + dy];
+                pts[k] = [
+                    (col + kps[[0, p, 2 * k]]) * stride,
+                    (row + kps[[0, p, 2 * k + 1]]) * stride,
+                ];
             }
 
             let (x1i, y1i, x2i, y2i, ptsi) =
@@ -229,7 +258,7 @@ pub fn analyze_detection(
         }
     }
     let duration_ms = start_decode.elapsed().as_secs_f32() * 1000.0;
-    timings.push(Timing { name: "SCRFD decode".to_string(), duration_ms });
+    timings.push(Timing { name: "detector decode".to_string(), duration_ms });
 
     // NMS, pick biggest
     let keep = nms(&mut cands, FACE_NMS_THRESHOLD);
@@ -242,17 +271,76 @@ pub fn analyze_detection(
         })
         .context("no_face_found")?;
 
+    // A head pose failure must not hide the face: regular mode needs no angles, and strict mode
+    // falls back to the estimate from the 5 landmarks
+    let head_angles = head_angles(&img, &face, &mut timings).unwrap_or(None);
+
     Ok((
         DetectionResult {
             landmarks: face.kps,
             bbox: [face.x1, face.y1, face.x2, face.y2],
             score: face.score,
+            head_angles,
         },
         timings,
     ))
 }
 
-/// ArcFace embedding only
+/// Head angles from the face mesh model, when it is loaded
+fn head_angles(img: &DynamicImage, face: &Cand, timings: &mut Vec<Timing>) -> Result<Option<HeadAngles>> {
+    let session = unsafe { (*std::ptr::addr_of_mut!(HEAD_POSE_SESSION)).as_mut() };
+    let Some(session) = session else { return Ok(None) };
+
+    let start = std::time::Instant::now();
+    let input = Tensor::from_array(head_pose_input(img, face).into_dyn())?;
+    let outs = session.run(ort::inputs![input])?;
+    let face_presence = outs["face_presence"].try_extract_array::<f32>()?;
+    if !face_presence.first().is_some_and(|&logit| logit >= 0.0) {
+        return Ok(None);
+    }
+    let mesh: Vec<[f32; 3]> = outs["landmarks"]
+        .try_extract_array::<f32>()?
+        .iter()
+        .copied()
+        .collect::<Vec<f32>>()
+        .chunks_exact(3)
+        .map(|p| [p[0], p[1], p[2]])
+        .collect();
+    timings.push(Timing { name: "head pose".to_string(), duration_ms: start.elapsed().as_secs_f32() * 1000.0 });
+
+    Ok(Some(pose::angles_from_mesh(&mesh)))
+}
+
+/// The face cut out of the photo, turned upright by the eye line and scaled to the model input
+fn head_pose_input(img: &DynamicImage, face: &Cand) -> Array4<f32> {
+    let [left_eye, right_eye] = [face.kps[0], face.kps[1]];
+    let (sin, cos) = (right_eye[1] - left_eye[1]).atan2(right_eye[0] - left_eye[0]).sin_cos();
+    let center_x = (face.x1 + face.x2) / 2.0;
+    let center_y = (face.y1 + face.y2) / 2.0;
+    let crop_side = (face.x2 - face.x1).max(face.y2 - face.y1) * HEAD_POSE_CROP_SCALE;
+    let step = crop_side / HEAD_POSE_INPUT as f32;
+    let half = HEAD_POSE_INPUT as f32 / 2.0;
+
+    let rgb = img.to_rgb8();
+    let (width, height) = (rgb.width() as usize, rgb.height() as usize);
+    let raw = rgb.into_raw();
+
+    let mut input = Array4::zeros((1, HEAD_POSE_INPUT, HEAD_POSE_INPUT, 3));
+    for v in 0..HEAD_POSE_INPUT {
+        for u in 0..HEAD_POSE_INPUT {
+            let dx = (u as f32 - half) * step;
+            let dy = (v as f32 - half) * step;
+            let x = center_x + dx * cos - dy * sin;
+            let y = center_y + dx * sin + dy * cos;
+            for ch in 0..3 {
+                input[[0, v, u, ch]] = sample_rgb(&raw, width, height, x, y, ch) / 255.0;
+            }
+        }
+    }
+    input
+}
+
+/// Face embedding only
 pub fn analyze_embedding(
     img: DynamicImage,
     landmarks: [[f32; 2]; 5],
@@ -260,7 +348,7 @@ pub fn analyze_embedding(
     let mut timings = Vec::new();
 
     let start_session = std::time::Instant::now();
-    // Get global ArcFace session
+    // Get global recognition session
     let rec_sess = unsafe {
         let rec_ptr = std::ptr::addr_of_mut!(RECOGNITION_SESSION);
         (*rec_ptr).as_mut()
@@ -272,9 +360,9 @@ pub fn analyze_embedding(
     // Align to 112x112 using provided landmarks
     let aligned = align_to_112(&img, &landmarks)?;
 
-    // Preprocess → ArcFace → embedding
-    let x = preprocess_arcface(&aligned);
-    let (embedding, mut inference_timings) = embed_arcface(rec_sess, &x)?;
+    // Preprocess → recognition model → embedding
+    let x = preprocess_recognition(&aligned);
+    let (embedding, mut inference_timings) = embed_face(rec_sess, &x)?;
 
     // Add inference timings
     timings.append(&mut inference_timings);
@@ -282,21 +370,21 @@ pub fn analyze_embedding(
     Ok((embedding, timings))
 }
 
-fn letterbox_to_rgb_tensor(
+fn letterbox_to_bgr_tensor(
     img: &DynamicImage,
     out_w: u32,
     out_h: u32,
+    max_side: u32,
 ) -> Result<(Array4<f32>, f32, u32, u32)> {
-    // Match InsightFace SCRFD.detect() letterboxing exactly: top-left placement
+    // The image goes in the top-left corner and the rest stays black, as OpenCV pads for YuNet
     let (w, h) = img.dimensions();
     let im_ratio = h as f32 / w as f32;
-    let model_ratio = out_h as f32 / out_w as f32;
-    let (new_w, new_h) = if im_ratio > model_ratio {
-        let nh = out_h; // height fits
+    let (new_w, new_h) = if im_ratio > 1.0 {
+        let nh = max_side; // height fits
         let nw = ((nh as f32) / im_ratio).floor() as u32;
         (nw, nh)
     } else {
-        let nw = out_w; // width fits
+        let nw = max_side; // width fits
         let nh = ((nw as f32) * im_ratio).floor() as u32;
         (nw, nh)
     };
@@ -310,58 +398,15 @@ fn letterbox_to_rgb_tensor(
     let mut canvas = ImageBuffer::<Rgb<u8>, Vec<u8>>::from_pixel(out_w, out_h, Rgb([0, 0, 0]));
     image::imageops::replace(&mut canvas, &resized, 0, 0);
 
-    // Convert to tensor: RGB channels, normalized with (x-127.5)/128.0
-    // This matches cv2.dnn.blobFromImage(img, scale=1/128, mean=127.5, swapRB=True)
-    // Optimized approach: process raw pixel data directly instead of pixel-by-pixel access
-    let canvas_raw = canvas.into_raw();
-    let total_pixels = (out_w * out_h) as usize;
-
-    // Pre-allocate tensor with shape [1, 3, height, width] (NCHW format)
+    // YuNet takes BGR pixels in the 0..255 range, in NCHW layout
     let mut x = Array::zeros((1, 3, out_h as usize, out_w as usize));
-
-    // Get direct access to tensor data for efficient channel-wise filling
-    let x_data = x.as_slice_mut().unwrap();
-    let channel_size = total_pixels;
-
-    // Split tensor data into separate R, G, B channel slices for direct indexing
-    let (r_slice, rest) = x_data.split_at_mut(channel_size);
-    let (g_slice, b_slice) = rest.split_at_mut(channel_size);
-
-    // Process pixels in chunks to improve cache locality and reduce overhead
-    const CHUNK_SIZE: usize = 1024; // Process 1024 pixels at a time
-    let chunks = canvas_raw.chunks_exact(3 * CHUNK_SIZE); // Each pixel = 3 bytes (RGB)
-    let remainder = chunks.remainder();
-
-    let mut pixel_idx = 0;
-
-    // Process full chunks (most pixels)
-    for chunk in chunks {
-        for i in (0..chunk.len()).step_by(3) {
-            let r = chunk[i] as f32;
-            let g = chunk[i + 1] as f32;
-            let b = chunk[i + 2] as f32;
-
-            // Apply normalization: (pixel_value - 127.5) / 128.0
-            // This centers values around 0 and scales to approximately [-1, 1]
-            r_slice[pixel_idx] = (r - 127.5) / 128.0;
-            g_slice[pixel_idx] = (g - 127.5) / 128.0;
-            b_slice[pixel_idx] = (b - 127.5) / 128.0;
-
-            pixel_idx += 1;
-        }
-    }
-
-    // Process remaining pixels (if total pixels not divisible by CHUNK_SIZE)
-    for i in (0..remainder.len()).step_by(3) {
-        let r = remainder[i] as f32;
-        let g = remainder[i + 1] as f32;
-        let b = remainder[i + 2] as f32;
-
-        r_slice[pixel_idx] = (r - 127.5) / 128.0;
-        g_slice[pixel_idx] = (g - 127.5) / 128.0;
-        b_slice[pixel_idx] = (b - 127.5) / 128.0;
-
-        pixel_idx += 1;
+    let channel_size = (out_w * out_h) as usize;
+    let (b_slice, rest) = x.as_slice_mut().unwrap().split_at_mut(channel_size);
+    let (g_slice, r_slice) = rest.split_at_mut(channel_size);
+    for (i, rgb) in canvas.as_raw().chunks_exact(3).enumerate() {
+        r_slice[i] = rgb[0] as f32;
+        g_slice[i] = rgb[1] as f32;
+        b_slice[i] = rgb[2] as f32;
     }
 
     // pad_x, pad_y are zero due to top-left placement
@@ -494,180 +539,53 @@ fn align_to_112(img: &DynamicImage, kps: &[[f32; 2]; 5]) -> Result<Vec<u8>> {
 
     let rgb = img.to_rgb8();
     let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
-    let mut out = vec![0u8; ARC_W * ARC_H * 3];
+    let mut out = vec![0u8; ALIGNED_W * ALIGNED_H * 3];
 
     let raw = rgb.into_raw();
 
-    let sample = |x: isize, y: isize, ch: usize| -> u8 {
-        if x < 0 || y < 0 || x >= sw as isize || y >= sh as isize {
-            return 0;
-        }
-        let o = (y as usize * sw + x as usize) * 3 + ch;
-        raw[o]
-    };
-
-    for y in 0..ARC_H {
-        for x in 0..ARC_W {
+    for y in 0..ALIGNED_H {
+        for x in 0..ALIGNED_W {
             let sx = inv_a * (x as f32) + inv_b * (y as f32) + inv_c;
             let sy = inv_d * (x as f32) + inv_e * (y as f32) + inv_f;
-            let x0 = sx.floor() as isize;
-            let y0 = sy.floor() as isize;
-            let dx = sx - x0 as f32;
-            let dy = sy - y0 as f32;
-
             for ch in 0..3 {
-                let p00 = sample(x0, y0, ch) as f32;
-                let p01 = sample(x0 + 1, y0, ch) as f32;
-                let p10 = sample(x0, y0 + 1, ch) as f32;
-                let p11 = sample(x0 + 1, y0 + 1, ch) as f32;
-
-                let top = p00 * (1.0 - dx) + p01 * dx;
-                let bot = p10 * (1.0 - dx) + p11 * dx;
-                let v = top * (1.0 - dy) + bot * dy;
-
-                let o = (y * ARC_W + x) * 3 + ch;
-                out[o] = v.clamp(0.0, 255.0) as u8;
+                let o = (y * ALIGNED_W + x) * 3 + ch;
+                out[o] = sample_rgb(&raw, sw, sh, sx, sy, ch).clamp(0.0, 255.0) as u8;
             }
         }
     }
     Ok(out)
 }
 
-// ===== ArcFace embedding =====
+/// One color channel of an RGB image at a point between pixels. Outside the image is black.
+fn sample_rgb(raw: &[u8], width: usize, height: usize, x: f32, y: f32, ch: usize) -> f32 {
+    let pixel = |px: isize, py: isize| -> f32 {
+        if px < 0 || py < 0 || px >= width as isize || py >= height as isize {
+            return 0.0;
+        }
+        raw[(py as usize * width + px as usize) * 3 + ch] as f32
+    };
+    let (x0, y0) = (x.floor() as isize, y.floor() as isize);
+    let (dx, dy) = (x - x0 as f32, y - y0 as f32);
+    let top = pixel(x0, y0) * (1.0 - dx) + pixel(x0 + 1, y0) * dx;
+    let bottom = pixel(x0, y0 + 1) * (1.0 - dx) + pixel(x0 + 1, y0 + 1) * dx;
+    top * (1.0 - dy) + bottom * dy
+}
 
-fn preprocess_arcface(aligned_rgb: &[u8]) -> Array4<f32> {
-    let mut x = Array::zeros((1, 3, ARC_H, ARC_W));
-    for y in 0..ARC_H {
-        for xpix in 0..ARC_W {
-            let i = (y * ARC_W + xpix) * 3;
+// ===== Face embedding =====
+
+fn preprocess_recognition(aligned_rgb: &[u8]) -> Array4<f32> {
+    let mut x = Array::zeros((1, 3, ALIGNED_H, ALIGNED_W));
+    for y in 0..ALIGNED_H {
+        for xpix in 0..ALIGNED_W {
+            let i = (y * ALIGNED_W + xpix) * 3;
             let r = aligned_rgb[i] as f32;
             let g = aligned_rgb[i + 1] as f32;
             let b = aligned_rgb[i + 2] as f32;
-            // ArcFaceONNX uses blobFromImages(..., swapRB=True, mean=127.5, std=127.5)
-            // i.e. feed RGB channels, (x-127.5)/127.5
-            x[[0, 0, y, xpix]] = (r - 127.5) / 127.5; // R
-            x[[0, 1, y, xpix]] = (g - 127.5) / 127.5; // G
-            x[[0, 2, y, xpix]] = (b - 127.5) / 127.5; // B
+            // SFace takes RGB pixels in the 0..255 range. The model scales them itself.
+            x[[0, 0, y, xpix]] = r;
+            x[[0, 1, y, xpix]] = g;
+            x[[0, 2, y, xpix]] = b;
         }
     }
     x
 }
-
-// fn sigmoid(x: f32) -> f32 {
-//     1.0 / (1.0 + (-x).exp())
-// }
-
-// pub fn l2_norm(mut v: Vec<f32>) -> Vec<f32> {
-//     let n = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-10);
-//     for x in &mut v {
-//         *x /= n;
-//     }
-//     v
-// }
-
-// pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
-//     a.iter().zip(b).map(|(x, y)| x * y).sum()
-// }
-
-// fn save_kps_txt(src_path: &str, landmarks: &[[f32; 2]; 5]) -> Result<()> {
-//     let target_dir = std::path::Path::new("input/aligned");
-//     std::fs::create_dir_all(target_dir)?;
-//     let stem = std::path::Path::new(src_path)
-//         .file_stem()
-//         .and_then(|s| s.to_str())
-//         .unwrap_or("aligned");
-//     let out_path = target_dir.join(format!("{}_kps.txt", stem));
-//     let mut s = String::new();
-//     for i in 0..5 {
-//         s.push_str(&format!("{:.6},{:.6}\n", landmarks[i][0], landmarks[i][1]));
-//     }
-//     std::fs::write(&out_path, s)?;
-//     println!("Saved landmarks: {}", out_path.display());
-//     Ok(())
-// }
-
-// fn save_aligned_plain(aligned_rgb: &[u8], src_path: &str) -> Result<()> {
-//     let target_dir = std::path::Path::new("input/aligned");
-//     std::fs::create_dir_all(target_dir)?;
-
-//     let stem = std::path::Path::new(src_path)
-//         .file_stem()
-//         .and_then(|s| s.to_str())
-//         .unwrap_or("aligned");
-//     let out_path = target_dir.join(format!("{}_aligned_plain.png", stem));
-
-//     let img_buf =
-//         ImageBuffer::<Rgb<u8>, Vec<u8>>::from_raw(ARC_W as u32, ARC_H as u32, aligned_rgb.to_vec())
-//             // Failed to create 112x112 RGB buffer for saving plain aligned crop
-//             .context("failed_to_create_112x112_rgb_buffer")?;
-
-//     img_buf.save(&out_path)?;
-//     println!("Saved aligned crop (plain): {}", out_path.display());
-//     Ok(())
-// }
-
-// fn save_aligned_crop(aligned_rgb: &[u8], src_path: &str, landmarks: &[[f32; 2]; 5]) -> Result<()> {
-//     // Ensure target directory exists
-//     let target_dir = std::path::Path::new("input/aligned");
-//     std::fs::create_dir_all(target_dir)?;
-
-//     let stem = std::path::Path::new(src_path)
-//         .file_stem()
-//         .and_then(|s| s.to_str())
-//         .unwrap_or("aligned");
-//     let out_path = target_dir.join(format!("{}_aligned.png", stem));
-
-//     // Create a mutable copy of the aligned image to draw landmarks on
-//     let mut img_with_landmarks = aligned_rgb.to_vec();
-
-//     // Transform landmarks from original coordinates to aligned 112x112 coordinates
-//     // Compute the transformation matrix to see where the detected landmarks map to
-//     let transform = umeyama_similarity(landmarks, &REF_5PTS);
-
-//     let landmark_colors = [
-//         [255, 0, 0],   // Left eye - Red
-//         [0, 255, 0],   // Right eye - Green
-//         [0, 0, 255],   // Nose - Blue
-//         [255, 255, 0], // Left mouth - Yellow
-//         [255, 0, 255], // Right mouth - Magenta
-//     ];
-
-//     // Apply transformation to each detected landmark to get its position in aligned space
-//     for (i, &[src_x, src_y]) in landmarks.iter().enumerate() {
-//         let transformed_x =
-//             transform[(0, 0)] * src_x + transform[(0, 1)] * src_y + transform[(0, 2)];
-//         let transformed_y =
-//             transform[(1, 0)] * src_x + transform[(1, 1)] * src_y + transform[(1, 2)];
-
-//         let cx = transformed_x.round() as i32;
-//         let cy = transformed_y.round() as i32;
-//         let color = landmark_colors[i];
-
-//         // Draw a small circle (3x3 pixels) around each landmark
-//         for dy in -1..=1 {
-//             for dx in -1..=1 {
-//                 let px = cx + dx;
-//                 let py = cy + dy;
-
-//                 // Check bounds
-//                 if px >= 0 && py >= 0 && px < ARC_W as i32 && py < ARC_H as i32 {
-//                     let idx = ((py as usize) * ARC_W + (px as usize)) * 3;
-//                     if idx + 2 < img_with_landmarks.len() {
-//                         img_with_landmarks[idx] = color[0]; // R
-//                         img_with_landmarks[idx + 1] = color[1]; // G
-//                         img_with_landmarks[idx + 2] = color[2]; // B
-//                     }
-//                 }
-//             }
-//         }
-//     }
-
-//     let img_buf =
-//         ImageBuffer::<Rgb<u8>, Vec<u8>>::from_raw(ARC_W as u32, ARC_H as u32, img_with_landmarks)
-//             // Failed to create 112x112 RGB buffer for saving plain aligned crop
-//             .context("failed_to_create_112x112_rgb_buffer")?;
-
-//     img_buf.save(&out_path)?;
-//     println!("Saved aligned crop with landmarks: {}", out_path.display());
-//     Ok(())
-// }
