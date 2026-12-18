@@ -55,3 +55,42 @@ describe("getSanctionsTree", () => {
     expect(new Set(fetchedUrls)).toEqual(new Set([url]))
   })
 })
+
+describe("getAttestationRevocationLeaves", () => {
+  const root = `0x${"0d".repeat(32)}`
+  const leaves = [`0x${"01".repeat(32)}`, `0x${"02".repeat(32)}`]
+  const withFetch = async <T>(body: unknown, run: (urls: string[]) => Promise<T>) => {
+    const urls: string[] = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      urls.push(input.toString())
+      return Response.json(body)
+    }) as typeof globalThis.fetch
+    try {
+      return await run(urls)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  }
+
+  test.each([
+    ["ethereum", `https://attestations.zkpassport.id/mainnet/${root}.leaves.json`],
+    ["ethereum_sepolia", `https://attestations.zkpassport.id/testnet/${root}.leaves.json`],
+  ] as const)("downloads %s's leaves from the CDN of its network type", async (chain, url) => {
+    await withFetch(leaves, async (urls) => {
+      expect(await createRegistryClient(chain).getAttestationRevocationLeaves(root)).toEqual({
+        root,
+        leaves,
+      })
+      expect(urls).toEqual([url])
+    })
+  })
+
+  test("refuses a file that is not a list of leaves", async () => {
+    await withFetch({ leaves }, async () => {
+      await expect(
+        createRegistryClient("ethereum").getAttestationRevocationLeaves(root),
+      ).rejects.toThrow("Invalid attestation revocation leaves returned")
+    })
+  })
+})

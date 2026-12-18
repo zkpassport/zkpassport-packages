@@ -96,7 +96,7 @@ export type VerificationResult = {
   /**
    * The scheme the proofs were made under. Its tier (`getTierForVerificationMethod`) says what
    * they rest on. Tier 1: the ID's chip, signed by its issuing country. Tier 2: the printed data
-   * page read by camera and attested by the device (App Attest or Play Integrity) together with
+   * page read by camera and attested by the device (App Attest or Android key attestation) together with
    * a strict face match. A Tier 2 unique identifier is derived from the printed MRZ, not from a
    * signature, so it is not proof against fabricated documents.
    */
