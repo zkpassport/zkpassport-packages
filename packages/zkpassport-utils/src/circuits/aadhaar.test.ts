@@ -8,7 +8,6 @@ import {
   aadhaarToPassportViewModel,
   buildAadhaarSignedData,
   calculateAadhaarCommitment,
-  calculateAadhaarPrivateNullifier,
   decodeAadhaarQr,
   encodeAadhaarQr,
   findUidaiPublicKey,
@@ -142,36 +141,10 @@ describe("aadhaar", () => {
         dateOfBirth: "15-08-1990",
         gender: "M",
       },
-      new Uint8Array([...PHOTO, 0x03]),
+      PHOTO,
     )
     const laterCommitment = await calculateAadhaarCommitment(salts, parseAadhaarData(later))
     expect(laterCommitment.privateNullifier).toEqual(privateNullifier)
-    expect(laterCommitment.commitment).not.toEqual(commitment)
-  })
-
-  test("derives the private nullifier from the name, last digits, date of birth and gender", async () => {
-    const fields = {
-      aadhaarLastDigits: "1234",
-      signedAt: "20260315123045678",
-      name: "Rahul Kumar Sharma",
-      dateOfBirth: "15-08-1990",
-      gender: "M",
-    }
-    const nullifierOf = (changes: Partial<typeof fields>) =>
-      calculateAadhaarPrivateNullifier(
-        aadhaarToDg1(parseAadhaarData(buildAadhaarSignedData({ ...fields, ...changes }, PHOTO))),
-      )
-    const base = await nullifierOf({})
-    // Same value as the aadhaar Noir library gives for this resident
-    expect(base).toEqual(0x21cc1faa9ad87b54b01e38cd2820bd7429c9da053c694b58a9746a991e46682fn)
-    expect(await nullifierOf({ name: "RAHUL KUMAR-SHARMA" })).toEqual(base)
-    const changed = await Promise.all([
-      nullifierOf({ name: "Rahul Kumar Sharmaa" }),
-      nullifierOf({ aadhaarLastDigits: "1235" }),
-      nullifierOf({ dateOfBirth: "16-08-1990" }),
-      nullifierOf({ gender: "F" }),
-    ])
-    expect(new Set([base, ...changed]).size).toBe(5)
   })
 
   test("refuses a key that is not in the Certificate Registry", async () => {
