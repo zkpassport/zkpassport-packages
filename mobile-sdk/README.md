@@ -106,7 +106,7 @@ A plain Node ES module cannot `import` this package yet
 
 **iOS** (iOS 16.4 or newer)
 - Entitlements: NFC tag reading (`com.apple.developer.nfc.readersession.formats` with `TAG`), and App Attest
-  (`com.apple.developer.devicecheck.appattest-environment`) for the face match.
+  (`com.apple.developer.devicecheck.appattest-environment` set to `production`, also in Xcode builds) for the face match.
 - Info.plist: `NFCReaderUsageDescription`, `NSCameraUsageDescription`, and the chip applications in
   `com.apple.developer.nfc.readersession.iso7816.select-identifiers` (the list is in `react-native/app.plugin.js`).
 
