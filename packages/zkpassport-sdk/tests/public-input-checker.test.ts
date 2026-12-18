@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import { PublicInputChecker } from "../src/public-input-checker"
+import { PublicInputChecker, getAppIdHash } from "../src/public-input-checker"
 import type {
   Query,
   QueryResult,
@@ -1910,6 +1910,23 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       expect(queryResultErrors.facematch?.eq?.message).toContain("app id")
     })
 
+    test("accepts a client app's face match only when the service allows the app", async () => {
+      const clientAppIdHash = await getAppIdHash("ABCDE12345.com.example.app")
+      const check = (allowedAppIdHashes?: string[]) =>
+        PublicInputChecker.checkFacematchPublicInputs(
+          originalQuery,
+          { facematch: { mode: "regular", passed: true } },
+          makeFacematchInputs({ appIdHash: clientAppIdHash }),
+          false,
+          undefined,
+          undefined,
+          true,
+          allowedAppIdHashes,
+        )
+      expect((await check()).isCorrect).toBe(false)
+      expect((await check([clientAppIdHash])).isCorrect).toBe(true)
+    })
+
     test("fails when committed mode does not match queryResult mode", async () => {
       const queryResult: QueryResult = {
         facematch: { mode: "regular", passed: true },
@@ -1932,6 +1949,15 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       expect(isCorrect).toBe(false)
       expect(queryResultErrors.facematch?.eq?.message).toContain("root key")
     })
+  })
+})
+
+describe("getAppIdHash", () => {
+  test("gives the hash the face match circuits commit for an app id", async () => {
+    expect(await getAppIdHash("YL5MS3Z639.app.zkpassport.zkpassport")).toBe(
+      ZKPASSPORT_IOS_APP_ID_HASH,
+    )
+    expect(await getAppIdHash("app.zkpassport.zkpassport")).toBe(ZKPASSPORT_ANDROID_APP_ID_HASH)
   })
 })
 

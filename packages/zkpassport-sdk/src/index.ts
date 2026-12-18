@@ -946,6 +946,9 @@ export class ZKPassport {
    * @param config Verification settings such as the RPC URL, see {@link VerificationConfig}.
    * @param allowedVerificationMethods The credentials your service accepts, see {@link AllowedVerificationMethod}.
    * Defaults to signed credentials only (tier 1).
+   * @param allowedAppIds Your own apps that use the ZKPassport mobile SDK, whose face matches your
+   * service accepts: on iOS `<Team ID>.<bundle id>`, on Android the package name. Face matches
+   * from the ZKPassport apps are always accepted.
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
@@ -962,6 +965,7 @@ export class ZKPassport {
     verifierMode = "auto",
     config,
     allowedVerificationMethods,
+    allowedAppIds,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -975,6 +979,7 @@ export class ZKPassport {
     verifierMode?: VerifierMode
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAppIds?: string[]
   }): Promise<VerificationResult> {
     if (!originalQuery || !queryResult) {
       throw new Error("verify() requires `originalQuery` and `queryResult`")
@@ -1000,6 +1005,7 @@ export class ZKPassport {
       devMode,
       oprfKeyId,
       allowedVerificationMethods,
+      allowedAppIds,
     }
     const localParams = { ...params, writingDirectory, config }
     const apiParams = { ...params, domain: this.domain }
@@ -1044,6 +1050,7 @@ export class ZKPassport {
     oprfKeyId,
     config,
     allowedVerificationMethods,
+    allowedAppIds,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -1055,6 +1062,7 @@ export class ZKPassport {
     oprfKeyId?: string
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAppIds?: string[]
   }): Promise<VerificationResult> {
     const formattedResult: QueryResult = formatQueryResultDates(queryResult)
 
@@ -1104,6 +1112,7 @@ export class ZKPassport {
         devMode,
         registryClient,
         allowedVerificationMethods,
+        allowedAppIds,
       )
       verificationMethod = verificationMethodFromPublicInputs
       uniqueIdentifier = uniqueIdentifierFromPublicInputs
