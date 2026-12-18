@@ -1,4 +1,5 @@
 import {
+  AZTEC_ADDRESS_CAPSULE_SLOT,
   AZTEC_ATTESTED_ID_CAPSULE_SLOT,
   AZTEC_DISCLOSE_CAPSULE_SLOT,
   AZTEC_FACE_MATCH_CAPSULE_SLOT,
@@ -10,7 +11,9 @@ import {
   Binary,
   BindCommittedInputs,
   DiscloseCommittedInputs,
+  AddressCommittedInputs,
   FacematchCommittedInputs,
+  getAztecAddressCapsule,
   getAztecDiscloseCapsule,
   getAztecFacematchCapsule,
   getAztecProofCapsule,
@@ -32,10 +35,10 @@ export class AztecVerifier {
   /**
    * The capsules an Aztec contract reads for a circuits 0.23.x proof: for an `outer_count_N` proof,
    * or an Aadhaar's `outer_aadhaar_count_N` proof, with `verify_zkpassport_proof`, the proof
-   * capsule, then the disclose, sanctions and face match capsules of the committed inputs the proof
-   * carries; for an `outer_attested_id_count_N` proof of
+   * capsule, then the disclose, sanctions, face match and address capsules of the committed inputs
+   * the proof carries; for an `outer_attested_id_count_N` proof of
    * an ID read by camera, with `verify_device_attested_proof`, the proof capsule, the disclose and
-   * sanctions capsules, and the attested ID capsule of its device attestation. The outer circuit's
+   * sanctions capsules, the attested ID capsule of its device attestation, and the address capsule. The outer circuit's
    * vk comes from `registryClient`, checked against the circuit manifest of the proof's version and
    * against the proof's vk hash.
    */
@@ -127,6 +130,13 @@ export class AztecVerifier {
       capsules.push({
         slot: AZTEC_ATTESTED_ID_CAPSULE_SLOT,
         fields: getAztecFacematchCapsule(attestation),
+      })
+    }
+    const address = committedInputs.address as AddressCommittedInputs | undefined
+    if (address) {
+      capsules.push({
+        slot: AZTEC_ADDRESS_CAPSULE_SLOT,
+        fields: getAztecAddressCapsule(address),
       })
     }
 

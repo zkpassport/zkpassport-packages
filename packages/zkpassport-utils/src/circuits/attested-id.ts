@@ -1,4 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js"
+import { DG1_INPUT_LENGTH, padDg1 } from "./dg1"
+export { DG1_INPUT_LENGTH, padDg1 } from "./dg1"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "../utils"
 import { Binary } from "../binary"
@@ -28,9 +30,6 @@ export const isChiplessPassport = (passport: PassportViewModel) =>
 export function getPortraitHash(passport: PassportViewModel): Uint8Array {
   return sha256(Binary.fromBase64(passport.originalPhoto).toUInt8Array())
 }
-
-/** The circuits' DG1 input size; a TD3 DG1 is 93 bytes and gets zero-padded to it */
-export const DG1_INPUT_LENGTH = 95
 
 /** The DG2 hash type the attested digest is recorded as: SHA-256 */
 export const ATTESTED_DIGEST_HASH_TYPE = 3
@@ -101,6 +100,18 @@ export const ANDROID_REVOCATION_TREE_DEPTH = 20
 export const EMPTY_ATTESTATION_REVOCATION_ROOT =
   "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
 
+/**
+ * Hashes of the test roots, as an attestation proof commits to them (its root key leaf) and to
+ * the Play Integrity key, of the attestations `@zkpassport/utils/mock-attestations` makes. A
+ * verifier accepts them only in dev mode.
+ */
+export const TEST_APP_ATTEST_ROOT_KEY_HASH =
+  "0x29de9bfab8a3f7b72c8183bdb7558292361e51e04b2e238c59dbb4ebff07c99f"
+export const TEST_ANDROID_ROOT_KEY_HASH =
+  "0x2501de5d2c4c381690d896c23868cb254e4a28197c2241d495b189243540be62"
+export const TEST_PLAY_INTEGRITY_PUBKEY_HASH =
+  "0x1fd95de24564fdad59a2e46e0c03c04886ef310a94de7b7ef9a6e979aabe3ea1"
+
 export type CircuitRevocationProof = {
   left: { leaf: string; leaf_index: string; sibling_path: string[] }
   right: { leaf: string; leaf_index: string; sibling_path: string[] }
@@ -154,17 +165,6 @@ export async function getAttestationRevocationProofs(
 /** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
 export function getCertificateSerialNumber(serialBytes: Uint8Array): bigint {
   return serialBytes.reduce((acc, byte) => acc * 256n + BigInt(byte), 0n)
-}
-
-export function padDg1(dg1: Uint8Array): Uint8Array {
-  if (dg1.length > DG1_INPUT_LENGTH) {
-    throw new Error(
-      `DG1 is ${dg1.length} bytes, more than the ${DG1_INPUT_LENGTH} the circuits take`,
-    )
-  }
-  const padded = new Uint8Array(DG1_INPUT_LENGTH)
-  padded.set(dg1)
-  return padded
 }
 
 /**

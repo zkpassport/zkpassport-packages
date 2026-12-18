@@ -3,7 +3,7 @@ import type {
   BoundData,
   CountryCode,
   CountryName,
-  DisclosableIDCredential,
+  DisclosableCredential,
   FacematchMode,
   IDCredential,
   IDCredentialValue,
@@ -17,6 +17,21 @@ import type { OfflineQueryBuilderResult, QueryBuilder } from "./types"
 
 export function normalizeCountry(country: CountryName | CountryCode): CountryCode {
   return (countryCodeFromName(country) ?? country) as CountryCode
+}
+
+export function discloseCompare(
+  key: DisclosableCredential,
+  requestId: string,
+  requestIdToConfig: Record<string, Query>,
+) {
+  if (key === "address") {
+    requestIdToConfig[requestId].address = {
+      ...requestIdToConfig[requestId].address,
+      disclose: true,
+    }
+  } else {
+    requestIdToConfig[requestId][key] = { ...requestIdToConfig[requestId][key], disclose: true }
+  }
 }
 
 export function numericalCompare(
@@ -125,12 +140,9 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
       generalCompare("out", key, value, topic, config)
       return builder as unknown as QueryBuilder
     },
-    disclose: (key: DisclosableIDCredential) => {
+    disclose: (key: DisclosableCredential) => {
       assertNotPolicyLocked("disclose")
-      config[topic][key] = {
-        ...config[topic][key],
-        disclose: true,
-      }
+      discloseCompare(key, topic, config)
       return builder as unknown as QueryBuilder
     },
     bind: <T extends keyof BoundData>(
@@ -165,6 +177,11 @@ export function createOfflineQuery(): QueryBuilder<"offline"> {
     facematch: (mode: FacematchMode = "strict") => {
       assertNotPolicyLocked("facematch")
       config[topic].facematch = { mode }
+      return builder as unknown as QueryBuilder
+    },
+    address: () => {
+      assertNotPolicyLocked("address")
+      config[topic].address = { ...config[topic].address }
       return builder as unknown as QueryBuilder
     },
     raw: (query: Query) => {

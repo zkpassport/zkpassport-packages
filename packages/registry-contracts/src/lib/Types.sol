@@ -26,7 +26,8 @@ enum ProofType {
     BIND,
     SANCTIONS,
     FACEMATCH,
-    ATTESTED_ID
+    ATTESTED_ID,
+    ADDRESS
 }
 
 enum BoundDataIdentifier {
@@ -40,6 +41,15 @@ enum FaceMatchMode {
     NONE,
     REGULAR,
     STRICT
+}
+
+// How an address proof ties the address to the ID that proves identity
+enum AddressHolderLink {
+    NONE,
+    // The same document supplied the address and the identity
+    SAME_DOCUMENT,
+    // Another document supplied the address, linked by a strict face match against both portraits
+    FACE_MATCH
 }
 
 enum Environment {
@@ -123,4 +133,15 @@ struct BoundData {
     address senderAddress;
     uint256 chainId;
     string customData;
+}
+
+// The approximate location an address the user entered carries, read when the proof was made
+struct AddressLocation {
+    // In 1e-5 degrees
+    int32 latitude;
+    // In 1e-5 degrees
+    int32 longitude;
+    uint32 accuracyMeters;
+    // Unix time in seconds
+    uint64 timestamp;
 }

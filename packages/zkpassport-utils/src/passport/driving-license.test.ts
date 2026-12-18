@@ -29,7 +29,23 @@ describe("driving licence", () => {
       dateOfBirth: "1990-01-15",
       dateOfExpiry: "2028-01-15",
       sex: "F",
+      address: {
+        source: "aamva",
+        dag: "123 MAIN ST",
+        dai: "SACRAMENTO",
+        daj: "CA",
+        dak: "958220000",
+      },
     })
+  })
+
+  test("reads a second street line, and no address without a street, city or postal code", () => {
+    const withSecondLine = CALIFORNIA.replace("DAISACRAMENTO", "DAHAPT 4\nDAISACRAMENTO")
+    expect(parseAamvaBarcode(withSecondLine).address?.dah).toBe("APT 4")
+    for (const code of ["DAG", "DAI", "DAK"]) {
+      const without = CALIFORNIA.replace(new RegExp(`${code}[^\\n]*\\n`), "")
+      expect(parseAamvaBarcode(without).address).toBeUndefined()
+    }
   })
 
   test("reads a Canadian barcode's dates year first", () => {

@@ -38,6 +38,34 @@ describe("buildCredentialProofRequest", () => {
     ).toBeUndefined()
   })
 
+  test("asks for an address the policy requires, by its address methods", async () => {
+    const { credentials } = credentialsOn({
+      requirements: { addressRequired: true, allowedAddressVerificationMethods: [2n] },
+    })
+    const request = await buildCredentialProofRequest(credentials, MINT)
+    expect(request.allowedAddressVerificationMethods).toEqual([2])
+
+    const { qb, calls } = fakeQueryBuilder()
+    request.query(qb)
+    expect(calls.map((call) => call.method)).toContain("address")
+  })
+
+  test("asks for a tier 1 address when the policy's address list is empty", async () => {
+    const { credentials } = credentialsOn({ requirements: { addressRequired: true } })
+    expect(
+      (await buildCredentialProofRequest(credentials, MINT)).allowedAddressVerificationMethods,
+    ).toEqual([1])
+  })
+
+  test("asks for no address when the policy requires none", async () => {
+    const request = await buildCredentialProofRequest(credentialsOn({}).credentials, MINT)
+    expect(request.allowedAddressVerificationMethods).toBeUndefined()
+
+    const { qb, calls } = fakeQueryBuilder()
+    request.query(qb)
+    expect(calls.map((call) => call.method)).not.toContain("address")
+  })
+
   test("reads scope and domain on-chain and applies predicates, facematch, and bindings", async () => {
     const { credentials } = credentialsOn({
       uniqueIdentifierType: NullifierType.SALTED,

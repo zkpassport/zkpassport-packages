@@ -28,6 +28,8 @@ export type RawRequirements = {
   includedNationalities: string[]
   excludedNationalities: string[]
   allowedVerificationMethods: bigint[]
+  addressRequired: boolean
+  allowedAddressVerificationMethods: bigint[]
 }
 
 export const RAW_REQUIREMENTS: RawRequirements = {
@@ -37,6 +39,8 @@ export const RAW_REQUIREMENTS: RawRequirements = {
   includedNationalities: [],
   excludedNationalities: [],
   allowedVerificationMethods: [],
+  addressRequired: false,
+  allowedAddressVerificationMethods: [],
 }
 
 type ReadCall = { address: string; functionName: string; args?: readonly unknown[] }
@@ -69,7 +73,7 @@ export function stubChain(
         case "domain":
           return DOMAIN
         case "schemaVersion":
-          return 2n
+          return 3n
         case "decodeRequirements":
           return requirements
         case "devMode":
@@ -89,7 +93,7 @@ export function stubChain(
 export function fakeQueryBuilder() {
   const calls: { method: string; args: unknown[] }[] = []
   const qb: Record<string, unknown> = {}
-  for (const method of ["gte", "in", "out", "sanctions", "facematch", "bind"]) {
+  for (const method of ["gte", "in", "out", "sanctions", "facematch", "address", "bind"]) {
     qb[method] = (...args: unknown[]) => {
       calls.push({ method, args })
       return qb

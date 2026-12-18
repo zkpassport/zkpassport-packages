@@ -1,5 +1,5 @@
 import {
-  type DisclosableIDCredential,
+  type DisclosableCredential,
   type IDCredential,
   type IDCredentialValue,
   type NumericalIDCredential,
@@ -22,7 +22,9 @@ import {
   VerificationMethod,
   VerificationTier,
   serializeAllowedVerificationMethods,
+  serializeAllowedAddressVerificationMethods,
   isCircuitVersion,
+  isAddressVerificationMethodAllowed,
   isVerificationMethodAllowed,
   normalizeHostname,
   type AllowedVerificationMethod,
@@ -47,12 +49,18 @@ import {
 } from "./types"
 import {
   createOfflineQuery,
+  discloseCompare,
   generalCompare,
   normalizeCountry,
   numericalCompare,
   rangeCompare,
 } from "./offline-query"
-import { PublicInputChecker, withDocumentType } from "./public-input-checker"
+import {
+  type AttestationRoots,
+  getAttestationRoots,
+  PublicInputChecker,
+  withDocumentType,
+} from "./public-input-checker"
 import { SolidityVerifier } from "./solidity-verifier"
 import { AztecVerifier, type AztecNetwork } from "./aztec-verifier"
 import { submitProof } from "./dashboard-api"
@@ -118,6 +126,35 @@ function realNullifierType({
 }
 
 /**
+ * Applies the service's address policy to a result, whichever verifier gave it. A result for a
+ * request that asks about the address but names no address method comes from a verifier that
+ * does not know address proofs, so it is refused.
+ */
+function enforceAddressVerificationMethodPolicy(
+  result: VerificationResult,
+  originalQuery: Query,
+  allowedAddressVerificationMethods: AllowedVerificationMethod[] | undefined,
+): VerificationResult {
+  if (!result.verified || !originalQuery.address) {
+    return result
+  }
+  const method = result.addressVerificationMethod
+  if (
+    method !== undefined &&
+    isAddressVerificationMethodAllowed(method, allowedAddressVerificationMethods)
+  ) {
+    return result
+  }
+  console.warn(`The address verification method ${method} is not one the service accepts`)
+  return {
+    ...result,
+    verified: false,
+    uniqueIdentifier: undefined,
+    uniqueIdentifierType: undefined,
+  }
+}
+
+/**
  * Applies the service's credential policy to a result, whichever verifier gave it: the hosted
  * verifier checks proofs under the default policy, not the service's. A result without a scheme
  * comes from a verifier that predates it, which only knew chip reads.
@@ -167,6 +204,7 @@ export {
   type AztecCapsule,
   type AztecVerifierParameters,
   type DisclosableIDCredential,
+  type DisclosableCredential,
   type IDCredential,
   type IDCredentialValue,
   type NumericalIDCredential,
@@ -221,6 +259,7 @@ export class ZKPassport {
       verifierMode: VerifierMode | undefined
       config: VerificationConfig | undefined
       allowedVerificationMethods: AllowedVerificationMethod[] | undefined
+      allowedAddressVerificationMethods: AllowedVerificationMethod[] | undefined
     }
   > = {}
   private topicToPublicKey: Record<string, string> = {}
@@ -337,6 +376,8 @@ export class ZKPassport {
         verifierMode: this.topicToLocalConfig[topic]?.verifierMode,
         config: this.topicToLocalConfig[topic]?.config,
         allowedVerificationMethods: this.topicToLocalConfig[topic]?.allowedVerificationMethods,
+        allowedAddressVerificationMethods:
+          this.topicToLocalConfig[topic]?.allowedAddressVerificationMethods,
       })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
@@ -500,12 +541,9 @@ export class ZKPassport {
         generalCompare("out", key, value, topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)
       },
-      disclose: (key: DisclosableIDCredential) => {
+      disclose: (key: DisclosableCredential) => {
         this.assertNotPolicyLocked(topic, "disclose")
-        this.topicToConfig[topic][key] = {
-          ...this.topicToConfig[topic][key],
-          disclose: true,
-        }
+        discloseCompare(key, topic, this.topicToConfig)
         return this.getZkPassportRequest(topic)
       },
       bind: <T extends keyof BoundData>(
@@ -559,6 +597,11 @@ export class ZKPassport {
         this.topicToConfig[topic].facematch = {
           mode,
         }
+        return this.getZkPassportRequest(topic)
+      },
+      address: () => {
+        this.assertNotPolicyLocked(topic, "address")
+        this.topicToConfig[topic].address = { ...this.topicToConfig[topic].address }
         return this.getZkPassportRequest(topic)
       },
       raw: (query: Query) => {
@@ -774,6 +817,9 @@ export class ZKPassport {
    * @param allowedVerificationMethods The credentials your service accepts: tiers and/or exact schemes,
    * see {@link AllowedVerificationMethod}. Defaults to signed credentials only (tier 1); an ID verified
    * another way is refused by the app before proving and by `verify()` after.
+   * @param allowedAddressVerificationMethods The credentials your service accepts for the holder's
+   * address, which may differ from the ID's: a self-declared address (tier 3) is accepted only
+   * here. Defaults to `allowedVerificationMethods`.
    * @returns The query builder object.
    */
   public async request({
@@ -796,6 +842,7 @@ export class ZKPassport {
     verifierMode,
     config,
     allowedVerificationMethods,
+    allowedAddressVerificationMethods,
   }: {
     name?: string
     logo?: string
@@ -816,12 +863,16 @@ export class ZKPassport {
     verifierMode?: VerifierMode
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAddressVerificationMethods?: AllowedVerificationMethod[]
   }): Promise<QueryBuilder> {
     if (topicOverride === "offline-query") {
       throw new Error("You cannot override the topic with 'offline-query'")
     }
     // Rejects unknown entries now rather than in the app
     if (allowedVerificationMethods) serializeAllowedVerificationMethods(allowedVerificationMethods)
+    if (allowedAddressVerificationMethods) {
+      serializeAllowedAddressVerificationMethods(allowedAddressVerificationMethods)
+    }
 
     if (oprfKeyId && uniqueIdentifierType === NullifierType.NONE) {
       throw new Error(
@@ -873,6 +924,7 @@ export class ZKPassport {
       verifierMode,
       config,
       allowedVerificationMethods,
+      allowedAddressVerificationMethods,
     }
 
     this.onRequestReceivedCallbacks[topic] = []
@@ -935,6 +987,8 @@ export class ZKPassport {
    * @param validity How many seconds ago the proof checking the expiry date of the ID should have been generated
    * @param scope The scope used in the original request, if any. Proofs generated for a different scope fail verification.
    * @param devMode Whether to enable dev mode. This will allow you to verify mock proofs (i.e. from ZKR)
+   * and, when verifying locally, device attestations made with the test roots of
+   * `@zkpassport/utils/mock-attestations`
    * @param writingDirectory The directory (e.g. `./tmp`) where the necessary temporary artifacts for verification are written to.
    * It should only be needed when running the `verify` function on a server with restricted write access (e.g. Vercel)
    * @param oprfKeyId The OPRF key id used in the original request, if any.
@@ -946,6 +1000,8 @@ export class ZKPassport {
    * @param config Verification settings such as the RPC URL, see {@link VerificationConfig}.
    * @param allowedVerificationMethods The credentials your service accepts, see {@link AllowedVerificationMethod}.
    * Defaults to signed credentials only (tier 1).
+   * @param allowedAddressVerificationMethods The credentials your service accepts for the holder's
+   * address. Defaults to `allowedVerificationMethods`.
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
@@ -962,6 +1018,7 @@ export class ZKPassport {
     verifierMode = "auto",
     config,
     allowedVerificationMethods,
+    allowedAddressVerificationMethods = allowedVerificationMethods,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -975,6 +1032,7 @@ export class ZKPassport {
     verifierMode?: VerifierMode
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAddressVerificationMethods?: AllowedVerificationMethod[]
   }): Promise<VerificationResult> {
     if (!originalQuery || !queryResult) {
       throw new Error("verify() requires `originalQuery` and `queryResult`")
@@ -1001,8 +1059,14 @@ export class ZKPassport {
       oprfKeyId,
       allowedVerificationMethods,
     }
-    const localParams = { ...params, writingDirectory, config }
-    const apiParams = { ...params, domain: this.domain }
+    const localParams = {
+      ...params,
+      writingDirectory,
+      config,
+      allowedAddressVerificationMethods,
+      attestationRoots: getAttestationRoots(devMode),
+    }
+    const apiParams = { ...params, domain: this.domain, allowedAddressVerificationMethods }
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
 
     let result: VerificationResult
@@ -1028,7 +1092,11 @@ export class ZKPassport {
         : ((await verifyWithVerifierApi(apiParams)) ?? localResult ?? notVerified)
     }
     return enforceUniqueIdentifierType(
-      enforceVerificationMethodPolicy(result, allowedVerificationMethods),
+      enforceAddressVerificationMethodPolicy(
+        enforceVerificationMethodPolicy(result, allowedVerificationMethods),
+        originalQuery,
+        allowedAddressVerificationMethods,
+      ),
       requestedType,
     )
   }
@@ -1044,6 +1112,8 @@ export class ZKPassport {
     oprfKeyId,
     config,
     allowedVerificationMethods,
+    allowedAddressVerificationMethods,
+    attestationRoots,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -1055,6 +1125,8 @@ export class ZKPassport {
     oprfKeyId?: string
     config?: VerificationConfig
     allowedVerificationMethods?: AllowedVerificationMethod[]
+    allowedAddressVerificationMethods?: AllowedVerificationMethod[]
+    attestationRoots: AttestationRoots
   }): Promise<VerificationResult> {
     const formattedResult: QueryResult = formatQueryResultDates(queryResult)
 
@@ -1080,6 +1152,7 @@ export class ZKPassport {
     let uniqueIdentifierType: NullifierType | undefined
     let queryResultErrors: Partial<QueryResultErrors> | undefined = undefined
     let verificationMethod: VerificationMethod | undefined
+    let addressVerificationMethod: VerificationMethod | undefined
     try {
       const registryClient = createRegistryClient(
         config?.registryChain ?? getChainFromQuery(originalQuery, devMode),
@@ -1093,6 +1166,7 @@ export class ZKPassport {
         rootTimestamp,
         circuitRegistryRoot,
         verificationMethod: verificationMethodFromPublicInputs,
+        addressVerificationMethod: addressVerificationMethodFromPublicInputs,
       } = await PublicInputChecker.checkPublicInputs(
         this.domain,
         proofs,
@@ -1104,8 +1178,11 @@ export class ZKPassport {
         devMode,
         registryClient,
         allowedVerificationMethods,
+        allowedAddressVerificationMethods ?? allowedVerificationMethods,
+        attestationRoots,
       )
       verificationMethod = verificationMethodFromPublicInputs
+      addressVerificationMethod = addressVerificationMethodFromPublicInputs
       uniqueIdentifier = uniqueIdentifierFromPublicInputs
       uniqueIdentifierType = uniqueIdentifierTypeFromPublicInputs
       verified = isCorrect
@@ -1188,6 +1265,7 @@ export class ZKPassport {
       verified,
       queryResultErrors,
       verificationMethod,
+      addressVerificationMethod,
     }
   }
 
@@ -1278,6 +1356,11 @@ export class ZKPassport {
     const allowedVerificationMethods = this.topicToLocalConfig[requestId].allowedVerificationMethods
     if (allowedVerificationMethods) {
       url += `&ac=${serializeAllowedVerificationMethods(allowedVerificationMethods)}`
+    }
+    const allowedAddressVerificationMethods =
+      this.topicToLocalConfig[requestId].allowedAddressVerificationMethods
+    if (allowedAddressVerificationMethods) {
+      url += `&aac=${serializeAllowedAddressVerificationMethods(allowedAddressVerificationMethods)}`
     }
     return url
   }

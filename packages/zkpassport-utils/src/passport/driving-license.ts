@@ -13,6 +13,7 @@
  * two states issuing the same number never share a nullifier, and the disclosed nine characters
  * stay the licence's own.
  */
+import type { AddressEvidence } from "../proof-of-address/types"
 import { fieldsToTd1Mrz } from "./td1"
 
 export { mrzCheckDigit } from "./td1"
@@ -35,6 +36,8 @@ export interface DrivingLicenseFields {
   /** YYYY-MM-DD */
   dateOfExpiry: string
   sex: "M" | "F" | "X" | ""
+  /** The address elements, when the barcode has a street, city, state and postal code */
+  address?: Extract<AddressEvidence, { source: "aamva" }>
 }
 
 export class DrivingLicenseError extends Error {}
@@ -166,6 +169,11 @@ export function parseAamvaBarcode(text: string): DrivingLicenseFields {
   }
   if (fields.number.length > MAX_LICENSE_NUMBER_LENGTH) {
     throw new DrivingLicenseError("The licence number is too long")
+  }
+
+  const [dag, dah, dai, daj, dak] = ["DAG", "DAH", "DAI", "DAJ", "DAK"].map(get)
+  if (dag && dai && daj && dak) {
+    fields.address = { source: "aamva", dag, ...(dah && { dah }), dai, daj, dak }
   }
   return fields
 }
