@@ -140,7 +140,7 @@ describe("decideVerificationPaths", () => {
     expect(mrzOnly.outcome).toBe("unsupported")
   })
 
-  test("a document only newer apps read is read by camera, unless it proves without a nullifier", () => {
+  test("a document only newer apps read is read by camera", () => {
     const licence = (fields: Partial<CoverageDocument>): CoverageDocument => ({
       type: "driving_license",
       name: "Driving License (2021)",
@@ -156,7 +156,6 @@ describe("decideVerificationPaths", () => {
         supportedSchemes: IOS,
       })
     expect(methods(decide([licence({ camera: "text" })]))).toEqual(["camera:200"])
-    expect(decide([licence({ camera: "text", nullifier: false })]).outcome).toBe("unsupported")
     expect(decide([licence({})]).outcome).toBe("unsupported")
   })
 

@@ -75,7 +75,7 @@ function isDocument(v: unknown): boolean {
     isOptional(v.text, isBoolean) &&
     isOptional(v.nationality, (n) => NATIONALITIES.includes(n as string)) &&
     isOptional(v.camera, (c) => typeof c === "string") &&
-    isOptional(v.nullifier, isBoolean) &&
+    isOptional(v.uniqueIdentifier, isBoolean) &&
     isOptional(v.deprecated, isBoolean) &&
     isOptional(v.available, isBoolean) &&
     isOptional(v.regulaId, isNumber)
