@@ -42,11 +42,11 @@ export interface PrintedIdFields {
   givenNames: string
   dateOfBirth: PrintedDate
   dateOfExpiry: PrintedDate
-  /** Dates a document that prints no expiry, where its issuer's rules give it one */
   dateOfIssue?: PrintedDate
   sex: "M" | "F" | "X" | ""
-  /** "DL" for a driving licence read from its text; an ID card otherwise */
   documentCode?: typeof PRINTED_ID_DOCUMENT_CODE | typeof DRIVING_LICENSE_DOCUMENT_CODE
+  /** The issuing state, written after the number */
+  subdivision?: string
 }
 
 export class PrintedIdError extends Error {}
@@ -65,13 +65,19 @@ function nationalityOf(fields: PrintedIdFields): string {
 }
 
 /**
- * The expiry of a Russian internal passport, which prints none: it is replaced at 20 and at 45,
- * then kept for life. It feeds the nullifier, so it never changes.
+ * The expiry of a document that prints none. It feeds the nullifier, so it never changes. A
+ * Russian internal passport is replaced at 20 and at 45, then kept for life; a Brazilian state
+ * ID is kept for life.
  */
-function russianPassportExpiry(dateOfBirth: string, dateOfIssue: string): string {
-  const [year, month, day] = dateOfBirth.split("-").map(Number)
+function unprintedExpiry(fields: PrintedIdFields, dateOfBirth: string | null): string | null {
+  const country = fields.issuingCountry.toUpperCase()
+  if (country === "BRA") return LIFETIME_EXPIRY_DATE
+  const { month, day } = fields.dateOfIssue ?? {}
+  const dateOfIssue = month && day ? completeDocumentDate(fields.dateOfIssue!, "expiry") : null
+  if (country !== "RUS" || !dateOfBirth || !dateOfIssue) return null
+  const [year, birthMonth, birthDay] = dateOfBirth.split("-").map(Number)
   const birthday = (age: number) =>
-    new Date(Date.UTC(year + age, month - 1, day)).toISOString().slice(0, 10)
+    new Date(Date.UTC(year + age, birthMonth - 1, birthDay)).toISOString().slice(0, 10)
   return [20, 45].map(birthday).find((date) => dateOfIssue < date) ?? LIFETIME_EXPIRY_DATE
 }
 
@@ -79,13 +85,8 @@ function russianPassportExpiry(dateOfBirth: string, dateOfIssue: string): string
 export function printedIdToMrz(fields: PrintedIdFields): string {
   const number = fields.number.toUpperCase().replace(/[^A-Z0-9]/g, "")
   const dateOfBirth = completeDocumentDate(fields.dateOfBirth, "birth")
-  const issue = fields.dateOfIssue
-  const dateOfIssue = issue?.month && issue.day ? completeDocumentDate(issue, "expiry") : null
   const dateOfExpiry =
-    completeDocumentDate(fields.dateOfExpiry, "expiry") ??
-    (fields.issuingCountry.toUpperCase() === "RUS" && dateOfBirth && dateOfIssue
-      ? russianPassportExpiry(dateOfBirth, dateOfIssue)
-      : null)
+    completeDocumentDate(fields.dateOfExpiry, "expiry") ?? unprintedExpiry(fields, dateOfBirth)
   const missing = [
     !number && "number",
     !fields.surname.trim() && !fields.givenNames.trim() && "name",
@@ -101,6 +102,7 @@ export function printedIdToMrz(fields: PrintedIdFields): string {
       issuingCountry: fields.issuingCountry.toUpperCase(),
       nationality: nationalityOf(fields),
       number,
+      numberSuffix: fields.subdivision,
       surname: fields.surname,
       givenNames: fields.givenNames,
       dateOfBirth: dateOfBirth!,

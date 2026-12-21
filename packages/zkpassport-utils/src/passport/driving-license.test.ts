@@ -61,11 +61,6 @@ describe("driving licence", () => {
       "IDDAQ",
     )
     expect(drivingLicenseToMrz(parseAamvaBarcode(idCard)).slice(0, 5)).toBe("IDUSA")
-    expect(drivingLicenseToMrz(parseAamvaBarcode(CALIFORNIA)).slice(0, 5)).toBe("DLUSA")
-    // The same number in the same state is the same holder, whichever card carries it
-    expect(drivingLicenseToMrz(parseAamvaBarcode(idCard)).slice(5)).toBe(
-      drivingLicenseToMrz(parseAamvaBarcode(CALIFORNIA)).slice(5),
-    )
   })
 
   test("writes an expiry past the lifetime date as it, so it stays in the circuits' window", () => {

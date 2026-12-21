@@ -56,14 +56,12 @@ export interface CoverageDocument {
    * territory's, or one not known to be citizens-only)
    */
   nationality?: "issuer" | "printed" | "none"
-  /**
-   * A camera read only apps that know this field make, which the type's read rule can't name
-   * without older apps attempting it: from the printed text (a licence without an AAMVA barcode,
-   * an ID whose MRZ can't be proven from), or from a state ID's AAMVA barcode
-   */
+  /** A camera read only apps that know this field make: from the printed text or an AAMVA barcode */
   camera?: "text" | "barcode"
-  /** The number isn't a dependable identifier: the document's proofs carry no nullifier */
+  /** The number isn't a dependable identifier: no proof is made from the document yet */
   nullifier?: false
+  /** The state that issued it, written after the number so two states never share a nullifier */
+  subdivision?: string
   /** Regula no longer maintains the template; the document is still in circulation */
   deprecated?: true
   /** Listed ahead of our support for it */
