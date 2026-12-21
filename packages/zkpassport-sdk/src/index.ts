@@ -1270,7 +1270,7 @@ export class ZKPassport {
     const returnDeepLink = this.topicToLocalConfig[requestId].returnDeepLink
     // The popup moves a request the App Clip can start to the `/c` link; the SDK's own URL
     // stays on `/r`
-    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}`
+    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}&bv=2`
     if (nullifierType != null) {
       url += `&nt=${nullifierType}`
     }

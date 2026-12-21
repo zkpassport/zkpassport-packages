@@ -438,6 +438,8 @@ export type QRCodeData = {
   uniqueIdentifierType: NullifierType | null
   oprfKeyId: string | null
   returnDeepLink: string | null
+  // The bridge envelope version the request link asks for (`bv`); a link without one means 1
+  bridgeEnvelopeVersion?: 1 | 2
   // The credentials the service accepts; null means the default policy
   allowedVerificationMethods: AllowedVerificationMethod[] | null
   // What the user said on the hosted page about the document they will add, if asked

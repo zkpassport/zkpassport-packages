@@ -58,14 +58,16 @@ char *zkpassport_parse_latest_roots(const char *reply_json);
 char *zkpassport_to_wire_query(const char *request_json);
 
 // Bridge protocol (stateless; all hex strings; free results with zkbridge_free).
+// envelope_version is the request link's `bv`, or 1 when the link has none.
 char *zkbridge_pubkey(const char *verifier_pub_hex, const char *secret_hex);
 char *zkbridge_connect_url(const char *base_url, const char *verifier_pub_hex,
-                           const char *secret_hex, const char *entropy_hex);
+                           const char *secret_hex, const char *entropy_hex,
+                           unsigned int envelope_version);
 char *zkbridge_encrypt(const char *verifier_pub_hex, const char *secret_hex,
                        const char *method, const char *params_json,
-                       const char *entropy_hex);
+                       const char *entropy_hex, unsigned int envelope_version);
 char *zkbridge_decrypt(const char *verifier_pub_hex, const char *secret_hex,
-                       const char *frame_json);
+                       const char *frame_json, unsigned int envelope_version);
 void zkbridge_free(char *s);
 
 
