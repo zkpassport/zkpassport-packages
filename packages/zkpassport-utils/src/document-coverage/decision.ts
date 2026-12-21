@@ -117,7 +117,13 @@ export function decideVerificationPaths(
   ][]) {
     if (!read) continue
     const requires = read.requiresAny ?? (read.requires ? [read.requires] : [])
-    if (requires.length > 0 && !requires.some(has)) continue
+    // No proof without a nullifier can be made yet, so such a document isn't read
+    const ownRead =
+      method === "camera" &&
+      available.some(
+        (d) => (d.camera === "text" || d.camera === "barcode") && d.nullifier !== false,
+      )
+    if (requires.length > 0 && !requires.some(has) && !ownRead) continue
     for (const scheme of read.schemes) {
       candidates.push({
         method,
