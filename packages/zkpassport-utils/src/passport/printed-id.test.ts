@@ -53,6 +53,46 @@ describe("national IDs read from their printed text", () => {
     expect(nationality({ nationalityRule: "none" })).toBe("<<<")
   })
 
+  test("a licence read from its text discloses as a driving licence", () => {
+    const mrz = printedIdToMrz({
+      issuingCountry: "GBR",
+      nationalityRule: "none",
+      documentCode: "DL",
+      number: "MORGA657054SM9IJ",
+      surname: "MORGAN",
+      givenNames: "SARAH MEREDYTH",
+      dateOfBirth: { year: 1976, month: 3, day: 11 },
+      dateOfExpiry: { year: 2031, month: 8, day: 19 },
+      sex: "",
+    })
+    expect(mrz.slice(0, 5)).toBe("DLGBR")
+    expect(parseDocumentType(mrz.slice(0, 2))).toBe("driving_license")
+  })
+
+  test("a Russian internal passport, which prints no expiry, is dated from its issue", () => {
+    const passport = (dateOfIssue: PrintedIdFields["dateOfIssue"]): PrintedIdFields => ({
+      issuingCountry: "RUS",
+      nationalityRule: "issuer",
+      number: "4510 123456",
+      surname: "IVANOV",
+      givenNames: "IVAN",
+      dateOfBirth: { year: 1990, month: 5, day: 10 },
+      dateOfExpiry: {},
+      dateOfIssue,
+      sex: "M",
+    })
+    const expiry = (mrz: string) => mrz.slice(38, 44)
+    // Issued at 14, replaced at 20; issued at 20, replaced at 45; issued at 45, kept for life
+    expect(expiry(printedIdToMrz(passport({ year: 2004, month: 6, day: 1 })))).toBe("100510")
+    expect(expiry(printedIdToMrz(passport({ year: 2010, month: 6, day: 1 })))).toBe("350510")
+    expect(expiry(printedIdToMrz(passport({ year: 2035, month: 6, day: 1 })))).toBe("551231")
+    // Without the whole issue date there is nothing to date it from
+    expect(() => printedIdToMrz(passport({ year: 2010 }))).toThrow("expiry date")
+    expect(() =>
+      printedIdToMrz({ ...CHINA, dateOfExpiry: {}, dateOfIssue: { year: 2010, month: 6, day: 1 } }),
+    ).toThrow("expiry date")
+  })
+
   test("refuses a card missing a required field", () => {
     expect(() => printedIdToMrz({ ...CHINA, number: "-" })).toThrow(PrintedIdError)
     expect(() => printedIdToMrz({ ...CHINA, surname: "", givenNames: "" })).toThrow("name")
