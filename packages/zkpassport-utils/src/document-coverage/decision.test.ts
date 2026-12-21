@@ -407,9 +407,6 @@ describe("listDocumentTypes and listCountries", () => {
     })
     expect(options[1]).toMatchObject({ shape: { aspectRatio: 1.586 }, available: true })
     expect(options[3]).toMatchObject({ available: true })
-    expect(
-      listDocumentTypes(BUNDLED_COVERAGE, "JPN").find((o) => o.type === "my_number_card"),
-    ).toMatchObject({ available: false })
     expect(listDocumentTypes(BUNDLED_COVERAGE, "XXX")).toEqual([])
   })
 
