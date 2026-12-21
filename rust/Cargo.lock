@@ -1731,6 +1731,7 @@ dependencies = [
  "aes-gcm",
  "base64",
  "hex",
+ "hkdf",
  "k256",
  "miniz_oxide",
  "serde_json",
