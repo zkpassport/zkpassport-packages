@@ -58,8 +58,8 @@ export interface CoverageDocument {
   nationality?: "issuer" | "printed" | "none"
   /** A camera read only apps that know this field make: from the printed text or an AAMVA barcode */
   camera?: "text" | "barcode"
-  /** The number isn't a dependable identifier: no proof is made from the document yet */
-  nullifier?: false
+  /** The number isn't a dependable identifier: only a request that needs none is answered */
+  uniqueIdentifier?: false
   /** The state that issued it, written after the number so two states never share a nullifier */
   subdivision?: string
   /** Regula no longer maintains the template; the document is still in circulation */

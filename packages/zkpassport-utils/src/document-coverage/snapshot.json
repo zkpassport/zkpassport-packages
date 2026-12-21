@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-21T09:15:20.628Z",
+  "generatedAt": "2026-12-21T09:26:09.038Z",
   "sources": {
     "regula": {
       "database": "FullAuthLight",
@@ -2329,7 +2329,7 @@
           "regulaId": -306269630,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -2348,7 +2348,7 @@
           "regulaId": -322723722,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -2359,7 +2359,7 @@
           "regulaId": 1241181736,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         }
       ]
     },
@@ -3783,7 +3783,7 @@
           "regulaId": 398645938,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -3808,7 +3808,7 @@
           "regulaId": -1411116187,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         }
       ]
     },
@@ -5766,7 +5766,7 @@
           "regulaId": 364947788,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -5778,7 +5778,7 @@
           "regulaId": 1406041069,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8069,7 +8069,7 @@
           "regulaId": 1105617022,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8089,7 +8089,7 @@
           "regulaId": -1855509830,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8100,7 +8100,7 @@
           "regulaId": 1218642359,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8110,7 +8110,7 @@
           "regulaId": 1128717514,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8121,7 +8121,7 @@
           "regulaId": 1347321668,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8139,7 +8139,7 @@
           "regulaId": 1128078922,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8149,7 +8149,7 @@
           "regulaId": 1128882931,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         }
       ]
     },
@@ -8559,7 +8559,7 @@
           "regulaId": 1519285805,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8570,7 +8570,7 @@
           "regulaId": 195893806,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8581,7 +8581,7 @@
           "regulaId": -1709412592,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         }
       ]
     },
@@ -8884,7 +8884,7 @@
           "regulaId": -1709313541,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8894,7 +8894,7 @@
           "regulaId": -669087658,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -8904,7 +8904,7 @@
           "regulaId": -663819553,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         }
       ]
     },
@@ -16655,7 +16655,7 @@
           "regulaId": -312260476,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "residence_permit",
@@ -22401,7 +22401,7 @@
           "regulaId": -699240343,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -22435,7 +22435,7 @@
           "regulaId": 1220591840,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -22457,7 +22457,7 @@
           "regulaId": 1914103416,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -22468,7 +22468,7 @@
           "regulaId": 1685287948,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "id_card",
@@ -41275,7 +41275,7 @@
           "regulaId": -256111710,
           "nationality": "none",
           "camera": "text",
-          "nullifier": false
+          "uniqueIdentifier": false
         },
         {
           "type": "residence_permit",

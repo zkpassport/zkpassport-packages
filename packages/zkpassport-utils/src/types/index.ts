@@ -32,6 +32,8 @@ export type PassportViewModel = {
   mrz: string
   // How the ID was verified; absent on records saved before the field existed (a chip read)
   verificationMethod?: VerificationMethod
+  // Its number isn't a dependable identifier: only a request that needs none is answered
+  uniqueIdentifier?: false
   // First name (without middle names and secondary given names) and last name
   name: string
   // First name (including middle names and secondary given names) and last name
