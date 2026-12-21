@@ -45,6 +45,14 @@ function compareVersions(a: string, b: string): number {
   return 0
 }
 
+/** The oldest circuit version whose proofs a verifier accepts */
+export const MIN_CIRCUIT_VERSION = "0.21.1"
+
+/** Whether proofs of a well-formed circuit version are recent enough to be accepted */
+export function isSupportedCircuitVersion(circuitVersion: string): boolean {
+  return compareVersions(circuitVersion, MIN_CIRCUIT_VERSION) >= 0
+}
+
 /**
  * Whether proofs of a circuit version carry the verification method. Proofs always state their
  * version; one without is from before the field existed and is read with the older layout. A
