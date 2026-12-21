@@ -117,7 +117,6 @@ export function decideVerificationPaths(
   ][]) {
     if (!read) continue
     const requires = read.requiresAny ?? (read.requires ? [read.requires] : [])
-    // No proof without a nullifier can be made yet, so such a document isn't read
     const ownRead =
       method === "camera" &&
       available.some(
