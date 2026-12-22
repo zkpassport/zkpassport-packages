@@ -8,6 +8,7 @@ export default defineConfig(
       index: "src/index.ts",
       popup: "src/popup/index.ts",
       query: "src/offline-query.ts",
+      report: "src/report/index.ts",
     },
     dts: {
       compilerOptions: {

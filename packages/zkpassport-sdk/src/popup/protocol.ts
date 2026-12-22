@@ -26,6 +26,31 @@ export type PopupCredentialConfig = {
   recipient: `0x${string}`
 }
 
+/**
+ * Report request. When present, the popup has the proof made in `compressed-evm` mode and, once it
+ * is verified, fills ZKPassport's certified report template with it: a PDF that verifies itself in
+ * Adobe Acrobat, offline. The PDF is made in the holder's browser.
+ */
+export type PopupReportConfig = {
+  /** Who asked for the check, as the report names them. Defaults to the request's name. */
+  requester?: string
+  /**
+   * Encrypts the disclosed name, date of birth and document number so that only someone who knows
+   * them can read them from the report. On by default.
+   */
+  sealIdentity?: boolean
+}
+
+export type PopupReportOutcome = {
+  /** The report PDF, base64-encoded. */
+  pdf: string
+  fileName: string
+  /** Whether the holder's identity is sealed in the report. */
+  sealed: boolean
+  /** What the report says the proof states, beyond the holder's details. */
+  statements: string[]
+}
+
 export type PopupRequestConfig = {
   name?: string
   logo?: string
@@ -66,6 +91,7 @@ export type PopupConfigureMessage = Addressed<{
   query: Query
   /** Mint mode; a sibling of `query` because each defines what to prove for its mode. */
   credential?: PopupCredentialConfig
+  report?: PopupReportConfig
 }>
 
 export type PopupReadyMessage = Addressed<{ type: "ready" }>
@@ -79,6 +105,7 @@ export type PopupEventMessage =
       proofs: ProofResult[]
       result: QueryResult
       credential?: PopupCredentialOutcome
+      report?: PopupReportOutcome
     }>
   | Addressed<{ type: "rejected" }>
   | Addressed<{ type: "error"; message: string; code?: PopupErrorCode }>

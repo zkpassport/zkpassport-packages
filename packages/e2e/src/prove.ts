@@ -3,8 +3,10 @@ import { Noir, type CompiledCircuit, type InputMap } from "@noir-lang/noir_js"
 import type { RegistryClient } from "@zkpassport/registry"
 import {
   AsyncOrderedMT,
+  DisclosedData,
   extractTBS,
   getAgeCircuitInputs,
+  getExpiryDateCircuitInputs,
   getBindCircuitInputs,
   getBitSize,
   getCscaForPassportAsync,
@@ -118,16 +120,26 @@ export async function proveSubproofs({
   overrides?: ProvingOverrides
 }): Promise<{ subproofs: ProofResult[]; queryResult: QueryResult }> {
   const unhandled = Object.keys(query).filter(
-    (field) => !["age", "nationality", "document_type", "sanctions", "bind"].includes(field),
+    (field) =>
+      ![
+        "age",
+        "nationality",
+        "document_type",
+        "sanctions",
+        "bind",
+        "expiry_date",
+        ...DISCLOSE_FIELDS,
+      ].includes(field),
   )
   if (
     unhandled.length > 0 ||
     (query.age && !query.age.gte) ||
-    (query.nationality && !query.nationality.disclose) ||
+    (query.expiry_date && !query.expiry_date.gte) ||
+    DISCLOSE_FIELDS.some((field) => query[field] && !query[field]!.disclose) ||
     (query.document_type && !query.document_type.disclose)
   ) {
     throw new Error(
-      `Only age.gte, nationality.disclose, document_type.disclose, sanctions and bind are handled, got ${JSON.stringify(query)}`,
+      `Only age.gte, expiry_date.gte, nationality.disclose, document_type.disclose, sanctions and bind are handled, got ${JSON.stringify(query)}`,
     )
   }
 
@@ -174,7 +186,23 @@ export async function proveSubproofs({
       committedInputs: { minAge: inputs.min_age_required, maxAge: inputs.max_age_required },
     })
   }
-  if (query.nationality) {
+  if (query.expiry_date) {
+    const inputs = required(
+      await getExpiryDateCircuitInputs(
+        passport,
+        // A request URL carries the date as text
+        { expiry_date: { gte: new Date(query.expiry_date.gte as Date) } },
+        ...disclosureArgs,
+      ),
+      "compare_expiry",
+    )
+    steps.push({
+      name: getDisclosureCircuitName("compare_expiry", { evm }),
+      inputs,
+      committedInputs: { minDateTimestamp: inputs.min_date, maxDateTimestamp: inputs.max_date },
+    })
+  }
+  if (DISCLOSE_FIELDS.some((field) => query[field])) {
     const inputs = required(
       await getDiscloseCircuitInputs(passport, query, ...disclosureArgs),
       "disclose_bytes",
@@ -520,13 +548,31 @@ function required<T extends object>(inputs: T | null | undefined, circuitName: s
 }
 
 /** What the app's getPassportFieldsFromQuery() reports for a query this headless app proves */
+const DISCLOSE_FIELDS = [
+  "nationality",
+  "firstname",
+  "lastname",
+  "birthdate",
+  "document_number",
+] as const
+
 function getQueryResult(passport: PassportViewModel, query: Query): QueryResult {
   const result: Record<string, unknown> = {}
   if (query.age) {
     result.age = { gte: { expected: query.age.gte as number, result: true } }
   }
+  const disclosed = DisclosedData.fromDisclosedBytes(Array.from(Buffer.from(passport.mrz)), "passport")
   if (query.nationality) {
     result.nationality = { disclose: { result: passport.nationality } }
+  }
+  if (query.expiry_date) {
+    result.expiry_date = { gte: { expected: query.expiry_date.gte as Date, result: true } }
+  }
+  if (query.firstname) result.firstname = { disclose: { result: disclosed.firstName } }
+  if (query.lastname) result.lastname = { disclose: { result: disclosed.lastName } }
+  if (query.birthdate) result.birthdate = { disclose: { result: disclosed.dateOfBirth } }
+  if (query.document_number) {
+    result.document_number = { disclose: { result: disclosed.documentNumber } }
   }
   if (query.document_type) {
     result.document_type = { disclose: { result: parseDocumentType(passport.mrz.slice(0, 2)) } }

@@ -6,6 +6,7 @@ import {
   type PopupCredentialConfig,
   type PopupErrorCode,
   type PopupEventMessage,
+  type PopupReportConfig,
   type PopupRequestConfig,
 } from "./protocol"
 
@@ -31,6 +32,7 @@ export type OpenVerificationPopupOptions = {
   request: PopupRequestConfig
   query: Query
   credential?: PopupCredentialConfig
+  report?: PopupReportConfig
   callbacks?: PopupCallbacks
 }
 
@@ -140,6 +142,7 @@ export function openVerificationPopup(
           request: options.request,
           query: options.query,
           ...(options.credential ? { credential: options.credential } : {}),
+          ...(options.report ? { report: options.report } : {}),
         },
         popupOrigin,
       )
