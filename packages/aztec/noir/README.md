@@ -135,22 +135,26 @@ any length as data, such as a policy in storage.
 `nationality_inclusion_commitment_sorted` does the same for a list of included countries; the
 request must list them in ascending order, since the inclusion commitment depends on the order.
 
-`Query::from_checks` builds the whole query from data, for a contract whose policies ask for
-different checks. The number of checks is still fixed when the contract compiles, because it fixes
-the proof's length, so such a contract has one function per number:
+`Query::sized(user)` starts a query whose checks are data, for a contract whose policies ask for
+different checks. Its `add_*` methods add a check in place, so the contract can call them under a
+condition. The number of checks is still fixed when the contract compiles, because it fixes the
+proof's length, so such a contract has one function per number, and any other number fails:
 
 ```noir
 // 7 subproofs: the 3 every proof has, the bind, and 3 checks
-let query: Query<7, 0, 1, 1> = Query::from_checks(
-    QueryChecks {
-        age_min: Option::none(),
-        nationality_in: Option::none(),
-        nationality_out: Option::some(policy.excluded_commitment),
-        sanctions: Option::some(true), // strict
-        face_match: Option::some(FACE_MATCH_MODE_STRICT),
-    },
-    user,
-);
+let mut query: Query<7, 0, 1, 1> = Query::sized(user);
+if policy.age_min != 0 {
+    query.add_age_min(policy.age_min);
+}
+if policy.excluded_commitment != 0 {
+    query.add_nationality_out_commitment(policy.excluded_commitment);
+}
+if policy.screens_sanctions {
+    query.add_sanctions(true); // strict
+}
+if policy.face_match_mode != 0 {
+    query.add_face_match(policy.face_match_mode);
+}
 ```
 
 `bind_user_address(user)` and `bind_custom_data(data)` share one bind subproof, alone or together
