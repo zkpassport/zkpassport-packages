@@ -2,7 +2,7 @@
 //! served. The table of chains is generated from `networks.ts` in `@zkpassport/registry`, so
 //! the prover and the verifier see the same roots and files.
 
-use crate::networks_gen::{CHAIN_IDS, NETWORKS};
+use crate::networks_gen::{CHAIN_IDS, NETWORKS, STARKNET_CHAIN_IDS};
 
 /// The ID a proof bound to `chain` holds, `chain` being the chain's name as the SDK sends it
 /// (e.g. "ethereum_sepolia"). `getIdFromChain` in `@zkpassport/utils`.
@@ -12,6 +12,17 @@ pub fn chain_id(chain: &str) -> Result<u64, String> {
         .find(|(name, _)| *name == chain)
         .map(|(_, id)| *id)
         .ok_or_else(|| format!("Unsupported chain: {chain}"))
+}
+
+/// The bytes a proof bound to `chain` holds its ID as: big-endian without leading zeros, as
+/// `formatBoundData` in `@zkpassport/utils` writes them. Unlike `chain_id`, takes the Starknet
+/// networks, whose IDs do not all fit a u64.
+pub fn chain_id_bytes(chain: &str) -> Result<Vec<u8>, String> {
+    let id = match STARKNET_CHAIN_IDS.iter().find(|(name, _)| *name == chain) {
+        Some((_, id)) => *id,
+        None => chain_id(chain)?.into(),
+    };
+    Ok(id.to_be_bytes().into_iter().skip_while(|&byte| byte == 0).collect())
 }
 
 /// `getChainFromId` in `@zkpassport/utils`.
@@ -96,6 +107,12 @@ mod tests {
         for network in &NETWORKS {
             assert!(CHAIN_IDS.iter().any(|(_, id)| *id == network.chain_id));
         }
+    }
+
+    #[test]
+    fn a_starknet_networks_id_is_its_name_in_ascii() {
+        assert_eq!(chain_id_bytes("starknet").unwrap(), b"SN_MAIN");
+        assert_eq!(chain_id_bytes("starknet_sepolia").unwrap(), b"SN_SEPOLIA");
     }
 
     #[test]
