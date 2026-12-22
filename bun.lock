@@ -28,6 +28,7 @@
       "name": "@zkpassport/aztec",
       "version": "0.1.0-beta.3",
       "dependencies": {
+        "@zkpassport/registry": "workspace:*",
         "@zkpassport/utils": "workspace:*",
       },
       "devDependencies": {

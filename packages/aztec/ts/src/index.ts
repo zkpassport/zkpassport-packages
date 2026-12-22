@@ -19,7 +19,6 @@ export {
   SUPPORTED_CIRCUIT_VERSION,
   VK_FIELDS,
 } from "./constants.ts"
-export { defaultZKPassportRegistryAddress } from "./deployments.ts"
 export {
   isIdCard,
   nationalityBytes,
