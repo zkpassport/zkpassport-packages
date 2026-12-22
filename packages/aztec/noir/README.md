@@ -132,6 +132,26 @@ made it asks for the same checks.
 `nationality_out_commitment` takes the list's commitment instead, so a contract can keep lists of
 any length as data, such as a policy in storage.
 `commitments::nationality_exclusion_commitment_sorted` gives the commitment in the form L1's `PolicyEvaluatorV2` takes. It fails for a list in any other form.
+`nationality_inclusion_commitment_sorted` does the same for a list of included countries; the
+request must list them in ascending order, since the inclusion commitment depends on the order.
+
+`Query::from_checks` builds the whole query from data, for a contract whose policies ask for
+different checks. The number of checks is still fixed when the contract compiles, because it fixes
+the proof's length, so such a contract has one function per number:
+
+```noir
+// 7 subproofs: the 3 every proof has, the bind, and 3 checks
+let query: Query<7, 0, 1, 1> = Query::from_checks(
+    QueryChecks {
+        age_min: Option::none(),
+        nationality_in: Option::none(),
+        nationality_out: Option::some(policy.excluded_commitment),
+        sanctions: Option::some(true), // strict
+        face_match: Option::some(FACE_MATCH_MODE_STRICT),
+    },
+    user,
+);
+```
 
 `bind_user_address(user)` and `bind_custom_data(data)` share one bind subproof, alone or together
 in either order, and either one also binds the network the contract runs on. `data` is a string of

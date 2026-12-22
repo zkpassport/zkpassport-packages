@@ -44,6 +44,17 @@ pub struct Query<let K: u32, let D: u32, let B: u32, let F: u32> {
     bound_custom_data: Option<BoundedVec<u8, CUSTOM_DATA_MAX_LENGTH>>,
 }
 
+/// The checks of a query that is data, such as a policy in storage. See [`Query::from_checks`].
+pub struct QueryChecks {
+    pub age_min: Option<u8>,
+    /// As `nationality_inclusion_commitment` or `nationality_inclusion_commitment_sorted` gives it
+    pub nationality_in: Option<Field>,
+    /// As `nationality_exclusion_commitment` or `nationality_exclusion_commitment_sorted` gives it
+    pub nationality_out: Option<Field>,
+    pub sanctions: Option<bool>, // strict
+    pub face_match: Option<u8>, // FACE_MATCH_MODE_REGULAR or FACE_MATCH_MODE_STRICT
+}
+
 // The checks a query asks for at most once. `B` tracks the bind.
 global CHECK_AGE: u16 = 1;
 global CHECK_BIRTHDATE: u16 = 2;
@@ -76,6 +87,64 @@ impl Query<3, 0, 0, 0> {
             sanctions: Option::none(),
             face_match: Option::none(),
             bound_address: Option::none(),
+            bound_custom_data: Option::none(),
+        }
+    }
+}
+
+impl<let K: u32> Query<K, 0, 1, 1> {
+    /// The query that asks for `checks` and for the proof to be bound to `user`, as the methods
+    /// below build it when the contract knows the checks at compile time.
+    ///
+    /// `K` is still fixed at compile time: 4, for the subproofs every proof has and the bind, and
+    /// one more per check. Another number of checks fails, so a contract that takes several needs
+    /// one function per number. Use the query with `verify_zkpassport_proof` and its variants, not
+    /// with `verify_device_attested_proof`, which needs the face match mode at compile time.
+    pub fn from_checks(checks: QueryChecks, user: AztecAddress) -> Self {
+        let mut commitments = BoundedVec::new();
+        let mut mask = 0;
+        let mut subproofs = 4;
+
+        if checks.age_min.is_some() {
+            let min = checks.age_min.unwrap();
+            assert(min != 0, "age bound is zero");
+            assert(min < 100, "age bound must be below 100");
+            commitments.push(age_commitment(min, 0));
+            mask |= CHECK_AGE;
+            subproofs += 1;
+        }
+        if checks.nationality_in.is_some() {
+            commitments.push(checks.nationality_in.unwrap());
+            mask |= CHECK_NATIONALITY_INCLUSION;
+            subproofs += 1;
+        }
+        if checks.nationality_out.is_some() {
+            commitments.push(checks.nationality_out.unwrap());
+            mask |= CHECK_NATIONALITY_EXCLUSION;
+            subproofs += 1;
+        }
+        if checks.sanctions.is_some() {
+            mask |= CHECK_SANCTIONS;
+            subproofs += 1;
+        }
+        if checks.face_match.is_some() {
+            let mode = checks.face_match.unwrap();
+            assert(
+                (mode == FACE_MATCH_MODE_REGULAR) | (mode == FACE_MATCH_MODE_STRICT),
+                "face match mode must be regular or strict",
+            );
+            mask |= CHECK_FACE_MATCH;
+            subproofs += 1;
+        }
+        assert(subproofs == K, "wrong number of checks");
+
+        Query {
+            commitments,
+            checks: mask,
+            disclosed_fields: 0,
+            sanctions: checks.sanctions,
+            face_match: checks.face_match,
+            bound_address: Option::some(user),
             bound_custom_data: Option::none(),
         }
     }
@@ -544,7 +613,7 @@ impl<let K: u32, let B: u32, let F: u32> Query<K, 1, B, F> {
 }
 
 mod test {
-    use crate::query::Query;
+    use crate::query::{Query, QueryChecks};
     use crate::verify::Disclosure;
     use aztec::protocol::{address::AztecAddress, traits::{FromField, ToField}};
     use zkpassport::app_attest::{APPLE_ROOT_KEY_HASH, IOS_APP_ID_HASH};
@@ -631,6 +700,106 @@ mod test {
                 bind_commitment(Option::some(user.to_field()), CHAIN_ID, Option::none()),
             ],
         );
+    }
+
+    // The commitments a proof must carry for `query`, and what the query says about Aadhaar's limits
+    fn asked<let K: u32, let D: u32, let B: u32, let F: u32>(
+        query: Query<K, D, B, F>,
+    ) -> ([Field; K - 3], Option<u8>, bool) {
+        let mode = query.face_match_mode();
+        let commitments = query.expected_commitments(
+            Option::none(),
+            if query.sanctions_requested() {
+                Option::some(SANCTIONS_ROOT)
+            } else {
+                Option::none()
+            },
+            mode.map(|mode: u8| ios_face_match(mode)),
+            CHAIN_ID,
+        );
+        (commitments, mode, query.asks_nationality())
+    }
+
+    // One assertion per set of checks: `from_checks` gives the query the builder gives. Sets with an
+    // age ask for the strict modes, the others for the lenient ones.
+    comptime fn assert_every_set_of_checks() -> Quoted {
+        let mut assertions = quote {};
+        for set in 0..32 {
+            let strict = set & 1 != 0;
+            let mut built = quote { Query::new() };
+            let mut age_min = quote { Option::none() };
+            let mut nationality_in = quote { Option::none() };
+            let mut nationality_out = quote { Option::none() };
+            let mut sanctions = quote { Option::none() };
+            let mut face_match = quote { Option::none() };
+            if strict {
+                built = quote { $built.age_min(18) };
+                age_min = quote { Option::some(18) };
+            }
+            if set & 2 != 0 {
+                built = quote { $built.nationality_in(["DEU", "FRA"]) };
+                nationality_in =
+                    quote { Option::some(nationality_inclusion_commitment(["DEU", "FRA"])) };
+            }
+            if set & 4 != 0 {
+                built = quote { $built.nationality_out(["PRK"]) };
+                nationality_out = quote { Option::some(nationality_exclusion_commitment(["PRK"])) };
+            }
+            if set & 8 != 0 {
+                built = if strict {
+                    quote { $built.sanctions() }
+                } else {
+                    quote { $built.non_strict_sanctions() }
+                };
+                sanctions = quote { Option::some($strict) };
+            }
+            if set & 16 != 0 {
+                built = if strict {
+                    quote { $built.strict_face_match() }
+                } else {
+                    quote { $built.face_match() }
+                };
+                face_match = if strict {
+                    quote { Option::some(FACE_MATCH_MODE_STRICT) }
+                } else {
+                    quote { Option::some(FACE_MATCH_MODE_REGULAR) }
+                };
+            }
+            assertions = quote {
+                $assertions
+                assert_eq(
+                    asked(Query::from_checks(
+                        QueryChecks {
+                            age_min: $age_min,
+                            nationality_in: $nationality_in,
+                            nationality_out: $nationality_out,
+                            sanctions: $sanctions,
+                            face_match: $face_match,
+                        },
+                        AztecAddress::from_field(0x1234),
+                    )),
+                    asked($built.bind_user_address(AztecAddress::from_field(0x1234))),
+                );
+            };
+        }
+        quote { { $assertions } }
+    }
+
+    #[test]
+    fn a_query_from_checks_is_the_builders() {
+        assert_every_set_of_checks!();
+    }
+
+    #[test(should_fail_with = "wrong number of checks")]
+    fn rejects_checks_that_do_not_fill_the_proof() {
+        let checks = QueryChecks {
+            age_min: Option::some(18),
+            nationality_in: Option::none(),
+            nationality_out: Option::none(),
+            sanctions: Option::none(),
+            face_match: Option::none(),
+        };
+        let _: Query<6, 0, 1, 1> = Query::from_checks(checks, AztecAddress::from_field(0x1234));
     }
 
     #[test]
