@@ -10,6 +10,7 @@ import { useConfirmClose } from "../shared/use-confirm-close"
 import { useContinueToAppClip } from "../shared/use-open-app"
 import { ErrorScreen } from "../shared/error"
 import { resolveTrustedDomain } from "../shared/trusted-domain"
+import { fillReport } from "../report"
 import { useRequest } from "../request"
 import { readSession, updateSession, type Session } from "../session"
 import { Intro, IntroAsks } from "./intro"
@@ -25,6 +26,7 @@ export type SendEvent = (message: OutgoingEvent) => void | Promise<void>
 type VerifyFlowProps = {
   request: PopupConfigureMessage["request"]
   query: PopupConfigureMessage["query"]
+  report?: PopupConfigureMessage["report"]
   // Hostname of the relying party page; the header falls back to it when no name is sent
   rpHost: string
   session: Session
@@ -47,7 +49,7 @@ type Failure = {
  * Settles which domain the request is made under before anything is sent to the bridge: the
  * attested host, or a claimed one the dashboard vouches for.
  */
-export function VerifyFlow({ request, query, rpHost, session, send }: VerifyFlowProps) {
+export function VerifyFlow({ request, query, report, rpHost, session, send }: VerifyFlowProps) {
   const [resolution, setResolution] = useState<DomainResolution>(null)
   const [attempt, setAttempt] = useState(0)
   const appName = request.name || rpHost
@@ -101,8 +103,9 @@ export function VerifyFlow({ request, query, rpHost, session, send }: VerifyFlow
   return (
     <VerifyRequest
       domain={resolution.domain}
-      request={request}
+      request={report ? { ...request, mode: "compressed-evm" } : request}
       query={query}
+      report={report}
       appName={appName}
       session={session}
       send={send}
@@ -114,6 +117,7 @@ type VerifyRequestProps = {
   domain: string
   request: PopupConfigureMessage["request"]
   query: PopupConfigureMessage["query"]
+  report?: PopupConfigureMessage["report"]
   appName: string
   session: Session
   send: SendEvent
@@ -127,6 +131,7 @@ export function VerifyRequest({
   domain,
   request,
   query,
+  report,
   appName,
   session,
   send,
@@ -201,7 +206,10 @@ export function VerifyRequest({
       },
       onSuccess: ({ proofs, result }) => {
         Promise.resolve()
-          .then(() => send({ type: "success", proofs, result }))
+          .then(() =>
+            report ? fillReport({ report, proofs, domain, request, appName }) : undefined,
+          )
+          .then((filled) => send({ type: "success", proofs, result, report: filled }))
           .then(() => setVerified(true), failFrom)
       },
       onReject: () => {

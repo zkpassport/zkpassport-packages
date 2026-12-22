@@ -4,6 +4,7 @@ import {
   type OpenVerificationPopupOptions,
   type PopupCredentialConfig,
   type PopupErrorCode,
+  type PopupReportConfig,
   type PopupRequestConfig,
   type PopupSuccess,
   type VerificationPopupHandle,
@@ -77,6 +78,7 @@ export type VerificationOptions =
       policyId?: string
       mode?: ProofMode
       mint?: never
+      report?: boolean | PopupReportConfig
     })
   | (BaseVerificationOptions & {
       mint: true
@@ -84,6 +86,7 @@ export type VerificationOptions =
       bind: BoundData & { account: `0x${string}`; chainId: number }
       query?: never
       mode?: never
+      report?: never
     })
 
 export type VerificationController = {
@@ -226,7 +229,7 @@ export function createVerification(
       getOptions().onError?.(new ZKPassportError(kind, message, code))
     }
 
-    let request: { config: PopupRequestConfig; query: object; credential?: PopupCredentialConfig }
+    let request: ReturnType<typeof buildRequest>
     try {
       request = buildRequest(options)
     } catch (reason) {
@@ -249,6 +252,7 @@ export function createVerification(
       request: request.config,
       query: request.query as never,
       credential: request.credential,
+      report: request.report,
       // Callbacks resolve at event time: results arrive minutes after the
       // click, and React consumers swap callbacks between renders
       callbacks: {
@@ -350,6 +354,7 @@ function toRequestKey(options: VerificationOptions): string {
     options.query ?? null,
     options.bind ?? null,
     options.mint ?? false,
+    options.report ?? false,
     options.mode ?? null,
     options.purpose ?? null,
     options.service ?? null,
@@ -361,6 +366,7 @@ function buildRequest(options: VerificationOptions): {
   config: PopupRequestConfig
   query: object
   credential?: PopupCredentialConfig
+  report?: PopupReportConfig
 } {
   const policy = options.policyId ? parsePolicyId(options.policyId) : undefined
 
@@ -416,6 +422,7 @@ function buildRequest(options: VerificationOptions): {
   return {
     config: toPopupRequest(options, policy?.kind === "dashboard" ? policy.id : undefined),
     query: toWireQuery(options.query ?? {}, options.bind),
+    report: options.report === true ? {} : options.report || undefined,
   }
 }
 
@@ -432,7 +439,7 @@ function toPopupRequest(
     // The identifier is scoped to the flow, so a policy is the natural default: the same person is
     // recognised across visits to it and not across a service's other flows
     scope: service.scope ?? dashboardPolicy,
-    mode: options.mint ? "compressed-evm" : options.mode,
+    mode: options.mint || options.report ? "compressed-evm" : options.mode,
     validity: service.validity,
     devMode: service.devMode,
     bridgeUrl: options.overrides?.bridgeUrl,

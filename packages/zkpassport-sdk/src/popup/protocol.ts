@@ -26,6 +26,19 @@ export type PopupCredentialConfig = {
   recipient: `0x${string}`
 }
 
+export type PopupReportConfig = {
+  requester?: string
+  sealIdentity?: boolean
+}
+
+export type PopupReportOutcome = {
+  /** Base64 */
+  pdf: string
+  fileName: string
+  sealed: boolean
+  statements: string[]
+}
+
 export type PopupRequestConfig = {
   name?: string
   logo?: string
@@ -66,6 +79,7 @@ export type PopupConfigureMessage = Addressed<{
   query: Query
   /** Mint mode; a sibling of `query` because each defines what to prove for its mode. */
   credential?: PopupCredentialConfig
+  report?: PopupReportConfig
 }>
 
 export type PopupReadyMessage = Addressed<{ type: "ready" }>
@@ -79,6 +93,7 @@ export type PopupEventMessage =
       proofs: ProofResult[]
       result: QueryResult
       credential?: PopupCredentialOutcome
+      report?: PopupReportOutcome
     }>
   | Addressed<{ type: "rejected" }>
   | Addressed<{ type: "error"; message: string; code?: PopupErrorCode }>

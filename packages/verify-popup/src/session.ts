@@ -13,6 +13,7 @@ export type SessionConfiguration = {
   request: PopupConfigureMessage["request"]
   query: PopupConfigureMessage["query"]
   credential: PopupConfigureMessage["credential"]
+  report?: PopupConfigureMessage["report"]
   // Browser-attested origin of the page that opened this popup
   rpOrigin: string
 }

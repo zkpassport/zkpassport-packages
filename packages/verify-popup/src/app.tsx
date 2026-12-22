@@ -65,6 +65,7 @@ export function App() {
         request: data.request,
         query: data.query,
         credential: data.credential,
+        report: data.report,
         rpOrigin: event.origin,
       }
       if (!known?.configuration) updateSession(session, { configuration })
@@ -163,6 +164,7 @@ export function App() {
       <VerifyFlow
         request={config.request}
         query={config.query}
+        report={config.report}
         rpHost={domain}
         session={session}
         send={send}

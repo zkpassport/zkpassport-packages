@@ -1,0 +1,32 @@
+{
+  "name": "@zkpassport/report-template",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The certified PDF report template: a verifier for outer EVM proofs that runs inside Adobe Acrobat, the page design, and the scripts that build, certify and publish the template",
+  "license": "Apache-2.0",
+  "exports": {
+    "./fill": "./fill/index.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "template": "node scripts/build.js && node scripts/make-design-spec.mjs && node scripts/make-template.mjs && node scripts/certify.mjs build/report-template.pdf build/report-template-certified.pdf && node scripts/export-template-set.mjs build/set",
+    "test": "node scripts/check-es5.mjs && bun run template && bun scripts/build-fixtures.ts && node --test test/*.test.mjs",
+    "release": "node scripts/release.mjs",
+    "clean": "rimraf dist build"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^1.2.1",
+    "@noble/hashes": "^2.0.1"
+  },
+  "devDependencies": {
+    "@noble/curves": "^2.0.1",
+    "@pdf-lib/fontkit": "^1.1.1",
+    "@signpdf/signer-p12": "^4.1.0",
+    "@signpdf/signpdf": "^4.1.0",
+    "@signpdf/utils": "^4.1.0",
+    "@zkpassport/registry": "workspace:*",
+    "acorn": "^8.19.2",
+    "node-forge": "^1.3.1",
+    "pdf-lib": "^1.17.1"
+  }
+}

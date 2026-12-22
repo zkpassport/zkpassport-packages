@@ -35,6 +35,29 @@ credential sees until when it is valid. The header shows the name and image from
 URL. Like `/r`, it is its own page (`m.html`, which `vercel.json` rewrites `/m` and `/m/*` to), so
 a mint link never runs the popup's session handling.
 
+## Report mode
+
+A request with `report` (the `report` option of `<VerifyWithZKPassport>`) is proved in
+`compressed-evm` mode. Once the proof is verified, the popup fills ZKPassport's certified report
+template with it and sends the PDF to the website with the result, as `report.pdf` (base64). The
+PDF is made in this page, in the holder's browser; nothing is uploaded. It verifies itself in Adobe
+Acrobat, and the fill is an incremental update that keeps the template's certification valid
+(`createReport` in `@zkpassport/sdk/report`).
+
+`public/report/` holds the template set: `report-template.pdf` (certified), `report-template.json`
+(where its form fields are) and `verifier.mjs` (the verifier the template carries, which derives
+the printed values). The three come from one build of `packages/report-template` and must be
+replaced together:
+
+```bash
+# In packages/report-template
+node scripts/release.mjs ../verify-popup/public/report
+```
+
+The template pins the registry roots of the day it was built, so a proof made against a newer root
+is refused until the set is rebuilt. The set in this repo is certified with a test certificate and
+also accepts the Sepolia registries' roots, for mock documents.
+
 ## The `/r` page
 
 `https://verify.zkpassport.id/r?<request params>` is where a request link lands
