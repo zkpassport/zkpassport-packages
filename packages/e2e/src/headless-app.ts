@@ -47,32 +47,7 @@ export async function runHeadlessApp({
   overrides?: ProvingOverrides
 }): Promise<HeadlessApp> {
   const { trackedRequest, outcome } = trackRequest(query)
-  const { bridge, chain } = await answerRequest({
-    url: trackedRequest.url,
-    passport,
-    registry,
-    circuitVersion: testEnvCircuitVersion,
-    overrides,
-  })
-  await outcome
-  return { bridge, chain, request: trackedRequest }
-}
-
-/** Answer a request URL as the app does after scanning it: join its bridge, accept, prove, send */
-export async function answerRequest({
-  url,
-  passport,
-  registry = {},
-  circuitVersion: testEnvCircuitVersion,
-  overrides,
-}: {
-  url: string
-  passport: PassportViewModel
-  registry?: RegistryOverrides
-  circuitVersion: string
-  overrides?: ProvingOverrides
-}): Promise<Pick<HeadlessApp, "bridge" | "chain">> {
-  const request = parseRequestUrl(url)
+  const request = parseRequestUrl(trackedRequest.url)
   const evm = request.mode === "compressed-evm"
   const chain = getChainFromQuery(request.query, request.devMode)
   const registryClient = createRegistryClient(chain, registry)
@@ -81,6 +56,7 @@ export async function answerRequest({
   const origin =
     (/localhost|192\.168\.|127\.0/.test(request.domain) ? "http://" : "https://") + request.domain
   const bridge = await Bridge.join(`obsidion:${request.pubkey}?d=${origin}`, {
+    envelopeVersion: request.bridgeEnvelopeVersion,
     bridgeUrl: request.service.bridgeUrl,
     originOnConnect: true,
     pinOrigin: false,
@@ -118,7 +94,8 @@ export async function answerRequest({
     }
     await bridge.sendMessage("error", { error: "Sanctions check failed" })
   }
-  return { bridge, chain }
+  await outcome
+  return { bridge, chain, request: trackedRequest }
 }
 
 export class TrackedRequest {
@@ -180,6 +157,7 @@ type ParsedRequest = {
   service: { bridgeUrl?: string; scope?: string; [key: string]: unknown }
   mode: ProofMode
   devMode: boolean
+  bridgeEnvelopeVersion: 1 | 2
 }
 
 /** Read a request URL the way the app's src/hooks/useParseDeepLinkParams.ts does */
@@ -192,6 +170,7 @@ function parseRequestUrl(requestUrl: string): ParsedRequest {
     service: decodeBase64Json(params.get("s")!),
     mode: (params.get("m") ?? "fast") as ProofMode,
     devMode: params.get("dev") === "1",
+    bridgeEnvelopeVersion: params.get("bv") === "2" ? 2 : 1,
   }
 }
 
