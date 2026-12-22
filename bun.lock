@@ -148,15 +148,17 @@
     "packages/report-template": {
       "name": "@zkpassport/report-template",
       "version": "0.1.0",
+      "dependencies": {
+        "@noble/ciphers": "^1.2.1",
+        "@noble/hashes": "^2.0.1",
+      },
       "devDependencies": {
         "@noble/curves": "^2.0.1",
-        "@noble/hashes": "^2.0.1",
         "@pdf-lib/fontkit": "^1.1.1",
         "@signpdf/signer-p12": "^4.1.0",
         "@signpdf/signpdf": "^4.1.0",
         "@signpdf/utils": "^4.1.0",
         "@zkpassport/registry": "workspace:*",
-        "@zkpassport/sdk": "workspace:*",
         "acorn": "^8.19.2",
         "node-forge": "^1.3.1",
         "pdf-lib": "^1.17.1",
@@ -170,6 +172,7 @@
         "@walletconnect/ethereum-provider": "^2.22.2",
         "@zkpassport/onchain-credentials": "workspace:*",
         "@zkpassport/registry": "workspace:*",
+        "@zkpassport/report-template": "workspace:*",
         "@zkpassport/sdk": "workspace:*",
         "@zkpassport/ui": "workspace:*",
         "@zkpassport/utils": "workspace:*",

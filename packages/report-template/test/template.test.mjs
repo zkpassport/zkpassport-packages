@@ -1,5 +1,5 @@
 // The certified template flow: the template is certified once; the SDK fills it on the device (scripts/build-fixtures.ts
-// fills the test reports with the SDK's own filler); the verifier inside reads the proof bundle from the zkpv.bundle field.
+// fills the test reports with the package's own filler); the verifier inside reads the proof bundle from the zkpv.bundle field.
 // Set PYHANKO_PYTHON to a Python with pyhanko to also have an independent validator confirm that the certification is
 // still valid after filling and broken by each forgery.
 import test from "node:test";

@@ -1,7 +1,7 @@
 // Builds the report TEMPLATE from the page design (docs/design/zkpassport-report-spec.json, written by make-design-spec.mjs):
 // two A4 pages of static artwork, empty form fields, the embedded verifier and the Verify proof button, with no holder data,
 // and a reserved certification signature. scripts/certify.mjs signs it once. The SDK then fills the fields on the holder's
-// device as an incremental update (createReport in @zkpassport/sdk/report). Filling form fields is the one change the
+// device as an incremental update (createReport in fill/). Filling form fields is the one change the
 // certification allows, so the signature stays valid and zkPassport never receives holder data.
 // Static text uses Inter (embedded, subset). Form fields use the standard fonts, because the fill writes simple appearance
 // streams and Acrobat rebuilds a field's appearance from its /DA font when the verifier sets a value.

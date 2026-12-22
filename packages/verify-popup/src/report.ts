@@ -1,11 +1,6 @@
-import type { ProofResult } from "@zkpassport/sdk"
-import type {
-  PopupReportConfig,
-  PopupReportOutcome,
-  PopupRequestConfig,
-} from "@zkpassport/sdk/popup"
+import { ZKPassport, type ProofResult } from "@zkpassport/sdk"
+import type { PopupReportConfig, PopupReportOutcome, PopupRequestConfig } from "@zkpassport/sdk/popup"
 
-// The certified template, its fill manifest and its verifier: one set, replaced together
 const TEMPLATE_URL = `${window.location.origin}/report`
 
 function base64(bytes: Uint8Array): string {
@@ -16,7 +11,6 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-/** Fills the report template with the verified proof, here in the holder's browser. */
 export async function fillReport({
   report,
   proofs,
@@ -32,10 +26,19 @@ export async function fillReport({
 }): Promise<PopupReportOutcome> {
   const proof = proofs.find((candidate) => candidate.name?.startsWith("outer_evm"))
   if (!proof) throw new Error("The report needs a proof made in compressed-evm mode.")
-  const { createReport, loadReportTemplate } = await import("@zkpassport/sdk/report")
+  const parameters = new ZKPassport(domain).getSolidityVerifierParameters({
+    proof,
+    domain,
+    scope: request.scope,
+  })
+  const { createReport, loadReportTemplate } = await import("@zkpassport/report-template/fill")
   const filled = await createReport({
     template: await loadReportTemplate(TEMPLATE_URL),
-    proof,
+    data: {
+      ...parameters.proofVerificationData,
+      circuit: `${proof.name} ${proof.version}`,
+      committedInputs: parameters.committedInputs,
+    },
     domain,
     scope: request.scope,
     requester: report.requester ?? appName,

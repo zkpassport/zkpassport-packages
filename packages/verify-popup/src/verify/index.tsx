@@ -103,7 +103,6 @@ export function VerifyFlow({ request, query, report, rpHost, session, send }: Ve
   return (
     <VerifyRequest
       domain={resolution.domain}
-      // A report is filled from the one proof an EVM verifier takes
       request={report ? { ...request, mode: "compressed-evm" } : request}
       query={query}
       report={report}

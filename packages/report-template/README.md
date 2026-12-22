@@ -4,7 +4,7 @@ The PDF report that verifies itself. A report carries a ZKPassport outer EVM pro
 document JavaScript. Pressing **Verify proof** in Adobe Acrobat or Acrobat Reader checks the proof on the
 reader's computer, offline, and compares every value printed in the report with what the proof says.
 
-This package builds the certified template. `createReport` in `@zkpassport/sdk/report` fills it.
+This package builds the certified template, and fills it: `createReport` in `fill/`.
 
 ## How it fits together
 
@@ -12,8 +12,8 @@ This package builds the certified template. `createReport` in `@zkpassport/sdk/r
    (`scripts/make-design-spec.mjs`): static artwork, empty form fields, the verifier and the buttons.
 2. **Certification.** `scripts/certify.mjs` signs it with an Acrobat certification signature that allows
    one later change: filling in form fields. The signature covers the verifier and the page.
-3. **Fill.** The SDK writes the proof and the printed values into the form fields, in the holder's browser,
-   as an incremental update. The certification stays valid.
+3. **Fill.** `createReport` writes the proof and the printed values into the form fields, in the holder's
+   browser, as an incremental update. The certification stays valid.
 4. **Verify.** The verifier (`src/`) checks the proof against the verification keys and registry roots it
    carries, checks each commitment and device attestation, and compares the printed values.
 
@@ -27,8 +27,8 @@ Results are never stored: the page goes back to "Not checked" each time the PDF 
 | File | What it is |
 | --- | --- |
 | `report-template.pdf` | The certified template |
-| `report-template.json` | Where its form fields and row boxes are, so the SDK fills without parsing the PDF |
-| `verifier.mjs` | The verifier as a module; the SDK derives the printed values with it |
+| `report-template.json` | Where its form fields and row boxes are, so the fill does not parse the PDF |
+| `verifier.mjs` | The verifier as a module; the fill derives the printed values with it |
 
 The verifier pins the registry roots and verification keys of the day it was built. A proof made against a
 newer root, circuit version or document type is refused until the set is rebuilt and certified again.
@@ -66,7 +66,7 @@ for the audit of the proof verification.
 bun run test
 ```
 
-Builds and certifies the template, fills it with test proofs through the SDK, and runs the verifier against
+Builds and certifies the template, fills it with test proofs, and runs the verifier against
 them in a simulated Acrobat. Set `PYHANKO_PYTHON` to a Python with pyhanko to also have an independent
 validator confirm the certification after filling and reject each forgery (`scripts/python`).
 

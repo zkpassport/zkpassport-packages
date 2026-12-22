@@ -17,6 +17,7 @@
     "@walletconnect/ethereum-provider": "^2.22.2",
     "@zkpassport/onchain-credentials": "workspace:*",
     "@zkpassport/registry": "workspace:*",
+    "@zkpassport/report-template": "workspace:*",
     "@zkpassport/sdk": "workspace:*",
     "@zkpassport/ui": "workspace:*",
     "@zkpassport/utils": "workspace:*",

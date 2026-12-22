@@ -1,5 +1,3 @@
-import type { ProofResult } from "@zkpassport/utils"
-import { SolidityVerifier } from "../solidity-verifier"
 import { fillTemplate, type ReportTemplateManifest } from "./fill"
 import { sealIdentity, type SealedIdentity } from "./seal"
 
@@ -51,11 +49,6 @@ type ReportDetails = {
    * them can read them from the report. On by default; needs all three to be disclosed.
    */
   sealIdentity?: boolean
-}
-
-export type CreateReportOptions = ReportDetails & {
-  /** The `outer_evm_count_N` proof of a request made in `compressed-evm` mode. */
-  proof: ProofResult
 }
 
 export type Report = {
@@ -125,26 +118,11 @@ export async function loadReportTemplate(baseUrl: string): Promise<ReportTemplat
 }
 
 /**
- * Fills a certified report template with a proof and the values it proves. The report verifies
- * itself in Adobe Acrobat, offline, and the fill keeps the template's certification valid.
- * @throws When the template's verifier does not accept the proof, for example because the proof
- * uses registry roots newer than the template.
+ * Fills a certified report template with an outer EVM proof and the values it proves, as one
+ * incremental update that keeps the template's certification valid.
+ * @throws When the template's verifier does not accept the proof.
  */
-export async function createReport(options: CreateReportOptions): Promise<Report> {
-  const { proof, domain, scope } = options
-  const parameters = SolidityVerifier.getParameters({ proof, domain, scope })
-  return createReportFromProofData({
-    ...options,
-    data: {
-      ...parameters.proofVerificationData,
-      circuit: `${proof.name} ${proof.version}`,
-      committedInputs: parameters.committedInputs,
-    },
-  })
-}
-
-/** {@link createReport} for a proof already in the form an on-chain verifier takes. */
-export async function createReportFromProofData(
+export async function createReport(
   options: ReportDetails & { data: ReportProofData },
 ): Promise<Report> {
   const { template, data, domain, scope } = options

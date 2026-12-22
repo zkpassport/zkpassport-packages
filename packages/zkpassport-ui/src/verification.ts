@@ -78,10 +78,6 @@ export type VerificationOptions =
       policyId?: string
       mode?: ProofMode
       mint?: never
-      /**
-       * Also asks for a report: a PDF of the result that verifies itself in Adobe Acrobat,
-       * offline. It arrives as `report` in `onSuccess`. The proof is made in `compressed-evm` mode.
-       */
       report?: boolean | PopupReportConfig
     })
   | (BaseVerificationOptions & {
