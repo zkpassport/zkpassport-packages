@@ -35,6 +35,8 @@ export type PassportViewModel = {
   mrz: string
   // How the ID was verified; absent on records saved before the field existed (a chip read)
   verificationMethod?: VerificationMethod
+  // Its number isn't a dependable identifier: only a request that needs none is answered
+  uniqueIdentifier?: false
   // First name (without middle names and secondary given names) and last name
   name: string
   // First name (including middle names and secondary given names) and last name
@@ -471,6 +473,8 @@ export type QRCodeData = {
   uniqueIdentifierType: NullifierType | null
   oprfKeyId: string | null
   returnDeepLink: string | null
+  // The bridge envelope version the request link asks for (`bv`); a link without one means 1
+  bridgeEnvelopeVersion?: 1 | 2
   // The credentials the service accepts; null means the default policy
   allowedVerificationMethods: AllowedVerificationMethod[] | null
   // The credentials the service accepts for an address; null or absent means the ones it accepts for the ID

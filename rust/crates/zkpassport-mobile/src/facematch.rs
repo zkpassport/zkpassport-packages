@@ -23,7 +23,7 @@ pub struct FacematchResult {
     pub app_version: String,
     pub mode: FacematchMode,
     pub id: IdData,
-    /// The faceprint of the ID's photo: 512 values.
+    /// The faceprint of the ID's photo: 128 values.
     pub id_photo_faceprint: Vec<f32>,
     /// The cosine similarity of the two faceprints, and the least the face model accepts.
     pub similarity: f32,

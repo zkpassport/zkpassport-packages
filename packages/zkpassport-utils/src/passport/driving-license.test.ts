@@ -71,12 +71,12 @@ describe("driving licence", () => {
     expect(() => parseAamvaBarcode(withElement(CALIFORNIA, "DCG", "MEX"))).toThrow("country")
   })
 
-  test("refuses a non-driver ID card, whose only subfile is an ID one", () => {
+  test("reads a non-driver ID card, whose only subfile is an ID one, as an ID card", () => {
     const idCard = CALIFORNIA.replace("080102DL00410288", "080102ID00410288").replace(
       "DLDAQ",
       "IDDAQ",
     )
-    expect(() => parseAamvaBarcode(idCard)).toThrow("identification card")
+    expect(drivingLicenseToMrz(parseAamvaBarcode(idCard)).slice(0, 5)).toBe("IDUSA")
   })
 
   test("writes an expiry past the lifetime date as it, so it stays in the circuits' window", () => {

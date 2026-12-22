@@ -101,12 +101,17 @@ import {
   getOprfPkHashFromDisclosureProof,
   getOprfPkHashFromOuterProof,
   OPRF_DEFAULT_KEY_ID,
+  DEFAULT_OPRF_PUB_KEY_HASH,
   getOprfPublicKey,
   hashOprfPublicKey,
   Query,
   TEST_ANDROID_ROOT_KEY_HASH,
   TEST_APP_ATTEST_ROOT_KEY_HASH,
   TEST_PLAY_INTEGRITY_PUBKEY_HASH,
+  IDCredential,
+  IDCredentialConfig,
+  getDiscloseMask,
+  type PassportViewModel,
 } from "@zkpassport/utils"
 import { type AddressLocation, getAddressLocationBytes } from "@zkpassport/utils/proof-of-address"
 import { QueryResultErrors } from "./types"
@@ -189,6 +194,19 @@ export function withDocumentType(query: Query): Query {
   return { ...query, document_type: { ...query.document_type, disclose: true } }
 }
 
+/** Whether the disclosure is made of bytes and reveals every requested field, names without gaps */
+function disclosesRequestedFields(bytes?: number[], mask?: number[], query: Query = {}): boolean {
+  if (bytes?.length !== 90 || mask?.length !== 90) return false
+  if (!bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return false
+  if (!mask.every((b) => b === 0 || b === 1)) return false
+  const document = { mrz: "<".repeat(bytes[0] === 80 ? 88 : 90) } as PassportViewModel
+  const fields = Object.fromEntries(Object.entries(query).filter(([key]) => !key.endsWith("name")))
+  const required = getDiscloseMask(document, fields)
+  const nameWindow = getDiscloseMask(document, { fullname: { disclose: true } })
+  const nameMask = mask.filter((_, i) => nameWindow[i]).join("")
+  return required.every((bit, i) => !bit || mask[i] === 1) && !/10+1/.test(nameMask)
+}
+
 export class PublicInputChecker {
   public static checkDiscloseBytesPublicInputs(
     proof: ProofResult,
@@ -204,6 +222,20 @@ export class PublicInputChecker {
     const disclosedBytes =
       (proof.committedInputs?.disclose_bytes as DiscloseCommittedInputs)?.disclosedBytes ??
       (proof.committedInputs?.disclose_bytes_evm as DiscloseCommittedInputs)?.disclosedBytes
+    const discloseMask =
+      (proof.committedInputs?.disclose_bytes as DiscloseCommittedInputs)?.discloseMask ??
+      (proof.committedInputs?.disclose_bytes_evm as DiscloseCommittedInputs)?.discloseMask
+    if (!disclosesRequestedFields(disclosedBytes, discloseMask, originalQuery)) {
+      console.warn("The disclosed data does not reveal all the requested fields")
+      isCorrect = false
+      queryResultErrors.document_type = {
+        disclose: {
+          expected: "All requested fields disclosed",
+          received: `Mask ${discloseMask?.join("")}`,
+          message: "The disclosed data does not reveal all the requested fields",
+        },
+      }
+    }
     const layout = disclosedBytes?.[0]
       ? String.fromCharCode(disclosedBytes[0]) === "P"
         ? "passport"
@@ -1815,7 +1847,10 @@ export class PublicInputChecker {
       queryResult.nationality.in &&
       queryResult.nationality.in.result
     ) {
-      if (!queryResult.nationality.in.expected?.every((country) => countryList.includes(country))) {
+      if (
+        countryList.length !== queryResult.nationality.in.expected?.length ||
+        !queryResult.nationality.in.expected?.every((country) => countryList.includes(country))
+      ) {
         console.warn("Nationality inclusion list does not match the one from the query results")
         isCorrect = false
         queryResultErrors.nationality = {
@@ -1874,6 +1909,7 @@ export class PublicInputChecker {
       queryResult.issuing_country.in.result
     ) {
       if (
+        countryList.length !== queryResult.issuing_country.in.expected?.length ||
         !queryResult.issuing_country.in.expected?.every((country) => countryList.includes(country))
       ) {
         console.warn("Issuing country inclusion list does not match the one from the query results")
@@ -4495,6 +4531,20 @@ export class PublicInputChecker {
     isCorrect = isCorrect && isQueryComplete
     queryResultErrors = { ...queryResultErrors, ...completenessErrors }
 
+    // Some checks above only run when the result says the condition held
+    for (const [field, config] of Object.entries(originalQuery)) {
+      if (["bind", "sanctions", "facematch", "policy"].includes(field) || !config) continue
+      const result = queryResult[field as IDCredential] as Record<string, any> | undefined
+      for (const op of ["eq", "gte", "gt", "lte", "lt", "range", "in", "out", "disclose"]) {
+        const requested = (config as IDCredentialConfig)[op as keyof IDCredentialConfig]
+        if (requested === undefined || requested === false) continue
+        if (op === "disclose" ? result?.disclose === undefined : result?.[op]?.result !== true) {
+          console.warn(`The result does not satisfy the requested ${field} ${op}`)
+          isCorrect = false
+        }
+      }
+    }
+
     // Verify OPRF public key if the proof uses a salted nullifier
     if (
       isCorrect &&
@@ -4503,8 +4553,11 @@ export class PublicInputChecker {
         uniqueIdentifierType === NullifierType.SALTED_MOCK)
     ) {
       try {
-        const oprfPk = await getOprfPublicKey(oprfKeyId ?? OPRF_DEFAULT_KEY_ID)
-        const expectedPkHash = await hashOprfPublicKey(oprfPk)
+        const keyId = oprfKeyId ?? OPRF_DEFAULT_KEY_ID
+        const expectedPkHash =
+          keyId === OPRF_DEFAULT_KEY_ID
+            ? DEFAULT_OPRF_PUB_KEY_HASH
+            : await hashOprfPublicKey(await getOprfPublicKey(keyId))
 
         const proofPkHash = oprfPublicKeyHash
         if (proofPkHash === undefined || proofPkHash !== expectedPkHash) {
