@@ -5,6 +5,10 @@
 import vectors from "../conformance/vectors.json"
 import { ProofType } from "../src/circuits"
 import { getAgeParameterCommitment } from "../src/circuits/age"
+import {
+  type AddressParameters,
+  getAddressParameterCommitment,
+} from "../src/circuits/proof-of-address"
 import { formatBoundData, getBindParameterCommitment } from "../src/circuits/bind"
 import { getIdFromChain } from "../src/utils"
 import { getCountryParameterCommitment } from "../src/circuits/country"
@@ -23,6 +27,8 @@ const hex = (b: bigint) => "0x" + b.toString(16).padStart(64, "0")
 describe("Conformance vectors", () => {
   test("every vector is checked here", () => {
     expect(vectors.vectors.map((v) => v.proofType).sort()).toEqual([
+      "address",
+      "address",
       "age",
       "attested_id",
       "attested_id",
@@ -162,6 +168,27 @@ describe("Conformance vectors", () => {
   ] as const)("%s", async (name, proofType) => {
     const { params, commitment } = byType[name]
     const result = await getDateParameterCommitment(proofType, params.minDate, params.maxDate)
+    expect(hex(result)).toEqual(commitment)
+  })
+
+  // A chip's address, disclosed, and an address typed on the Android app with its location
+  // reading. The vectors hold hashes and roots as hex, since JSON has no bigints.
+  test.each(["address_chip_disclosed", "address_self_declared_android"])("%s", async (name) => {
+    const { params, commitment } = byName[name]
+    const anchors =
+      params.anchors.kind === "attested"
+        ? {
+            kind: "attested" as const,
+            attestationRootKeyLeaf: BigInt(params.anchors.attestationRootKeyLeaf),
+            environment: BigInt(params.anchors.environment),
+            appIdHash: BigInt(params.anchors.appIdHash),
+            androidPlayIntegrityAnchor: BigInt(params.anchors.androidPlayIntegrityAnchor),
+            androidAttestationRevocationRoot: BigInt(
+              params.anchors.androidAttestationRevocationRoot,
+            ),
+          }
+        : params.anchors
+    const result = await getAddressParameterCommitment({ ...params, anchors } as AddressParameters)
     expect(hex(result)).toEqual(commitment)
   })
 })

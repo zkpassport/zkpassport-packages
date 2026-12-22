@@ -45,6 +45,8 @@ export type ServiceConfig = {
   devMode?: boolean
   /** The credentials your service accepts; signed credentials only unless set */
   allowedVerificationMethods?: AllowedVerificationMethod[]
+  /** The credentials an address may come from; the ones in allowedVerificationMethods unless set */
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[]
 }
 
 /** Points the flow at your own deployment of the services ZKPassport runs. */
@@ -440,6 +442,7 @@ function toPopupRequest(
     // Left unset when not configured, so the SDK's own default applies
     uniqueIdentifierType: identifier ? IDENTIFIER_TYPES[identifier] : undefined,
     allowedVerificationMethods: service.allowedVerificationMethods,
+    allowedAddressVerificationMethods: service.allowedAddressVerificationMethods,
   }
   for (const key of Object.keys(config) as Array<keyof PopupRequestConfig>) {
     if (config[key] === undefined) delete config[key]

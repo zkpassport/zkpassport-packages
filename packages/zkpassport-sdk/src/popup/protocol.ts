@@ -41,6 +41,7 @@ export type PopupRequestConfig = {
   bridgeUrl?: string
   cloudProverUrl?: string
   allowedVerificationMethods?: AllowedVerificationMethod[]
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[]
 }
 
 export type PopupCredentialOutcome = {

@@ -89,6 +89,11 @@ describe("Parameter Commitments", () => {
       expect(getCommittedInputCount("facematch", false)).toEqual(5 + 2)
       expect(getCommittedInputCount("facematch")).toEqual(6 + 2)
     })
+
+    test("an address proof commits its 509-byte buffer, as 17 fields outside the EVM", () => {
+      expect(getCommittedInputCount("address_evm")).toEqual(509 + 3)
+      expect(getCommittedInputCount("address")).toEqual(17 + 2)
+    })
   })
 
   test("Facematch with an integrity anchor and revocation root, as on Android", async () => {

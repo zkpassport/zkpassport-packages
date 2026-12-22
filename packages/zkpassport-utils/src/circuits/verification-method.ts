@@ -10,11 +10,14 @@ export {
   DEFAULT_ALLOWED_VERIFICATION_METHODS,
   getTierForVerificationMethod,
   isVerificationMethodAllowed,
+  isAddressVerificationMethodAllowed,
   expandAllowedVerificationMethods,
   parseVerificationMethod,
   parseAllowedVerificationMethod,
   parseAllowedVerificationMethods,
   serializeAllowedVerificationMethods,
+  parseAllowedAddressVerificationMethods,
+  serializeAllowedAddressVerificationMethods,
 } from "../types/verification-method"
 export type { AllowedVerificationMethod } from "../types/verification-method"
 

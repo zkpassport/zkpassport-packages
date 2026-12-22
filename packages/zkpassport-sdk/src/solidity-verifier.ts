@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import {
+  AddressCommittedInputs,
   AgeCommittedInputs,
   BindCommittedInputs,
   circuitVersionToBytes32,
@@ -206,6 +207,12 @@ export class SolidityVerifier {
           proof.committedInputs[circuitName] as FacematchCommittedInputs,
           commitsRevocationRoot,
         )
+      } else if (circuitName === "address_evm") {
+        const value = proof.committedInputs[circuitName] as AddressCommittedInputs
+        compressedCommittedInputs =
+          ProofType.ADDRESS.toString(16).padStart(2, "0") +
+          ProofTypeLength[ProofType.ADDRESS].evm.toString(16).padStart(4, "0") +
+          bytesToHex(Uint8Array.from(value.bytes))
       } else {
         throw new Error(`Unsupported circuit for EVM verification: ${circuitName}`)
       }

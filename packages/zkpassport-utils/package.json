@@ -1,6 +1,6 @@
 {
   "name": "@zkpassport/utils",
-  "version": "0.44.0-beta.4",
+  "version": "0.44.0-beta.6",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -51,6 +51,10 @@
       "import": "./dist/esm/merkle-tree/index.js",
       "require": "./dist/cjs/merkle-tree/index.cjs"
     },
+    "./mock-attestations": {
+      "import": "./dist/esm/mock-attestations/index.js",
+      "require": "./dist/cjs/mock-attestations/index.cjs"
+    },
     "./mock-passports": {
       "import": "./dist/esm/mock-passports/index.js",
       "require": "./dist/cjs/mock-passports/index.cjs"
@@ -98,6 +102,10 @@
     "./document-coverage": {
       "import": "./dist/esm/document-coverage/index.js",
       "require": "./dist/cjs/document-coverage/index.cjs"
+    },
+    "./proof-of-address": {
+      "import": "./dist/esm/proof-of-address/index.js",
+      "require": "./dist/cjs/proof-of-address/index.cjs"
     }
   },
   "scripts": {

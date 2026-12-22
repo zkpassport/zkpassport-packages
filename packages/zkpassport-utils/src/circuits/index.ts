@@ -294,6 +294,10 @@ export function getCommittedInputCount(
       return getFacematchCommittedInputLength(commitsRevocationRoot).standard + typeAndLengthSize
     case "facematch_evm":
       return getFacematchCommittedInputLength(commitsRevocationRoot).evm + typeAndLengthSize
+    case "address":
+      return ProofTypeLength[ProofType.ADDRESS].standard + typeAndLengthSize
+    case "address_evm":
+      return ProofTypeLength[ProofType.ADDRESS].evm + typeAndLengthSize
     default:
       throw new Error(`Unknown circuit name: ${circuitName}`)
   }
@@ -321,6 +325,8 @@ export enum ProofType {
   FACEMATCH = 10,
   // The device attestation of a Tier 2 base proof, with the face match parameters
   ATTESTED_ID = 11,
+  // A residential address, checked against its evidence
+  ADDRESS = 12,
 }
 
 export const ProofTypeLength = {
@@ -336,6 +342,7 @@ export const ProofTypeLength = {
   [ProofType.SANCTIONS_EXCLUSION]: { evm: 33, standard: 2 },
   [ProofType.FACEMATCH]: { evm: 130, standard: 6 },
   [ProofType.ATTESTED_ID]: { evm: 130, standard: 6 },
+  [ProofType.ADDRESS]: { evm: 509, standard: 17 },
 }
 
 export {
@@ -363,3 +370,4 @@ export * from "./bind"
 export * from "./facematch"
 export * from "./sanctions/leaves"
 export * from "./aztec"
+export * from "./proof-of-address"
