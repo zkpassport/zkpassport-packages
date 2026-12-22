@@ -56,7 +56,6 @@ export async function runHeadlessApp({
   const origin =
     (/localhost|192\.168\.|127\.0/.test(request.domain) ? "http://" : "https://") + request.domain
   const bridge = await Bridge.join(`obsidion:${request.pubkey}?d=${origin}`, {
-    envelopeVersion: request.bridgeEnvelopeVersion,
     bridgeUrl: request.service.bridgeUrl,
     originOnConnect: true,
     pinOrigin: false,
@@ -157,7 +156,6 @@ type ParsedRequest = {
   service: { bridgeUrl?: string; scope?: string; [key: string]: unknown }
   mode: ProofMode
   devMode: boolean
-  bridgeEnvelopeVersion: 1 | 2
 }
 
 /** Read a request URL the way the app's src/hooks/useParseDeepLinkParams.ts does */
@@ -170,7 +168,6 @@ function parseRequestUrl(requestUrl: string): ParsedRequest {
     service: decodeBase64Json(params.get("s")!),
     mode: (params.get("m") ?? "fast") as ProofMode,
     devMode: params.get("dev") === "1",
-    bridgeEnvelopeVersion: params.get("bv") === "2" ? 2 : 1,
   }
 }
 
