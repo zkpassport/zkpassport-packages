@@ -416,22 +416,24 @@ fn mrz_ranges(mrz: &str, f: &DiscloseFields) -> Vec<(usize, usize)> {
     let bytes = mrz.as_bytes();
     let is_id = mrz.len() == 90;
     let ln_start = if is_id { 60 } else { 5 };
+    let name_field_end = (if is_id { 90 } else { 44 }).min(bytes.len());
+    let name_field = &bytes[..name_field_end];
     let mut ranges = Vec::new();
 
     // lastname: [ln_start, indexOf("<<", ln_start)+2]
-    let last_end = offset_in(bytes, b"<<", ln_start);
+    let last_end = offset_in(name_field, b"<<", ln_start);
     if f.lastname {
-        ranges.push((ln_start, last_end + 2));
+        ranges.push((ln_start, (last_end + 2).min(name_field_end)));
     }
     // firstname
     if f.firstname {
-        let mut fn_start = offset_in(bytes, b"<<", ln_start) + 2;
+        let mut fn_start = offset_in(name_field, b"<<", ln_start) + 2;
         let mut no_sep = false;
         if fn_start > 0 && fn_start < bytes.len() && bytes[fn_start] == b'<' {
-            fn_start = offset_in(bytes, b"<", ln_start) + 1;
+            fn_start = offset_in(name_field, b"<", ln_start) + 1;
             no_sep = true;
         }
-        let fn_end = offset_in(bytes, b"<", fn_start);
+        let fn_end = offset_in(name_field, b"<", fn_start);
         ranges.push((fn_start - if no_sep { 1 } else { 2 }, fn_end));
     }
     if f.fullname {
@@ -765,5 +767,15 @@ mod tests {
             bound_to("aztec"),
             [user_address_entry, vec![2, 0, 4, 0x7b, 0x6e, 0xd2, 0x98]].concat()
         );
+    }
+
+    #[test]
+    fn name_ranges_stay_within_the_name_field_when_the_name_fills_it() {
+        let mrz = concat!(
+            "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFLI",
+            "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<<02"
+        );
+        let fields = DiscloseFields { firstname: true, lastname: true, ..Default::default() };
+        assert!(disclose_mask(mrz, &fields)[44..].iter().all(|&bit| bit == 0));
     }
 }
