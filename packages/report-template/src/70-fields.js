@@ -288,7 +288,7 @@
     var o = outcome(r, marks), at = nowText();
     var labels = [], i;
     for (i = 0; i < marks.length; i++) if (!marks[i].ok) labels.push(marks[i].label || marks[i].name);
-    if (o.kind === "valid") return "Checked at " + at + "." + (marks.length ? " All " + marks.length + " printed values match the proof." : "") + (r.sealed ? " The holder's details are sealed." : "");
+    if (o.kind === "valid") return "Checked at " + at + "." + (marks.length ? " All " + marks.length + " printed values match the proof." : "");
     if (o.kind === "failed") return "Not proven by this proof: " + o.failed.join(", ") + ". Checked at " + at + ".";
     if (o.kind === "mismatch") return "The proof is valid, but these printed values differ from it: " + labels.join(", ") + ". Checked at " + at + ".";
     return capital(r.reason) + ". Checked at " + at + ".";

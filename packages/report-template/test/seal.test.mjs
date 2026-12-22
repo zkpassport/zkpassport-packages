@@ -12,15 +12,15 @@ const HOLDER = { name: "JOHNNY SILVERHAND", birthDate: "1988-11-12", documentNum
 const { bundle, sealed } = sealedFixture("all_subproofs", REQ);
 const { ZKPV } = loadZKPV();
 
-test("the sealed bundle still verifies; the holder rows say Sealed and the statements stay readable", () => {
+test("the sealed bundle still verifies; the holder rows say Encrypted and the statements stay readable", () => {
   const r = ZKPV.verifyBundle(Array.from(bundle));
   assert.equal(r.status, "valid", r.reason);
   assert.equal(r.sealed, true);
   const v = Object.fromEntries(r.fields.map((f) => [f.name, f.value]));
-  assert.equal(v.holderName, "Sealed");
-  assert.equal(v.birthDate, "Sealed");
-  assert.equal(v.documentNumber, "Sealed");
-  assert.equal(v.nationality, "Sealed");
+  assert.equal(v.holderName, "Encrypted");
+  assert.equal(v.birthDate, "Encrypted");
+  assert.equal(v.documentNumber, "Encrypted");
+  assert.equal(v.nationality, "Encrypted");
   assert.equal(v.claim1, "Nationality is one of: AUS, FRA, USA, GBR");
   assert.equal(Buffer.from(bundle).includes(Buffer.from("SILVERHAND")), false);
 });

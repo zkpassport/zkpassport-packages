@@ -415,14 +415,14 @@
       d = rec && !sealed ? rec.data : null;
       layout = d && mrzLayout(d, method);
       s = layout && mrzNameField(d, layout.name[0], layout.name[1]);
-      fields.push(field("holderName", "Name", "text", sealed ? "Sealed" : s ? mrzName(s) : "Not disclosed", ""));
+      fields.push(field("holderName", "Name", "text", sealed ? "Encrypted" : s ? mrzName(s) : "Not disclosed", ""));
       s = layout && mrzField(d, layout.birth[0], layout.birth[1]);
-      fields.push(field("birthDate", "Date of birth", "text", sealed ? "Sealed" : mrzDate(s, t) || "Not disclosed", ""));
+      fields.push(field("birthDate", "Date of birth", "text", sealed ? "Encrypted" : mrzDate(s, t) || "Not disclosed", ""));
       s = layout && mrzField(d, layout.number[0], layout.number[1]);
-      fields.push(field("documentNumber", "Document number", "text", sealed ? "Sealed" : s ? s.replace(/<+$/, "") : "Not disclosed", ""));
+      fields.push(field("documentNumber", "Document number", "text", sealed ? "Encrypted" : s ? s.replace(/<+$/, "") : "Not disclosed", ""));
       s = layout && mrzField(d, layout.nationality[0], layout.nationality[1]);
       // An Aadhaar proves no nationality: its record says XXX
-      fields.push(field("nationality", "Nationality", "text", sealed ? "Sealed" : s && s !== "XXX" ? s : "Not disclosed", ""));
+      fields.push(field("nationality", "Nationality", "text", sealed ? "Encrypted" : s && s !== "XXX" ? s : "Not disclosed", ""));
 
       rec = onlyRecord(records, "BIND");
       v = rec && !rec.sealed ? bound(rec.data) : {};
@@ -473,7 +473,7 @@
       // Every commitment of the proof, with what it commits to
       for (i = 0; i < MAX_COMMITMENTS; i++) {
         fields.push(i < records.length
-          ? field("commitment" + (i + 1), "Commitment " + (i + 1), "text", pad(RECORD_TEXT[records[i].type] + (records[i].sealed ? ", sealed" : ""), 30) + "0x" + bytesToHex(commitments[i], 0, 32), "")
+          ? field("commitment" + (i + 1), "Commitment " + (i + 1), "text", pad(RECORD_TEXT[records[i].type] + (records[i].sealed ? ", encrypted" : ""), 30) + "0x" + bytesToHex(commitments[i], 0, 32), "")
           : field("commitment" + (i + 1), "Commitment " + (i + 1), "blank", "", ""));
       }
     } catch (e3) { return res("invalid", e3.message); }

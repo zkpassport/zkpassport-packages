@@ -20,7 +20,7 @@ import { addCertificationPlaceholder } from "./certify.mjs";
 import { BUTTON_NAME, BUTTON_SCRIPT, UNSEAL_BUTTON_NAME, UNSEAL_BUTTON_SCRIPT, EMBEDDED_JS_NAMES, addDocumentScripts, addResealActions, embeddedVerifierSource } from "./make-sample-pdfs.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const TEMPLATE_VERSION = "report-template-4";
+export const TEMPLATE_VERSION = "report-template-5";
 export const SPEC_FILE = path.join(root, "docs", "design", "zkpassport-report-spec.json");
 const FONT_DIR = path.join(root, "assets", "fonts");
 
@@ -65,6 +65,8 @@ const ICON = {
   cross: "M -2.2 -2.2 L 2.2 2.2 M 2.2 -2.2 L -2.2 2.2",
   alert: "M 0 -2.9 L 0 0.6",
   clock: "M 0 -2.7 L 0 0 L 1.9 1.3",
+  lockBody: "M -2.3 -0.4 L 2.3 -0.4 L 2.3 2.9 L -2.3 2.9 Z",
+  lockShackle: "M -1.4 -0.4 L -1.4 -1.5 C -1.4 -3.3 1.4 -3.3 1.4 -1.5 L 1.4 -0.4",
 };
 
 // The on appearance of a state check box: an optional rounded pill, a round icon and one line of Inter text. The artwork is
@@ -78,6 +80,10 @@ function stateArtOperators(e, font, fontKey) {
     const faint = rgb(...e.iconColor.map((c, i) => 0.25 * c + 0.75 * [0.953, 0.961, 0.996][i]));
     ops.push(...drawEllipse({ x: cx, y: cy, xScale: r - 1, yScale: r - 1, borderColor: faint, borderWidth: 1.6 }));
     ops.push(...drawSvgPath("M 0 " + -(r - 1) + " A " + (r - 1) + " " + (r - 1) + " 0 0 1 " + (r - 1) + " 0", { x: cx, y: cy, borderColor: ic, borderWidth: 1.6, borderLineCap: LineCapStyle.Round }));
+  } else if (e.icon === "lock") {
+    ops.push(...drawEllipse({ x: cx, y: cy, xScale: r - 0.6, yScale: r - 0.6, borderColor: ic, borderWidth: 1.1 }));
+    ops.push(...drawSvgPath(ICON.lockBody, { x: cx, y: cy, borderColor: ic, borderWidth: 1 }));
+    ops.push(...drawSvgPath(ICON.lockShackle, { x: cx, y: cy, borderColor: ic, borderWidth: 1, borderLineCap: LineCapStyle.Round }));
   } else if (e.icon === "clock") {
     ops.push(...drawEllipse({ x: cx, y: cy, xScale: r - 0.6, yScale: r - 0.6, borderColor: ic, borderWidth: 1.1 }));
     ops.push(...drawSvgPath(ICON.clock, { x: cx, y: cy, scale: s, borderColor: ic, borderWidth: 1.1, borderLineCap: LineCapStyle.Round }));

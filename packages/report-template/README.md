@@ -1,8 +1,12 @@
 # @zkpassport/report-template
 
 The PDF report that verifies itself. A report carries a ZKPassport outer EVM proof and its own verifier as
-document JavaScript. Pressing **Verify proof** in Adobe Acrobat or Acrobat Reader checks the proof on the
-reader's computer, offline, and compares every value printed in the report with what the proof says.
+document JavaScript. It has two steps in Adobe Acrobat or Acrobat Reader, both on the reader's computer and offline:
+
+1. **Verify checks** checks the proof and compares every value printed in the report with what the proof says.
+2. **Verify user** asks for the holder's name, date of birth and document number, decrypts the holder's details with
+   them, verifies the report again and shows the details in the User verification section until the PDF is saved,
+   printed or closed, or for two minutes.
 
 This package builds the certified template, and fills it: `createReport` in `fill/`.
 
@@ -75,7 +79,7 @@ validator confirm the certification after filling and reject each forgery (`scri
 - The test signer is not trusted by Acrobat. Production needs a document-signing certificate on Adobe's
   trust list, and a scheduled job that runs the release script.
 - Disclosure commitments are unsalted, so a guessed identity can be confirmed against a report even when
-  its holder details are sealed. See [docs/salted-commitment-proposal.md](docs/salted-commitment-proposal.md).
+  its holder details are encrypted. See [docs/salted-commitment-proposal.md](docs/salted-commitment-proposal.md).
 - The attestation revocation registry is not deployed yet, so an Android attestation passes only with an
   empty revocation root.
 - Checked in a simulated Acrobat and with pyhanko. Real Acrobat on Windows and Mac needs a manual pass

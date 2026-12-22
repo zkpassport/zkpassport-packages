@@ -1,4 +1,4 @@
-/* Document-level shell. Pressing Verify proof writes the result into the page (status banner, ticks, tints); it shows no dialog. Only the embedded build (dist/zkpassport-verifier-embedded.js) contains this file: the PDF carries
+/* Document-level shell. Pressing Verify checks writes the result into the page (status banner, ticks, tints); it shows no dialog. Only the embedded build (dist/zkpassport-verifier-embedded.js) contains this file: the PDF carries
  * the verifier as document JavaScript, so nothing is installed. The result can be trusted only as far as the PDF's origin:
  * code inside a PDF is chosen by whoever made the PDF. Acrobat's certification signature is what binds this code to a signer. */
 (function (Z) {
@@ -35,7 +35,9 @@
     return !!Z.pending;
   }
 
-  var CLAIMS = 9, NOT_CHECKED = "Press Verify proof to check this report in Adobe Acrobat or Acrobat Reader.";
+  var CLAIMS = 9, NOT_CHECKED = "Press Verify checks to check this certificate in Adobe Acrobat or Acrobat Reader.";
+  var USER_STATUS = "The holder's details are encrypted. Verify user asks for the name, date of birth and document number, and checks them against the proof.";
+  var USER_INITIAL = [["zkpv.userNone", "Yes"], ["zkpv.userBusy", "Off"], ["zkpv.userOk", "Off"], ["zkpv.userStatus", USER_STATUS]];
   // Puts the page back to Not checked. It runs when the PDF opens, so a result is only ever on the page because this
   // verifier put it there in this session: a copy saved with results, or with results typed into its fields, opens clean.
   function reset(doc) {
@@ -47,8 +49,8 @@
       pairs.push(["zkpc.claim" + i, fieldText(doc, "zkp.claim" + i).replace(/\s+/g, "") ? "Yes" : "Off"]);
       for (k = 0; k < states.length; k++) pairs.push([states[k] + ".claim" + i, "Off"]);
     }
-    if (fieldText(doc, "zkpv.sealed").replace(/\s+/g, "")) for (i = 0; i < SEALED_FIELDS.length; i++) pairs.push([SEALED_FIELDS[i], "Sealed"]);
-    setQuiet(doc, pairs);
+    if (fieldText(doc, "zkpv.sealed").replace(/\s+/g, "")) for (i = 0; i < SEALED_FIELDS.length; i++) pairs.push([SEALED_FIELDS[i], "Encrypted"]);
+    setQuiet(doc, pairs.concat(USER_INITIAL));
   }
 
   // Each statement row has one pre-drawn icon per kind of statement; the proof decides which one shows.
@@ -114,9 +116,9 @@
     if (!Z.revealSteps || !Z.revealSteps.length) { Z.revealSteps = null; stopTimer(); }
   };
 
-  // ---- Open the sealed identity (name, date of birth, document number) with the holder's details ----
-  // The details are shown in a dialog only; nothing is written into the page, so a saved copy stays sealed.
-  var TITLE = "Open sealed details";
+  // ---- Verify user (step 2): decrypt the identity (name, date of birth, document number) with the holder's details ----
+  // The details show in the User verification section only until the PDF is saved, printed or closed, so a saved copy stays encrypted.
+  var TITLE = "Verify user", ASK = "Does this certificate belong to this user?\n\n";
   function say(msg, icon) { try { app.alert({ cTitle: TITLE, cMsg: msg, nIcon: icon === undefined ? 3 : icon }); } catch (e) { } }
   function fieldText(doc, name) {
     var f = null;
@@ -136,15 +138,15 @@
   function unseal(doc) {
     var sealedHex = fieldText(doc, "zkpv.sealed").replace(/\s+/g, ""), sealed, bytes, r, b, k, commitment, lock, website, subscope, scope, sub, i;
     var name, dob, num, method;
-    if (!sealedHex) { say("This report has no sealed details.", 1); return false; }
-    try { sealed = JSON.parse(textOf(Z.bundleUtil.hexToBytes(sealedHex))); } catch (e) { say("The sealed details are damaged.", 0); return false; }
+    if (!sealedHex) { say("This certificate has no encrypted details.", 1); return false; }
+    try { sealed = JSON.parse(textOf(Z.bundleUtil.hexToBytes(sealedHex))); } catch (e) { say("The encrypted details are damaged.", 0); return false; }
     try { bytes = readBundle(doc); r = Z.verifyBundle(bytes); } catch (e2) { r = null; }
-    if (!r || !r.ok) { say("The proof in this report is not valid, so its sealed details cannot be checked." + (r && r.reason ? "\n\n" + r.reason : ""), 0); return false; }
+    if (!r || !r.ok) { say("The proof in this certificate is not valid, so the user cannot be verified." + (r && r.reason ? "\n\n" + r.reason : ""), 0); return false; }
     b = Z.parseBundle(bytes);
     k = 5 + sealed.record;
     commitment = [];
     for (i = 0; i < 32; i++) commitment.push(b.publicInputs[32 * k + i]);
-    if ("0x" + hexOf(commitment) !== String(sealed.commitment).toLowerCase()) { say("The sealed details do not belong to the proof in this report.", 0); return false; }
+    if ("0x" + hexOf(commitment) !== String(sealed.commitment).toLowerCase()) { say("The encrypted details do not belong to the proof in this certificate.", 0); return false; }
     website = fieldText(doc, "zkp.website"); subscope = fieldText(doc, "zkp.subscope");
     for (i = 0; i < r.fields.length; i++) { if (r.fields[i].name === "website") scope = r.fields[i]; if (r.fields[i].name === "subscope") sub = r.fields[i]; }
     if (!scope || !sub || !Z.fieldCheck.compareTyped("scope", scope.value, scope.raw, website).ok || !Z.fieldCheck.compareTyped("scope", sub.value, sub.raw, subscope).ok) {
@@ -152,40 +154,40 @@
     }
     lock = null;
     for (i = 0; i < sealed.locks.length; i++) if (sealed.locks[i].type === "user-data") lock = sealed.locks[i];
-    if (!lock || lock.kdf.alg !== "scrypt" || lock.kdf.N > 131072 || lock.kdf.r > 8 || lock.kdf.p > 1) { say("This report's sealed details cannot be opened in Acrobat.", 0); return false; }
+    if (!lock || lock.kdf.alg !== "scrypt" || lock.kdf.N > 131072 || lock.kdf.r > 8 || lock.kdf.p > 1) { say("This certificate's encrypted details cannot be decrypted in Acrobat.", 0); return false; }
     method = b.publicInputs[b.publicInputs.length - 2] * 256 + b.publicInputs[b.publicInputs.length - 1];
-    name = ask("Step 1 of 3. The holder's full name, as written on the document:"); if (name === null || name === undefined) return false;
-    dob = ask("Step 2 of 3. The holder's date of birth, as YYYY-MM-DD:"); if (dob === null || dob === undefined) return false;
+    name = ask(ASK + "Step 1 of 3. The holder's full name, as written on the document:"); if (name === null || name === undefined) return false;
+    dob = ask(ASK + "Step 2 of 3. The holder's date of birth, as YYYY-MM-DD:"); if (dob === null || dob === undefined) return false;
     // An Aadhaar's QR code holds only the last four digits of its number
-    num = ask(method === 101 ? "Step 3 of 3. The last 4 digits of the Aadhaar number:" : "Step 3 of 3. The document number:"); if (num === null || num === undefined) return false;
+    num = ask(ASK + (method === 101 ? "Step 3 of 3. The last 4 digits of the Aadhaar number:" : "Step 3 of 3. The document number:")); if (num === null || num === undefined) return false;
     if (method === 101) num = "XXXXX" + String(num).replace(/[^0-9]/g, "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dob).replace(/^\s+|\s+$/g, ""))) { say("Type the date of birth as YYYY-MM-DD, for example 1988-11-12.", 1); return false; }
-    Z.unsealJob = { doc: doc, sealed: sealed, lock: lock, commitment: commitment, method: method, was: fieldText(doc, "zkpv.status"),
-      input: keyInput(name, dob, num, website, subscope) };
-    setQuiet(doc, [["zkpv.status", "Opening the sealed details. This takes a few seconds..."]]);
+    if (Z.openDoc) reseal(doc);
+    Z.unsealJob = { doc: doc, sealed: sealed, lock: lock, commitment: commitment, method: method, r: r, input: keyInput(name, dob, num, website, subscope) };
+    setQuiet(doc, [["zkpv.userNone", "Off"], ["zkpv.userBusy", "Yes"], ["zkpv.userStatus", "Decrypting the holder's details. This takes a few seconds..."]]);
     if (!later("zkpvEmbeddedVerify.unsealNow();")) return unsealNow();
     return undefined;
   }
 
   // The slow part: the key is made from the typed details with scrypt, so that guessing them is slow too.
   function unsealNow() {
-    var job = Z.unsealJob, doc, sealed, lock, key, cek, record, d, mask, salted, layout, i, rawName, part, off, out = [];
+    var job = Z.unsealJob, doc, sealed, lock, key, cek, record, d, mask, salted, layout, i, rawName, part, off, out = [], marks;
     Z.unsealJob = null;
     if (!job) return false;
     doc = job.doc; sealed = job.sealed; lock = job.lock;
-    function fail(msg, icon) { setQuiet(doc, [["zkpv.status", job.was]]); say(msg, icon); return false; }
+    function fail(msg, icon) { setQuiet(doc, USER_INITIAL); say(msg, icon); return false; }
     key = Z.scrypt(bytesOf(job.input), Z.sealCrypto.base64(lock.kdf.salt), lock.kdf.N, lock.kdf.r, lock.kdf.p, 32);
     try { cek = Z.aesGcmDecrypt(key, Z.sealCrypto.base64(lock.wrapped.iv), Z.sealCrypto.base64(lock.wrapped.ct), Z.sealCrypto.base64(lock.wrapped.tag), bytesOf("user-data")); }
-    catch (e3) { return fail("These details do not open the sealed record. Check the spelling of the name, the date of birth and the document number.", 1); }
+    catch (e3) { return fail("This certificate does not belong to the user you entered, or a detail is mistyped. Check the spelling of the name, the date of birth and the document number.", 1); }
     try { record = Z.aesGcmDecrypt(cek, Z.sealCrypto.base64(sealed.payload.iv), Z.sealCrypto.base64(sealed.payload.ct), Z.sealCrypto.base64(sealed.payload.tag), job.commitment); }
-    catch (e4) { return fail("The sealed record is damaged.", 0); }
-    if (hexOf(Z.sha256Field(record)) !== hexOf(job.commitment)) return fail("The sealed record does not match the proof.", 0);
+    catch (e4) { return fail("The encrypted record is damaged.", 0); }
+    if (hexOf(Z.sha256Field(record)) !== hexOf(job.commitment)) return fail("The decrypted record does not match the proof.", 0);
     salted = ((record[1] << 8) | record[2]) === 212;
     d = []; for (i = salted ? 35 : 3; i < record.length; i++) d.push(record[i]);
     mask = Array.prototype.slice.call(d, 0, 90);
     function mrz(a, z) { for (var j = a; j < z; j++) if (mask[j] !== 1) return ""; return textOf(Array.prototype.slice.call(d, 90 + a, 90 + z)); }
     layout = Z.mrzLayout(d, job.method);
-    if (!layout) return fail("The sealed record does not say which kind of document it is, so its details cannot be read.", 0);
+    if (!layout) return fail("The encrypted record does not say which kind of document it is, so its details cannot be read.", 0);
     for (i = layout.name[0]; i < layout.name[1] && mask[i] === 1; i++) { }
     rawName = i > layout.name[0] ? textOf(Array.prototype.slice.call(d, 90 + layout.name[0], 90 + i)) : "";
     out.push(["zkp.holderName", "Not disclosed"], ["zkp.birthDate", "Not disclosed"], ["zkp.documentNumber", "Not disclosed"], ["zkp.nationality", "Not disclosed"]);
@@ -193,15 +195,21 @@
     off = mrz(layout.birth[0], layout.birth[1]); if (off) out[1][1] = (parseInt(off.substr(0, 2), 10) > 30 ? "19" : "20") + off.substr(0, 2) + "-" + off.substr(2, 2) + "-" + off.substr(4, 2);
     off = mrz(layout.number[0], layout.number[1]); if (off) out[2][1] = off.replace(/<+$/, "");
     off = mrz(layout.nationality[0], layout.nationality[1]); if (off && off !== "XXX") out[3][1] = off;
-    out.push(["zkpv.status", "Sealed details opened and checked against the proof. They are hidden again when the PDF is saved, printed or closed, or after 2 minutes."]);
+    // Verify the whole certificate again, then show the user's details
+    icons(doc, job.r);
+    marks = Z.fieldCheck.checkDoc(doc, job.r);
+    Z.fieldCheck.writeDoc(doc, Z.fieldCheck.statusText(job.r, marks, "The verifier inside this PDF"), marks, null, job.r, { who: "The verifier inside this PDF", certifiable: isAcrobat() });
+    out.push(["zkpv.userBusy", "Off"], ["zkpv.userOk", "Yes"],
+      ["zkpv.userStatus", "Decrypted at " + utcTime() + ". The details match the proof. They show here only until the PDF is saved, printed or closed, or for two minutes."]);
     show(doc, out);
     return true;
   }
 
-  // The opened details are shown in the Holder fields only for a while. The certified template's will-save, will-print and
+  // The decrypted details are shown in the User verification section only for a while. The certified template's will-save, will-print and
   // will-close actions call reseal first, so a saved or printed copy never holds them. Acrobat is told that the document
   // has not changed, so closing it does not ask to save.
   var SEALED_FIELDS = ["zkp.holderName", "zkp.birthDate", "zkp.documentNumber", "zkp.nationality"], SHOW_MS = 120000;
+  function utcTime() { var t = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; }; return p(t.getUTCHours()) + ":" + p(t.getUTCMinutes()) + " UTC"; }
   function setQuiet(doc, pairs) {
     var wasDirty = null, i, f;
     try { wasDirty = doc.dirty; } catch (e) { wasDirty = null; }
@@ -222,9 +230,8 @@
     if (Z.resealTimer) { try { app.clearTimeOut(Z.resealTimer); } catch (e) { } }
     Z.resealTimer = null;
     if (!d || !Z.openDoc) return;
-    for (i = 0; i < SEALED_FIELDS.length; i++) pairs.push([SEALED_FIELDS[i], "Sealed"]);
-    pairs.push(["zkpv.status", "The holder's details are sealed again. Press Verify proof to check this report."]);
-    setQuiet(d, pairs);
+    for (i = 0; i < SEALED_FIELDS.length; i++) pairs.push([SEALED_FIELDS[i], "Encrypted"]);
+    setQuiet(d, pairs.concat(USER_INITIAL));
     Z.openDoc = null;
   }
 

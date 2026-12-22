@@ -12,7 +12,7 @@ export const PUBLIC_INPUT_NAMES = ["innerKeyHash", "policyId", "nonce", "dataCom
 export const CIRCUIT_LABEL = "zkPassport outer proof (test circuit)";
 export const BUTTON_NAME = "zkpv.verify";
 
-// The script of the "Verify proof" button. It runs the verifier that the PDF carries. It never shows a result itself.
+// The script of the "Verify checks" button (step 1). It runs the verifier that the PDF carries. It never shows a result itself.
 export const BUTTON_SCRIPT = [
   'if (typeof zkpvEmbeddedVerify === "function") {',
   '  zkpvEmbeddedVerify(this, false);',
@@ -22,17 +22,17 @@ export const BUTTON_SCRIPT = [
   '}',
 ].join("\n");
 
-// The script of the "Open sealed details" button: opens the sealed identity with the holder's details (src/80-embedded.js).
+// The script of the "Verify user" button (step 2): decrypts the holder's identity with the details the reader types (src/80-embedded.js).
 export const UNSEAL_BUTTON_NAME = "zkpv.unseal";
 export const UNSEAL_BUTTON_SCRIPT = [
   'if (typeof zkpvEmbeddedVerify === "function" && typeof zkpvEmbeddedVerify.unseal === "function") {',
   '  zkpvEmbeddedVerify.unseal(this);',
   '} else {',
-  '  app.alert({ cTitle: "Open sealed details", nIcon: 1, cMsg: "The verifier could not run. Make sure that JavaScript is on in Acrobat, then open this PDF again." });',
+  '  app.alert({ cTitle: "Verify user", nIcon: 1, cMsg: "The verifier could not run. Make sure that JavaScript is on in Acrobat, then open this PDF again." });',
   '}',
 ].join("\n");
 
-// Document actions (catalog /AA): before the PDF is saved, printed or closed, the opened holder details go back to "Sealed",
+// Document actions (catalog /AA): before the PDF is saved, printed or closed, the decrypted holder details go back to "Encrypted",
 // so no saved or printed copy holds them.
 export const RESEAL_SCRIPT = 'if (typeof zkpvEmbeddedVerify === "function" && typeof zkpvEmbeddedVerify.reseal === "function") zkpvEmbeddedVerify.reseal(this);';
 export function addResealActions(pdf) {
@@ -41,7 +41,7 @@ export function addResealActions(pdf) {
 }
 
 // Document-level scripts. Acrobat runs them when the PDF opens. The verifier script only defines zkpvEmbeddedVerify:
-// nothing is checked until the person presses Verify proof.
+// nothing is checked until the person presses Verify checks.
 export const EMBEDDED_JS_NAMES = ["zkpv-1-verifier"];
 
 export function addDocumentScripts(pdf, scripts) {
@@ -91,4 +91,4 @@ export function tamperedProof(proof) {
   return p;
 }
 
-export const STATUS_INITIAL = "Not checked yet. Press Verify proof to check this report in Adobe Acrobat or Acrobat Reader.";
+export const STATUS_INITIAL = "Not checked yet. Press Verify checks to check this certificate in Adobe Acrobat or Acrobat Reader.";

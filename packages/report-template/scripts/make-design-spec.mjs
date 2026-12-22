@@ -9,7 +9,7 @@ import { fileURLToPath } from "url";
 import fontkit from "@pdf-lib/fontkit";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const W = 595, H = 842, M = 46, CW = W - 2 * M;
+const W = 595, H = 842, M = 48, CW = W - 2 * M;
 const hex = (h) => [1, 3, 5].map((i) => Math.round((parseInt(h.slice(i, i + 2), 16) / 255) * 1000) / 1000);
 const tint = (c, a) => c.map((v) => Math.round((1 - (1 - v) * a) * 1000) / 1000);
 const INK = hex("#1d1e21"), INK2 = tint(INK, 0.68), INK3 = tint(INK, 0.52), LINE = hex("#e8e8eb"), FOG = hex("#f6f6f8");
@@ -22,6 +22,11 @@ const font = (name) => (fonts[name] ||= fontkit.create(fs.readFileSync(path.join
 const widthOf = (text, name, size) => (font(name).layout(text).advanceWidth / font(name).unitsPerEm) * size;
 
 const ICONS = JSON.parse(fs.readFileSync(path.join(root, "docs", "design", "icons.json"), "utf8"));
+// The header band's guilloche and seal, from the Paper design
+const ART = JSON.parse(fs.readFileSync(path.join(root, "docs", "design", "band-art.json"), "utf8"));
+const NAVY = [0.086, 0.133, 0.416], BAND_TEXT = [0.78, 0.812, 0.957], BAND_ACCENT = [0.561, 0.635, 1];
+const PANEL = [0.953, 0.961, 0.996], PANEL_LINE = [0.863, 0.886, 0.98], LABEL = [0.4, 0.439, 0.522], CREAM = [1, 0.98, 0.922], CREAM_LINE = [0.996, 0.784, 0.294];
+const BAND_X = 24, BAND_W = W - 48, BAND_TOP = 24;
 
 function page(build) {
   const elements = [];
@@ -37,7 +42,7 @@ function page(build) {
       elements.push({ kind: "static text", font: name, fontSize: size, charSpacing: spacing, color, lines: [{ text, x: left, baselineY: H - baseline }] });
       return w;
     },
-    label: (text, x, baseline) => p.text(text.toUpperCase(), x, baseline, "Inter-SemiBold", 6.5, INK3, { spacing: 0.5 }),
+    label: (text, x, baseline) => p.text(text.toUpperCase(), x, baseline, "Inter-SemiBold", 6.5, LABEL, { spacing: 0.65 }),
     field: (name, x, top, width, height, fontName, size, color = INK, extra = {}) =>
       elements.push({ kind: "text field", name, x, y: H - top - height, width, height, font: fontName, fontSize: size, textColor: color, multiline: false, ...extra }),
     state: (name, style, state, on, text, x, top, width, height, fontName, size, look, extra = {}) =>
@@ -50,6 +55,17 @@ function page(build) {
       elements.push({ kind: "image-free vector", section: "Icon", description, x, y: H - top - e.height, width: e.width, height: e.height,
         drawAt: { x, y: H - top, scale: 1 }, paths: e.paths.map((q) => ({ ...q, borderColor: color || q.borderColor })) });
     },
+    // Artwork paths drawn from the top-left corner (x, top)
+    art: (description, x, top, width, height, paths, scale = 1, section = "Art") =>
+      elements.push({ kind: "image-free vector", section, description, x, y: H - top - height, width, height, drawAt: { x, y: H - top, scale }, paths }),
+    // A numbered step badge: a filled circle with its number
+    badge: (n, cx, cy, d, fill, color, size) => {
+      p.circle(cx, cy, d / 2, { fill });
+      p.text(String(n), cx, cy + (0.727 * size) / 2, "Inter-SemiBold", size, color, { align: "center" });
+    },
+    lock: (x, top, color) => p.art("Lock icon", x, top, 8, 10, [
+      { d: "M1.5 4.6H6.5C7.1 4.6 7.5 5 7.5 5.6V8.5C7.5 9.1 7.1 9.5 6.5 9.5H1.5C0.9 9.5 0.5 9.1 0.5 8.5V5.6C0.5 5 0.9 4.6 1.5 4.6Z", borderColor: color, borderWidth: 1, borderLineCap: "round", color: null },
+      { d: "M2.2 4.6V3.1C2.2 1.5 3 0.5 4 0.5C5 0.5 5.8 1.5 5.8 3.1V4.6", borderColor: color, borderWidth: 1, borderLineCap: "round", color: null }]),
     circle: (cx, cy, r, { fill, stroke, width } = {}) => {
       const d = "M " + -r + " 0 A " + r + " " + r + " 0 1 0 " + r + " 0 A " + r + " " + r + " 0 1 0 " + -r + " 0 Z";
       elements.push({ kind: "image-free vector", section: "Mark", description: "circle", x: cx - r, y: H - cy - r, width: 2 * r, height: 2 * r,
@@ -61,13 +77,25 @@ function page(build) {
   return { elements };
 }
 
-function header(p, subtitle) {
-  p.circle(M + 8, 56, 7.2, { stroke: IND, width: 2.2 });
-  p.circle(M + 8, 56, 2.1, { fill: IND });
-  const w = p.text("ZKPassport", M + 22, 61, "Inter-Bold", 14, INK);
-  p.rect(M + 22 + w + 9, 49, 0.75, 14, { fill: LINE });
-  p.text(subtitle, M + 22 + w + 18, 60, "Inter-Regular", 9, INK3);
-  p.line(M, W - M, 78);
+// The navy header band with its guilloche, the seal on the right, the brand and the TEST TEMPLATE pill
+function band(p, height, guilloche, sealSize) {
+  p.rect(BAND_X, BAND_TOP, BAND_W, height, { fill: NAVY, radius: 18 });
+  p.art("Guilloche pattern", BAND_X, BAND_TOP, BAND_W, height, guilloche.paths, 1, "Header band");
+  const sealTop = BAND_TOP + (height - sealSize) / 2;
+  p.art("Seal: zero-knowledge proof", W - M - 9 - sealSize, sealTop, sealSize, sealSize, ART.seal.paths, Math.round((sealSize / ART.seal.size) * 1000) / 1000);
+  p.circle(M + 7, BAND_TOP + 33.5, 6.4, { stroke: BAND_ACCENT, width: 2 });
+  p.circle(M + 7, BAND_TOP + 33.5, 1.9, { fill: BAND_ACCENT });
+  const w = p.text("ZKPassport", M + 20, BAND_TOP + 39, "Inter-Bold", 17, WHITE, { spacing: -0.4 });
+  const tw = widthOf("TEST TEMPLATE", "Inter-Bold", 6.5) + 13 * 0.78 + 22, tx = M + 20 + w + 14;
+  p.rect(tx, BAND_TOP + 24, tw, 18, { fill: CREAM, border: { color: CREAM_LINE, width: 0.75 }, radius: 9 });
+  p.text("TEST TEMPLATE", tx + tw / 2, BAND_TOP + 35.6, "Inter-Bold", 6.5, WARN, { align: "center", spacing: 0.78 });
+}
+
+// A section label and the rounded panel under it; returns the panel's top
+function panel(p, labelText, top, height) {
+  p.label(labelText, M, top);
+  p.rect(M, top + 6, CW, height, { fill: PANEL, border: { color: PANEL_LINE, width: 0.75 }, radius: 14 });
+  return top + 6;
 }
 
 function footer(p, left) {
@@ -98,11 +126,6 @@ const PILL = [
 ];
 const CLAIMS = 9, COMMITMENTS = 11, PAGES = 2;
 
-function card(p, top, height, label) {
-  p.rect(M, top, CW, height, { fill: FOG, radius: 11 });
-  p.label(label, M + 14, top + 19);
-}
-
 // Labelled fields side by side: [label, field name, width, font]
 function columns(p, top, cols, size = 10) {
   let x = M + 14;
@@ -114,72 +137,81 @@ function columns(p, top, cols, size = 10) {
 }
 
 const pageOne = page((p) => {
-  header(p, "Identity check report");
-  p.label("Report", W - M - 118, 53);
-  p.field("zkpd.reference", W - M - 120, 55, 120, 14, "JetBrainsMono-Regular", 8.5);
+  const BH = 112;
+  band(p, BH, ART.guilloche, 88);
+  p.text("Identity certificate", M, BAND_TOP + 74, "Inter-SemiBold", 28, WHITE, { spacing: -0.84 });
+  p.text("Proven on the holder's phone. Their identity document never left it.", M, BAND_TOP + 94, "Inter-Regular", 10, BAND_TEXT);
 
-  [56, 43, 30, 17].forEach((r, i) => p.circle(W - M - 62, 146, r, { stroke: tint(IND, 0.08 + i * 0.05), width: 1.4 + i * 0.7 }));
-  p.circle(W - M - 62, 146, 6, { fill: tint(IND, 0.25) });
+  // Certificate details: three rows of labelled values
+  const cols = [M, M + 150, M + 292, M + 412], rowTop = BAND_TOP + BH + 29;
+  const meta = [
+    [["Requested by", "zkpd.requesterName", "Inter-SemiBold", 140], ["Website", "zkp.website", "Inter-Medium", 134], ["Date of check", "zkpd.checkDateText", "Inter-Medium", 112], ["Scope", "zkp.subscope", "Inter-Medium", 89]],
+    [["Purpose", "zkpd.purpose", "Inter-Medium", 286, 0], ["Bound to", "zkp.boundData", "Inter-SemiBold", 112, 2], ["Certificate reference", "zkpd.reference", "JetBrainsMono-Regular", 89, 3]],
+    [["How the document was checked", "zkp.method", "Inter-Medium", CW, 0]],
+  ];
+  meta.forEach((row, r) => row.forEach(([label, name, f, width, col], i) => {
+    const x = cols[col === undefined ? i : col], top = rowTop + r * 32;
+    p.label(label, x, top);
+    p.field(name, x - 2, top + 3, width, 16, f, f === "JetBrainsMono-Regular" ? 8.5 : 10);
+  }));
 
-  p.text("Verified by zero-knowledge proof", M, 108, "Inter-Bold", 8.5, IND);
-  p.text("Identity check report", M, 143, "Inter-Bold", 30, INK, { spacing: -0.6 });
-  p.text("Proven on the holder's phone. Their identity document never left it.", M, 162, "Inter-Regular", 10, INK2);
-  const tw = widthOf("TEST TEMPLATE", "Inter-Bold", 6.5) + 13 * 0.7 + 20;
-  p.rect(M, 173, tw, 18, { fill: WARNSOFT, border: { color: WARNLINE, width: 0.6 }, radius: 9 });
-  p.text("TEST TEMPLATE", M + 10, 184.6, "Inter-Bold", 6.5, WARN, { spacing: 0.7 });
-
-  const cols = [M, M + 150, M + 292, M + 412];
-  const meta = [["Requested by", "zkpd.requesterName", "Inter-SemiBold", 140], ["Website", "zkp.website", "Inter-Medium", 134],
-    ["Date of check", "zkpd.checkDateText", "Inter-Medium", 112], ["Scope", "zkp.subscope", "Inter-Medium", 91]];
-  meta.forEach(([label, name, f, width], i) => {
-    p.label(label, cols[i], 209);
-    p.field(name, cols[i] - 2, 212, width, 16, f, 10);
-  });
-  p.label("Purpose", M, 238);
-  p.field("zkpd.purpose", M - 2, 241, 286, 16, "Inter-Medium", 10);
-  p.label("Bound to", cols[2], 238);
-  p.field("zkp.boundData", cols[2] - 2, 241, CW - 292, 16, "Inter-SemiBold", 10);
-
-  const vt = 262;
-  p.rect(M, vt, CW, 80, { fill: SOFT, border: { color: SOFTLINE, width: 0.75 }, radius: 11 });
+  // Step 1: Verify checks
+  const vt = panel(p, "Verification result", rowTop + 2 * 32 + 39, 70);
   for (const [key, [state, text, look]] of Object.entries(HEAD)) {
-    p.state("zkpv.head" + key, "headline", state, key === "None", text, M + 16, vt + 14, 330, 22, "Inter-SemiBold", 13, look);
+    p.state("zkpv.head" + key, "headline", state, key === "None", text, M + 14, vt + 12, 330, 22, "Inter-SemiBold", 13, look);
   }
-  p.field("zkpv.status", M + 14, vt + 40, 336, 30, "Inter-Regular", 8.5, INK2,
-    { multiline: true, valueInFile: "Press Verify proof to check this report in Adobe Acrobat or Acrobat Reader." });
-  const bx = W - M - 16 - 136, bt = vt + 18;
-  p.rect(bx, bt, 136, 44, { fill: IND, radius: 10 });
-  const label = widthOf("Verify proof", "Inter-SemiBold", 11.5);
-  p.icon("Button icon", bx + (136 - label - 18) / 2, bt + 15);
-  p.text("Verify proof", bx + (136 - label - 18) / 2 + 18, bt + 26, "Inter-SemiBold", 11.5, WHITE);
-  p.button("zkpv.verify", bx, bt, 136, 44);
+  p.field("zkpv.status", M + 14, vt + 36, 336, 28, "Inter-Regular", 8.5, INK2,
+    { multiline: true, valueInFile: "Press Verify checks to check this certificate in Adobe Acrobat or Acrobat Reader." });
+  const bw = 128, bh = 44, bx = W - M - 12 - bw, bt = vt + (70 - bh) / 2;
+  p.rect(bx, bt, bw, bh, { fill: IND, radius: 10 });
+  const vw = widthOf("Verify checks", "Inter-SemiBold", 11.5), vx = bx + (bw - (14 + 7 + vw)) / 2;
+  p.badge(1, vx + 7, bt + bh / 2, 14, WHITE, IND, 8.5);
+  p.text("Verify checks", vx + 21, bt + bh / 2 + (0.727 * 11.5) / 2, "Inter-SemiBold", 11.5, WHITE);
+  p.button("zkpv.verify", bx, bt, bw, bh);
+  const rely = vt + 70 + 16;
+  p.icon("Button icon", M, rely - 9.5, INK2);
+  p.text("Rely on this result only if Acrobat shows that a signer you trust certified this document.", M + 17, rely, "Inter-Regular", 8, INK2);
 
-  const ht = vt + 80 + 10;
-  card(p, ht, 96, "Holder");
-  const uw = 112;
-  p.rect(W - M - 14 - uw, ht + 8, uw, 20, { fill: SOFT, border: { color: SOFTLINE, width: 0.6 }, radius: 10 });
-  p.text("Open sealed details", W - M - 14 - uw / 2, ht + 21, "Inter-SemiBold", 8, IND, { align: "center" });
-  p.button("zkpv.unseal", W - M - 14 - uw, ht + 8, uw, 20);
-  columns(p, ht + 28, [["Name", "zkp.holderName", 190], ["Date of birth", "zkp.birthDate", 96], ["Document number", "zkp.documentNumber", 110], ["Nationality", "zkp.nationality", 79]]);
-  columns(p, ht + 60, [["How the document was checked", "zkp.method", CW - 28]], 9);
+  // Step 2: Verify user. The holder's details are encrypted; the button decrypts them with the details the reader types.
+  const ut = panel(p, "User verification", rely + 20, 104);
+  const USER = {
+    None: ["none", "Does this certificate belong to this user?", { text: INK, icon: "lock" }, { iconColor: NONE }],
+    Busy: ["busy", "Checking the user's details…", { text: IND, icon: "spinner" }, {}],
+    Ok: ["ok", "This certificate belongs to this user", { text: OK, icon: "check" }, {}],
+  };
+  for (const [key, [state, text, look, extra]] of Object.entries(USER)) {
+    p.state("zkpv.user" + key, "headline", state, key === "None", text, M + 14, ut + 12, 330, 22, "Inter-SemiBold", 13, look, extra);
+  }
+  p.field("zkpv.userStatus", M + 14, ut + 36, 336, 22, "Inter-Regular", 8.5, INK2,
+    { multiline: true, valueInFile: "The holder's details are encrypted. Verify user asks for the name, date of birth and document number, and checks them against the proof." });
+  const ubh = 40, ubt = ut + 12 + (46 - ubh) / 2;
+  p.rect(bx, ubt, bw, ubh, { fill: WHITE, border: { color: IND, width: 1 }, radius: 10 });
+  const uw = widthOf("Verify user", "Inter-SemiBold", 11.5), ux = bx + (bw - (14 + 6 + 8 + 5 + uw)) / 2;
+  p.badge(2, ux + 7, ubt + ubh / 2, 14, IND, WHITE, 8.5);
+  p.lock(ux + 20, ubt + ubh / 2 - 5, IND);
+  p.text("Verify user", ux + 33, ubt + ubh / 2 + (0.727 * 11.5) / 2, "Inter-SemiBold", 11.5, IND);
+  p.button("zkpv.unseal", bx, ubt, bw, ubh);
+  p.line(M + 14, W - M - 14, ut + 64, PANEL_LINE);
+  columns(p, ut + 69, [["Name", "zkp.holderName", 172], ["Date of birth", "zkp.birthDate", 104], ["Document number", "zkp.documentNumber", 118], ["Nationality", "zkp.nationality", 77]]);
 
   // Last on the page, so that a proof with few statements leaves its empty space at the bottom
-  const ct = ht + 96 + 16, rowH = 33, tileH = 30, pillW = 92;
-  p.label("What the proof states", M, ct + 6);
-  p.label("Result", W - M - 8 - pillW, ct + 6);
+  const ct = ut + 104 + 16, rowH = 30, tileH = 28, pillW = 92;
+  p.label("What the proof states", M, ct);
+  p.label("Result", W - M - 8 - pillW, ct);
   for (let i = 0; i < CLAIMS; i++) {
-    const top = ct + 13 + i * rowH, n = i + 1;
+    const top = ct + 6 + i * rowH, n = i + 1;
     for (const [prefix, state, text, look] of PILL) {
       p.state(prefix + ".claim" + n, "tile", state, false, text, M, top, CW, tileH, "Inter-SemiBold", 8, look, { pillWidth: pillW, background: FOG });
     }
     for (const [kind, description] of Object.entries(ROW_ICONS)) {
       const icon = ICONS[description];
-      p.elements.push({ kind: "state art", name: "zkpi" + kind + ".claim" + n, style: "icon", state: kind, on: false, text: "", x: M + 7, y: H - (top + 4) - 22, width: 22, height: 22,
+      p.elements.push({ kind: "state art", name: "zkpi" + kind + ".claim" + n, style: "icon", state: kind, on: false, text: "", x: M + 7, y: H - (top + 3) - 22, width: 22, height: 22,
         font: "Inter-SemiBold", fontSize: 8, iconColor: IND, iconWidth: icon.width, iconHeight: icon.height, paths: icon.paths });
     }
-    p.field("zkp.claim" + n, M + 36, top + 2, CW - 36 - pillW - 16, 15, "Inter-SemiBold", 9.5);
-    p.field("zkp.claim" + n + "Note", M + 36, top + 14, CW - 36 - pillW - 16, 13, "Inter-Regular", 7.5, INK2);
+    p.field("zkp.claim" + n, M + 36, top + 1.5, CW - 36 - pillW - 16, 15, "Inter-SemiBold", 9.5);
+    p.field("zkp.claim" + n + "Note", M + 36, top + 13.5, CW - 36 - pillW - 16, 13, "Inter-Regular", 7.5, INK2);
   }
+  if (ct + 6 + CLAIMS * rowH > H - 50) throw new Error("the statement rows run into the footer");
   footer(p, "Page 1 of " + PAGES);
 });
 
@@ -189,11 +221,10 @@ const VALUES = [["Certificate registry root", "zkp.certificateRoot"], ["Circuit 
   ["Identifier type", "zkp.nullifierType"]];
 
 const pageTwo = page((p) => {
-  header(p, "Proof data");
-  p.text("What this report rests on", M, 108, "Inter-Bold", 8.5, IND);
-  p.text("One proof, its public values and its commitments", M, 135, "Inter-Bold", 19, INK, { spacing: -0.3 });
-  p.text("Everything on page 1 is read from the values below. The proof binds them together: change one and it no longer verifies.", M, 153, "Inter-Regular", 8.5, INK2);
-  let top = 174;
+  band(p, 92, ART.guillocheShort, 68);
+  p.text("Proof data", M, BAND_TOP + 66, "Inter-SemiBold", 22, WHITE, { spacing: -0.5 });
+  p.text("Everything on page 1 is read from the values below. The proof binds them together: change one and it no longer verifies.", M, BAND_TOP + 92 + 24, "Inter-Regular", 8.5, INK2);
+  let top = BAND_TOP + 92 + 46;
   const section = (title, note) => {
     p.label(title, M, top);
     if (note) p.text(note, W - M, top, "Inter-Regular", 7, INK3, { align: "right" });
@@ -238,8 +269,8 @@ const pageTwo = page((p) => {
 });
 
 const spec = {
-  title: "zkPassport identity check report", generatedBy: "scripts/make-design-spec.mjs", units: "PDF points, origin bottom left",
-  page: { size: [W, H] }, radii: { band: 0 }, pages: [pageOne, pageTwo],
+  title: "zkPassport identity certificate", generatedBy: "scripts/make-design-spec.mjs", units: "PDF points, origin bottom left",
+  page: { size: [W, H] }, radii: { band: 18 }, pages: [pageOne, pageTwo],
 };
 const out = path.join(root, "docs", "design", "zkpassport-report-spec.json");
 fs.writeFileSync(out, JSON.stringify(spec) + "\n");

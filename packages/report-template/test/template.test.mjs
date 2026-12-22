@@ -49,20 +49,20 @@ test("template: the certified empty template has no proof yet", async () => {
 
 test("template: filled with a real zkPassport outer proof, every statement of the proof is shown and proven", async () => {
   const { doc, alerts, press } = await openReport(T("filled-valid.pdf"));
-  assert.match(status(doc), /^neutral:Press Verify proof/);
+  assert.match(status(doc), /^neutral:Press Verify checks/);
   assert.deepEqual(results(doc), all("empty"));
   const before = colours(doc);
   press();
   assert.equal(alerts.length, 0);
-  assert.match(status(doc), /^ok:Checked at .* All 49 printed values match the proof\. The holder's details are sealed\./);
+  assert.match(status(doc), /^ok:Checked at .* All 49 printed values match the proof\.$/);
   assert.deepEqual(results(doc), all("ok:Proven"));
   assert.equal(text(doc, "zkp.claim5"), "Age is 18 or over");
   assert.equal(text(doc, "zkp.claim8"), "Not on a sanctions list");
   assert.equal(text(doc, "zkp.method"), "Chip of a passport or ID card, signed by the issuing country");
-  assert.match(text(doc, "zkp.commitment1"), /^Disclosed details, sealed {5}0x00[0-9a-f]{62}$/);
+  assert.match(text(doc, "zkp.commitment1"), /^Disclosed details, encrypted {2}0x00[0-9a-f]{62}$/);
   assert.match(text(doc, "zkp.commitment2"), /^Nationality list {14}0x00[0-9a-f]{62}$/);
   assert.equal(colours(doc), before);
-  assert.equal(doc._fields["zkp.holderName"].value, "Sealed");
+  assert.equal(doc._fields["zkp.holderName"].value, "Encrypted");
   assert.match(String(doc._fields["zkpv.sealed"].valueAsString), /^[0-9a-f]+$/);
 });
 
@@ -95,7 +95,7 @@ test("template: results are never stored: opening the PDF puts every result back
   doc.dirty = false;
   ctx.__doc = doc;
   vm.runInContext("zkpvEmbeddedVerify.reset(__doc)", ctx);
-  assert.match(status(doc), /^neutral:Press Verify proof/);
+  assert.match(status(doc), /^neutral:Press Verify checks/);
   assert.deepEqual(results(doc), all("empty"));
   assert.equal(doc.dirty, false);
 });

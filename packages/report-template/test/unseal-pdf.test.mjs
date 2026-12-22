@@ -1,6 +1,6 @@
-// Opening the sealed identity inside the PDF: the "Open sealed details" button asks for the holder's details, opens the
-// record with the ES5 scrypt and AES-GCM, checks it against the proof and shows it in the Holder fields. Saving, printing
-// or closing (document actions), a timer, or Verify proof put the fields back to "Sealed".
+// Verify user (step 2): the "Verify user" button asks for the holder's details, decrypts the record with the ES5 scrypt and
+// AES-GCM, checks it against the proof, verifies the certificate again and shows the details in the User verification
+// section. Saving, printing or closing (document actions), a timer, or Verify checks put the section back to its start.
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "path";
@@ -20,47 +20,57 @@ async function openWith(answers) {
   const ctx = vm.createContext({ console, app });
   const r = await openReport(FILE, ctx);
   r.doc.dirty = false;
-  return { ...r, alerts, timers, ctx, holder: () => HOLDER.map((n) => r.doc._fields[n].valueAsString) };
+  const user = () => [r.doc._fields["zkpv.userNone"].value, r.doc._fields["zkpv.userBusy"].value, r.doc._fields["zkpv.userOk"].value, String(r.doc._fields["zkpv.userStatus"].valueAsString)];
+  return { ...r, alerts, timers, ctx, user, start: user(), holder: () => HOLDER.map((n) => r.doc._fields[n].valueAsString) };
 }
 
-test("the right details show in the Holder fields, without a dialog and without marking the PDF as changed", async () => {
+test("Verify user: the right details verify the certificate again and show in the User verification section, without a dialog or a save prompt", async () => {
   const s = await openWith(["Johnny Silverhand", "1988-11-12", "pa1234567"]);
-  assert.deepEqual(s.holder(), ["Sealed", "Sealed", "Sealed"]);
+  assert.deepEqual(s.holder(), ["Encrypted", "Encrypted", "Encrypted"]);
   s.pressButton("zkpv.unseal");
   assert.equal(s.alerts.length, 0);
   assert.deepEqual(s.holder(), ["JOHNNY SILVERHAND", "1988-11-12", "PA1234567"]);
+  assert.deepEqual(s.start.slice(0, 3), ["Yes", "Off", "Off"]);
+  assert.match(s.start[3], /^The holder's details are encrypted\. Verify user asks/);
+  const [none, busy, ok, status] = s.user();
+  assert.deepEqual([none, busy, ok], ["Off", "Off", "Yes"]);
+  assert.match(status, /^Decrypted at \d\d:\d\d UTC\. The details match the proof\./);
+  assert.notEqual(s.doc._fields["zkpv.headNone"].value, "Yes");
   assert.equal(s.doc.dirty, false);
 });
 
 for (const [key, what] of [["WS", "saving"], ["WP", "printing"], ["WC", "closing"]]) {
-  test("before " + what + ", the details go back to Sealed", async () => {
+  test("before " + what + ", the details go back to Encrypted", async () => {
     const s = await openWith(["Johnny Silverhand", "1988-11-12", "PA1234567"]);
     s.pressButton("zkpv.unseal");
     s.docAction(key);
-    assert.deepEqual(s.holder(), ["Sealed", "Sealed", "Sealed"]);
+    assert.deepEqual(s.holder(), ["Encrypted", "Encrypted", "Encrypted"]);
+    assert.deepEqual(s.user(), s.start);
     assert.equal(s.doc.dirty, false);
   });
 }
 
-test("the details hide again after two minutes, and when Verify proof is pressed", async () => {
+test("the details hide again after two minutes, and when Verify checks is pressed", async () => {
   const s = await openWith(["Johnny Silverhand", "1988-11-12", "PA1234567"]);
   s.pressButton("zkpv.unseal");
   assert.equal(s.timers.length, 1);
   assert.equal(s.timers[0].ms, 120000);
   vm.runInContext(s.timers[0].expr, s.ctx);
-  assert.deepEqual(s.holder(), ["Sealed", "Sealed", "Sealed"]);
+  assert.deepEqual(s.holder(), ["Encrypted", "Encrypted", "Encrypted"]);
   const t = await openWith(["Johnny Silverhand", "1988-11-12", "PA1234567"]);
   t.pressButton("zkpv.unseal");
   t.press();
-  assert.deepEqual(t.holder(), ["Sealed", "Sealed", "Sealed"]);
+  assert.deepEqual(t.holder(), ["Encrypted", "Encrypted", "Encrypted"]);
+  assert.deepEqual(t.user(), t.start);
   assert.match(String(t.doc._fields["zkpv.status"].valueAsString), /The proof checks out, but this viewer cannot show who made this PDF/);
 });
 
 test("wrong details do not open it, and Cancel stops without a message", async () => {
   const wrong = await openWith(["Johnny Silverhand", "1988-11-13", "PA1234567"]);
   wrong.pressButton("zkpv.unseal");
-  assert.match(wrong.alerts[0].cMsg, /These details do not open the sealed record/);
-  assert.deepEqual(wrong.holder(), ["Sealed", "Sealed", "Sealed"]);
+  assert.match(wrong.alerts[0].cMsg, /This certificate does not belong to the user you entered/);
+  assert.deepEqual(wrong.holder(), ["Encrypted", "Encrypted", "Encrypted"]);
+  assert.deepEqual(wrong.user(), wrong.start);
   const cancel = await openWith(["Johnny Silverhand"]);
   cancel.pressButton("zkpv.unseal");
   assert.equal(cancel.alerts.length, 0);
