@@ -82,7 +82,7 @@ impl Query<3, 0, 0, 0> {
 }
 
 impl<let K: u32> Query<K, 0, 1, 1> {
-    /// Start a query whose checks are data, such as a policy in storage, bound to `user` as by
+    /// Start a query whose checks can be chosen at runtime, bound to `user` as by
     /// `bind_user_address`. Each `add_*` method adds a check in place, so a contract can call it
     /// under a condition.
     ///

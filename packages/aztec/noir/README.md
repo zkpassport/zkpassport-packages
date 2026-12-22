@@ -135,27 +135,29 @@ any length as data, such as a policy in storage.
 `nationality_inclusion_commitment_sorted` does the same for a list of included countries; the
 request must list them in ascending order, since the inclusion commitment depends on the order.
 
-`Query::sized(user)` starts a query whose checks are data, for a contract whose policies ask for
-different checks. Its `add_*` methods add a check in place, so the contract can call them under a
-condition. The number of checks is still fixed when the contract compiles, because it fixes the
-proof's length, so such a contract has one function per number, and any other number fails:
+The methods above change the query's type as they add checks, so which checks a query asks for is
+fixed when the contract compiles, even if a value such as the minimum age is only known at runtime.
+`Query::sized(user)` starts a query bound to `user` whose checks can be chosen at runtime. Its
+`add_*` methods add a check in place, so they can be called under a condition. They cover a minimum
+age, included and excluded nationalities, sanctions and face match.
+
+The number of checks is still fixed at compile time, because it sets the length of the proof's
+public inputs. Verification fails if the query has more or fewer:
 
 ```noir
-// 7 subproofs: the 3 every proof has, the bind, and 3 checks
-let mut query: Query<7, 0, 1, 1> = Query::sized(user);
-if policy.age_min != 0 {
-    query.add_age_min(policy.age_min);
-}
-if policy.excluded_commitment != 0 {
-    query.add_nationality_out_commitment(policy.excluded_commitment);
-}
-if policy.screens_sanctions {
+// 6 subproofs: the 3 every proof has, the bind, and 2 checks.
+// `min_age` and `screen_sanctions` are runtime values, such as ones read from storage.
+let mut query: Query<6, 0, 1, 1> = Query::sized(user);
+query.add_age_min(min_age);
+if screen_sanctions {
     query.add_sanctions(true); // strict
-}
-if policy.face_match_mode != 0 {
-    query.add_face_match(policy.face_match_mode);
+} else {
+    query.add_face_match(FACE_MATCH_MODE_REGULAR);
 }
 ```
+
+The query is already bound to `user`, so pass it to `verify_zkpassport_proof`, not to
+`verify_zkpassport_proof_for_user`.
 
 `bind_user_address(user)` and `bind_custom_data(data)` share one bind subproof, alone or together
 in either order, and either one also binds the network the contract runs on. `data` is a string of
