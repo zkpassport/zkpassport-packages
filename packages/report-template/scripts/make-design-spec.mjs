@@ -77,12 +77,16 @@ function page(build) {
   return { elements };
 }
 
-// The navy header band with its guilloche, the seal on the right, the brand and the TEST TEMPLATE pill
-function band(p, height, guilloche, sealSize) {
+// The navy header band with its guilloche and rosette, the brand and the TEST TEMPLATE pill
+function band(p, height, guilloche) {
   p.rect(BAND_X, BAND_TOP, BAND_W, height, { fill: NAVY, radius: 18 });
   p.art("Guilloche pattern", BAND_X, BAND_TOP, BAND_W, height, guilloche.paths, 1, "Header band");
-  const sealTop = BAND_TOP + (height - sealSize) / 2;
-  p.art("Seal: zero-knowledge proof", W - M - 9 - sealSize, sealTop, sealSize, sealSize, ART.seal.paths, Math.round((sealSize / ART.seal.size) * 1000) / 1000);
+  // The seal's rings and rosette, large and faint, bleeding off the band's right edge (clipped to the band like the guilloche)
+  const size = (220 * height) / 116, sc = size / ART.seal.size, cx = BAND_X + BAND_W - (45 * height) / 116, cy = BAND_TOP + height / 2;
+  const faint = (q, k) => ({ ...q, borderOpacity: Math.round(q.borderOpacity * k * 1000) / 1000 });
+  p.elements.push({ kind: "image-free vector", section: "Header band", description: "Guilloche rosette", x: BAND_X, y: H - BAND_TOP - height, width: BAND_W, height,
+    drawAt: { x: cx - (ART.seal.size / 2) * sc, y: H - (cy - (ART.seal.size / 2) * sc), scale: Math.round(sc * 1000) / 1000 },
+    paths: [0, 2, 4, 5, 6].map((i) => faint(ART.seal.paths[i], i === 0 || i === 2 ? 0.35 : 0.42)) });
   p.circle(M + 7, BAND_TOP + 33.5, 6.4, { stroke: BAND_ACCENT, width: 2 });
   p.circle(M + 7, BAND_TOP + 33.5, 1.9, { fill: BAND_ACCENT });
   const w = p.text("ZKPassport", M + 20, BAND_TOP + 39, "Inter-Bold", 17, WHITE, { spacing: -0.4 });
@@ -138,7 +142,7 @@ function columns(p, top, cols, size = 10) {
 
 const pageOne = page((p) => {
   const BH = 112;
-  band(p, BH, ART.guilloche, 88);
+  band(p, BH, ART.guilloche);
   p.text("Identity certificate", M, BAND_TOP + 74, "Inter-SemiBold", 28, WHITE, { spacing: -0.84 });
   p.text("Proven on the holder's phone. Their identity document never left it.", M, BAND_TOP + 94, "Inter-Regular", 10, BAND_TEXT);
 
@@ -221,7 +225,7 @@ const VALUES = [["Certificate registry root", "zkp.certificateRoot"], ["Circuit 
   ["Identifier type", "zkp.nullifierType"]];
 
 const pageTwo = page((p) => {
-  band(p, 92, ART.guillocheShort, 68);
+  band(p, 92, ART.guillocheShort);
   p.text("Proof data", M, BAND_TOP + 66, "Inter-SemiBold", 22, WHITE, { spacing: -0.5 });
   p.text("Everything on page 1 is read from the values below. The proof binds them together: change one and it no longer verifies.", M, BAND_TOP + 92 + 24, "Inter-Regular", 8.5, INK2);
   let top = BAND_TOP + 92 + 46;
