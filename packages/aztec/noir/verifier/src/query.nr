@@ -749,6 +749,14 @@ mod test {
         let _ = asked(query);
     }
 
+    #[test(should_fail_with = "push out of bounds")]
+    fn a_sized_query_with_too_many_checks_fails() {
+        let mut query: Query<5, 0, 1, 1> = Query::sized(AztecAddress::from_field(0x1234));
+        query.add_age_min(18);
+        query.add_nationality_out_commitment(nationality_exclusion_commitment(["PRK"]));
+        let _ = asked(query);
+    }
+
     // With no bind to take the last place, a check past the proof's length must not be left out
     #[test(should_fail_with = "more checks than the proof has subproofs")]
     fn a_check_added_past_the_size_fails() {
