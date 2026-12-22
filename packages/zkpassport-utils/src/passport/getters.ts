@@ -6,21 +6,25 @@ import { normalizeCountryCode } from "../country/country"
 function getNameEndIndex(mrz: string, separator: string[], start: number): number {
   const nameFieldEnd = mrz.length == 90 ? 90 : 44
   const index = getOffsetInArray(mrz.slice(0, nameFieldEnd).split(""), separator, start)
-  return index === -1 ? nameFieldEnd : index
+  // getOffsetInArray also matches a single < as << at the last index
+  return index === -1 || index + separator.length > nameFieldEnd ? nameFieldEnd : index
 }
 
 export function getFirstNameRange(passport: PassportViewModel): [number, number] {
   const mrz = passport?.mrz
   const isIDCard = mrz.length == 90
   const lastNameStartIndex = isIDCard ? 60 : 5
-  let firstNameStartIndex = getNameEndIndex(mrz, ["<", "<"], lastNameStartIndex) + 2
+  const lastNameEndIndex = getNameEndIndex(mrz, ["<", "<"], lastNameStartIndex)
+  let firstNameStartIndex = lastNameEndIndex + 2
   let isWithoutFullNameSeparator = false
   // If the character at firstNameStartIndex is an angle bracket (<), it means the passport has no full name separator
   // as we have hit the < right padding (e.g. Malaysian passports)
+  // The same applies when the name fills the whole name field without a <<
   if (
-    firstNameStartIndex > 0 &&
-    firstNameStartIndex < mrz.length &&
-    mrz[firstNameStartIndex] === "<"
+    lastNameEndIndex === getFullNameRange(passport)[1] ||
+    (firstNameStartIndex > 0 &&
+      firstNameStartIndex < mrz.length &&
+      mrz[firstNameStartIndex] === "<")
   ) {
     firstNameStartIndex = getNameEndIndex(mrz, ["<"], lastNameStartIndex) + 1
     isWithoutFullNameSeparator = true

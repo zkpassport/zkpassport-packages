@@ -429,7 +429,10 @@ fn mrz_ranges(mrz: &str, f: &DiscloseFields) -> Vec<(usize, usize)> {
     if f.firstname {
         let mut fn_start = offset_in(name_field, b"<<", ln_start) + 2;
         let mut no_sep = false;
-        if fn_start > 0 && fn_start < bytes.len() && bytes[fn_start] == b'<' {
+        // Also when there is no << at all because the name fills the whole name field
+        if last_end == name_field_end
+            || (fn_start > 0 && fn_start < bytes.len() && bytes[fn_start] == b'<')
+        {
             fn_start = offset_in(name_field, b"<", ln_start) + 1;
             no_sep = true;
         }
@@ -773,9 +776,11 @@ mod tests {
     fn name_ranges_stay_within_the_name_field_when_the_name_fills_it() {
         let mrz = concat!(
             "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFLI",
-            "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<<02"
+            "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<02"
         );
-        let fields = DiscloseFields { firstname: true, lastname: true, ..Default::default() };
-        assert!(disclose_mask(mrz, &fields)[44..].iter().all(|&bit| bit == 0));
+        let firstname = DiscloseFields { firstname: true, ..Default::default() };
+        let lastname = DiscloseFields { lastname: true, ..Default::default() };
+        assert_eq!(mrz_ranges(mrz, &firstname), vec![(13, 20)]);
+        assert_eq!(mrz_ranges(mrz, &lastname), vec![(5, 44)]);
     }
 }
