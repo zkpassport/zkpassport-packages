@@ -1686,6 +1686,9 @@ export class PublicInputChecker {
           (originalQuery.nationality.out as string[]).length ||
         !queryResult.nationality.out.expected?.every((country) =>
           (originalQuery.nationality!.out as string[]).includes(country),
+        ) ||
+        !(originalQuery.nationality.out as string[]).every((country) =>
+          countryList.includes(country),
         ))
     ) {
       console.warn("Nationality exclusion list does not match the original query")
@@ -1764,6 +1767,9 @@ export class PublicInputChecker {
           (originalQuery.issuing_country.out as string[]).length ||
         !queryResult.issuing_country.out.expected?.every((country) =>
           (originalQuery.issuing_country!.out as string[]).includes(country),
+        ) ||
+        !(originalQuery.issuing_country.out as string[]).every((country) =>
+          countryList.includes(country),
         ))
     ) {
       console.warn("Issuing country exclusion list does not match the original query")
@@ -1823,6 +1829,9 @@ export class PublicInputChecker {
         queryResult.nationality.in.expected?.length !==
           (originalQuery.nationality.in as string[]).length ||
         !queryResult.nationality.in.expected?.every((country) =>
+          (originalQuery.nationality!.in as string[]).includes(country),
+        ) ||
+        !countryList.every((country) =>
           (originalQuery.nationality!.in as string[]).includes(country),
         ))
     ) {
@@ -1884,6 +1893,9 @@ export class PublicInputChecker {
         queryResult.issuing_country.in.expected?.length !==
           (originalQuery.issuing_country.in as string[]).length ||
         !queryResult.issuing_country.in.expected?.every((country) =>
+          (originalQuery.issuing_country!.in as string[]).includes(country),
+        ) ||
+        !countryList.every((country) =>
           (originalQuery.issuing_country!.in as string[]).includes(country),
         ))
     ) {

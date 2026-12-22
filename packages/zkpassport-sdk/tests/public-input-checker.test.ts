@@ -1428,6 +1428,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
   describe("checkNationalityExclusionPublicInputs", () => {
     const originalQuery: Query = { nationality: { out: ["GBR", "USA"] } }
 
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        nationality: { out: { expected: ["USA", "USA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkNationalityExclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["USA"],
+      )
+      expect(isCorrect).toBe(false)
+    })
+
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
         nationality: { out: { expected: ["GBR", "USA"], result: true } },
@@ -1486,6 +1498,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
   describe("checkNationalityInclusionPublicInputs", () => {
     const originalQuery: Query = { nationality: { in: ["DEU", "FRA"] } }
 
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        nationality: { in: { expected: ["FRA", "FRA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["FRA", "RUS"],
+      )
+      expect(isCorrect).toBe(false)
+    })
+
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
         nationality: { in: { expected: ["DEU", "FRA"], result: true } },
@@ -1527,6 +1551,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkIssuingCountryExclusionPublicInputs", () => {
     const originalQuery: Query = { issuing_country: { out: ["GBR", "USA"] } }
+
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        issuing_country: { out: { expected: ["USA", "USA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkIssuingCountryExclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["USA"],
+      )
+      expect(isCorrect).toBe(false)
+    })
 
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
@@ -1570,6 +1606,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkIssuingCountryInclusionPublicInputs", () => {
     const originalQuery: Query = { issuing_country: { in: ["DEU", "FRA"] } }
+
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        issuing_country: { in: { expected: ["FRA", "FRA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkIssuingCountryInclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["FRA", "RUS"],
+      )
+      expect(isCorrect).toBe(false)
+    })
 
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
