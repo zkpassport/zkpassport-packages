@@ -3976,6 +3976,15 @@ describe("PublicInputChecker - registry chain", () => {
     )
   })
 
+  test("checks a query bound to a Starknet network on Ethereum", async () => {
+    mockCertificateRootValidOn("ethereum_sepolia")
+
+    expect(await isCertificateRootAccepted({ bind: { chain: "starknet_sepolia" } }, false)).toBe(
+      true,
+    )
+    expect(await isCertificateRootAccepted({ bind: { chain: "starknet" } }, false)).toBe(false)
+  })
+
   test("rejects a query bound to a chain without a registry", async () => {
     mockCertificateRootValidOn("ethereum")
     const arbitrum = "arbitrum" as string as SupportedChain

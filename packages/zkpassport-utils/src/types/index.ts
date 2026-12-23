@@ -335,9 +335,11 @@ export type SupportedChain =
   | "base"
   | "robinhood"
   | "aztec"
+  | "starknet"
   // Testnets
   | "ethereum_sepolia"
   | "aztec_testnet"
+  | "starknet_sepolia"
   | "local"
 
 export type BoundData = {
