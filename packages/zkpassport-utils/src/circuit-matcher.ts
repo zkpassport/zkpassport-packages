@@ -28,7 +28,12 @@ import {
   normalizeDg2Hash,
   SECONDS_BETWEEN_1900_AND_1970,
 } from "./circuits"
-import { DisclosedData, getDisclosedBytesFromMrzAndMask, parseDate } from "./circuits/disclose"
+import {
+  DisclosedData,
+  getDisclosedBytesFromMrzAndMask,
+  parseBirthDate,
+  parseExpiryDate,
+} from "./circuits/disclose"
 import type { DigestAlgorithm } from "./cms/types"
 import {
   getBitSizeFromCurve,
@@ -980,7 +985,7 @@ export function getMrzDisclosedNames(
 export function calculateAge(passport: PassportViewModel, now?: Date): number {
   const birthdate = passport.dateOfBirth
   if (!birthdate) return 0
-  const birthdateDate = parseDate(new TextEncoder().encode(birthdate))
+  const birthdateDate = parseBirthDate(new TextEncoder().encode(birthdate))
   const currentDate = now ?? new Date()
 
   let age = currentDate.getFullYear() - birthdateDate.getFullYear()
@@ -1371,8 +1376,8 @@ export async function getBirthdateCircuitInputs(
       minDate = query.birthdate.eq as Date
       maxDate = query.birthdate.eq as Date
     } else if (query.birthdate.disclose) {
-      minDate = parseDate(new TextEncoder().encode(passport.dateOfBirth))
-      maxDate = parseDate(new TextEncoder().encode(passport.dateOfBirth))
+      minDate = parseBirthDate(new TextEncoder().encode(passport.dateOfBirth))
+      maxDate = parseBirthDate(new TextEncoder().encode(passport.dateOfBirth))
     }
 
     if (query.birthdate.lt) {
@@ -1450,8 +1455,8 @@ export async function getExpiryDateCircuitInputs(
       minDate = query.expiry_date.eq as Date
       maxDate = query.expiry_date.eq as Date
     } else if (query.expiry_date.disclose) {
-      minDate = parseDate(new TextEncoder().encode(passport.passportExpiry))
-      maxDate = parseDate(new TextEncoder().encode(passport.passportExpiry))
+      minDate = parseExpiryDate(new TextEncoder().encode(passport.passportExpiry))
+      maxDate = parseExpiryDate(new TextEncoder().encode(passport.passportExpiry))
     }
 
     if (query.expiry_date.lt) {

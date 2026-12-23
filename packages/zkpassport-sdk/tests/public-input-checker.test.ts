@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import { PublicInputChecker } from "../src/public-input-checker"
 import type {
   Query,
@@ -339,6 +339,37 @@ describe("PublicInputChecker - originalQuery validation", () => {
         )
         expect(queryResultErrors.firstname?.disclose).toBeUndefined()
         expect(queryResultErrors.lastname?.disclose).toBeUndefined()
+      })
+    })
+
+    describe("dates sourced from MRZ", () => {
+      // ID card of someone born in 1930, valid until 2041; reveal both dates.
+      const idCardMRZ =
+        "I<ZKRZID222222<<<<<<<<<<<<<<<<3001019F4101019ZKR<<<<<<<<<<<6DOE<<JANE<<<<<<<<<<<<<<<<<<<<<"
+      const dateMask = new Array(90).fill(0)
+      dateMask.fill(1, 30, 36)
+      dateMask.fill(1, 38, 44)
+      const proof = makeDiscloseProof(getDisclosedBytesFromMrzAndMask(idCardMRZ, dateMask))
+      const originalQuery: Query = {
+        birthdate: { disclose: true },
+        expiry_date: { disclose: true },
+      }
+
+      beforeEach(() => setSystemTime(new Date("2026-12-22T00:00:00Z")))
+      afterEach(() => setSystemTime())
+
+      test("passes when the birth date is in 1930 and the expiry date in 2041", () => {
+        const queryResult: QueryResult = {
+          birthdate: { disclose: { result: new Date("1930-01-01T00:00:00.000Z") } },
+          expiry_date: { disclose: { result: new Date("2041-01-01T00:00:00.000Z") } },
+        }
+        const { queryResultErrors } = PublicInputChecker.checkDiscloseBytesPublicInputs(
+          proof,
+          originalQuery,
+          queryResult,
+        )
+        expect(queryResultErrors.birthdate?.disclose).toBeUndefined()
+        expect(queryResultErrors.expiry_date?.disclose).toBeUndefined()
       })
     })
   })
