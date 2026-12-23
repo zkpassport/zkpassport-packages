@@ -26,5 +26,11 @@ export {
   TD1_NATIONALITY_INDEX,
   TD3_NATIONALITY_INDEX,
 } from "./disclosed-data.ts"
-export { registerZKPassportRegistry, type RegistryNode, type RegistryWallet } from "./register.ts"
+export {
+  type NetworkRegistryNode,
+  registerDefaultZKPassportRegistry,
+  registerZKPassportRegistry,
+  type RegistryNode,
+  type RegistryWallet,
+} from "./register.ts"
 export { fetchOuterVk } from "./vk.ts"
