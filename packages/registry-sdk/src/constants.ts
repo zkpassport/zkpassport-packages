@@ -55,6 +55,32 @@ export const SANCTIONS_TREE_URL_TEMPLATE = (chainId: number, root: string) => {
 }
 
 /**
+ * Attestation revocation tree leaves URLs
+ */
+export const ATTESTATION_REVOCATION_LEAVES_URL_MAINNET =
+  "https://attestations.zkpassport.id/mainnet"
+export const ATTESTATION_REVOCATION_LEAVES_URL_TESTNET =
+  "https://attestations.zkpassport.id/testnet"
+export const ATTESTATION_REVOCATION_LEAVES_URL_DEV = "http://localhost:8000/attestations"
+
+/**
+ * Attestation revocation tree leaves URL generator
+ * @param chainId - The chain ID
+ * @param root - The attestation revocation root hash
+ */
+export const ATTESTATION_REVOCATION_LEAVES_URL_TEMPLATE = (chainId: number, root: string) => {
+  root = normaliseHash(root)
+  const networkType = findNetworkConstants(chainId)?.type
+  if (networkType === "mainnet") {
+    return `${ATTESTATION_REVOCATION_LEAVES_URL_MAINNET}/${root}.leaves.json`
+  } else if (networkType === "testnet") {
+    return `${ATTESTATION_REVOCATION_LEAVES_URL_TESTNET}/${root}.leaves.json`
+  } else {
+    return `${ATTESTATION_REVOCATION_LEAVES_URL_DEV}/${root}.leaves.json`
+  }
+}
+
+/**
  * Circuit manifest URL generator
  * @param chainId - The chain ID
  * @param root - The circuit manifest root hash
