@@ -90,8 +90,6 @@ internal class NoirProver(context: Context) : Prover {
         else -> json
     }
 
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-
     private fun String.hexToBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     private companion object {
@@ -100,3 +98,5 @@ internal class NoirProver(context: Context) : Prover {
         var srsPointCount = 0
     }
 }
+
+internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
