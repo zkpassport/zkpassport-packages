@@ -12,7 +12,6 @@ import com.regula.documentreader.api.enums.DocReaderFrame
 import com.regula.documentreader.api.enums.DocReaderOrientation
 import com.regula.documentreader.api.enums.FrameShapeType
 import com.regula.documentreader.api.enums.Scenario
-import com.regula.documentreader.api.enums.eCheckDiagnose
 import com.regula.documentreader.api.enums.eImageQualityCheckType
 import com.regula.documentreader.api.errors.DocumentReaderException
 import com.regula.documentreader.api.params.AuthenticityParams
@@ -32,8 +31,6 @@ private const val SCAN_TIMEOUT_MS = 90_000L
 private const val LIVENESS_TIMEOUT_S = 25
 // How long after the tilt checks' own timeout the scan is stopped for them
 private const val TILT_GRACE_S = 10
-// Tilt checks that end with more than this much of their time left were cut short
-private const val TILT_CUT_SHORT_MARGIN_S = 3
 // A tilted ID turns by about 20 degrees at most in the picture and keeps about 80% of its width
 private const val MAX_TURN_DEGREES = 25
 private const val MIN_WIDTH_SHARE = 0.7
@@ -85,8 +82,6 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
     private var tiltChecksRunning = false
     // When this side's tilt checks started
     private var tiltStartedAtMs: Long? = null
-    // Page numbers can't tell whose check ran out of time: Regula renumbers the sides once it knows the front
-    private var timedOutChecksOnFirstSide = 0
     // Where this side was when its tilt checks started
     private var tiltStartPosition: ElementPosition? = null
     private var awaySinceMs: Long? = null
@@ -137,9 +132,8 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
 
     private fun handle(action: Int, results: DocumentReaderResults?, error: DocumentReaderException?) {
         if (continuation == null) return
-        val sideRead = action == DocReaderAction.MORE_PAGES_AVAILABLE || action == DocReaderAction.COMPLETE
         val frame = action == DocReaderAction.PROCESS || action == DocReaderAction.PROCESS_WHITE_FLASHLIGHT
-        if ((action == DocReaderAction.PROCESS || sideRead) && tiltCutShort(results) || frame && movedAway(results)) {
+        if (frame && movedAway(results)) {
             stop(ScanRejection.LeftFrame)
             return
         }
@@ -189,7 +183,6 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
                 tiltStartPosition = null
                 unseenSinceMs = null
                 positionsOfFirstSide = results?.documentPosition.orEmpty().size
-                timedOutChecksOnFirstSide = timedOutChecks(results)
                 idFoundOnThisSide = false
                 askForSide(if (backRead) "Now show the front of your ID card" else "Now show the back of your ID card")
                 // Regula's own text for this is blocked while a fixed text shows
@@ -225,20 +218,9 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
             .applyImmediately(activity)
     }
 
-    // Once the ID leaves the frame, Regula ends this side's tilt checks for good, with time left, and goes on without
-    // them or waits for ever
-    private fun tiltCutShort(results: DocumentReaderResults?): Boolean {
-        val tiltedForMs = SystemClock.elapsedRealtime() - (tiltStartedAtMs ?: return false)
-        return tiltedForMs < (LIVENESS_TIMEOUT_S - TILT_CUT_SHORT_MARGIN_S) * 1_000L &&
-            timedOutChecks(results) > timedOutChecksOnFirstSide
-    }
-
-    private fun timedOutChecks(results: DocumentReaderResults?): Int =
-        results?.authenticityResult?.checks.orEmpty().flatMap { it.elements }
-            .count { it.elementDiagnose == eCheckDiagnose.FINISHED_BY_TIMEOUT }
-
     // Regula never says that the ID is gone: it waits for it, or goes on with anything else it takes for one, at
-    // another place. A short misread does not count.
+    // another place. A short misread does not count. A tilt check that ran out of time is no sign of it: that also
+    // happens with the ID in view.
     private fun movedAway(results: DocumentReaderResults?): Boolean {
         if (tiltStartedAtMs == null) return false
         val now = SystemClock.elapsedRealtime()
