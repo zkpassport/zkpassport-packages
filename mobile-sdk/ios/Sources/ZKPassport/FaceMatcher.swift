@@ -85,12 +85,6 @@ actor FaceMatcher {
         return l2(v)
     }
 
-    func match(dg2: Data, live: Data) async throws -> (score: Float, passed: Bool) {
-        async let a = embed(dg2); async let b = embed(live)
-        let s = cosine(try await a, try await b)
-        return (s, s >= Self.threshold)
-    }
-
     // 5-point Vision landmarks (top-left px, REF order) → umeyama similarity warp to side×side.
     private func alignedImage(_ cg: CGImage, side: Int) throws -> CGImage? {
         let src = try landmarks5(cg)
@@ -223,7 +217,6 @@ actor FaceMatcher {
     }
 
     private func l2(_ v: [Float]) -> [Float] { let n = sqrt(v.reduce(0) { $0 + $1 * $1 }); return n > 0 ? v.map { $0 / n } : v }
-    private func cosine(_ a: [Float], _ b: [Float]) -> Float { a.count == b.count ? zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } : 0 }
 }
 
 /// The compiled model in the app's caches. When the flow's early start and a face scan ask for it at the same
