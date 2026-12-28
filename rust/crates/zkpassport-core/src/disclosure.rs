@@ -5,7 +5,7 @@
 //! compare_expiry, nationality/issuing-country inclusion & exclusion, bind.
 //! All share the disclosure prologue (private nullifier + comm_in + the five
 //! salted values) and the common tail (scopes / nullifier_secret / oprf_proof).
-//! OPRF is out of scope: `nullifier_secret` = 0 with the zero proof.
+//! Without a salted unique identifier, `nullifier_secret` = 0 with the zero proof.
 
 use crate::network::chain_id;
 use crate::bytes::right_pad_with_zeros;
@@ -15,7 +15,7 @@ use crate::commitments::{
 };
 use crate::integrity::{DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE};
 use num_bigint::BigUint;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// Seconds between 1900-01-01 and the Unix epoch (birthdate circuit offset).
 pub const SECONDS_1900_TO_1970: i64 = 2_208_988_800;
@@ -321,10 +321,13 @@ pub fn country_from_weighted_sum(w: u64) -> String {
     String::from_utf8_lossy(&[a, b, c]).to_string()
 }
 
+/// The number of countries a country circuit's list holds.
+pub const COUNTRY_LIST_LENGTH: usize = 200;
+
 /// Inclusion: `country_list` = 200 raw alpha-3 strings, zero-triple padded.
 fn country_list_strings(countries: &[String]) -> Vec<String> {
     let zero = "\u{0}\u{0}\u{0}".to_string();
-    let mut list = vec![zero; 200];
+    let mut list = vec![zero; COUNTRY_LIST_LENGTH];
     for (i, c) in countries.iter().enumerate() {
         list[i] = c.clone();
     }
@@ -335,7 +338,7 @@ fn country_list_strings(countries: &[String]) -> Vec<String> {
 fn country_list_sums(countries: &[String]) -> Vec<u64> {
     let mut sums: Vec<u64> = countries.iter().map(|c| country_weighted_sum(c)).collect();
     sums.sort_unstable();
-    sums.resize(200, 0);
+    sums.resize(COUNTRY_LIST_LENGTH, 0);
     sums
 }
 
@@ -413,22 +416,27 @@ fn mrz_ranges(mrz: &str, f: &DiscloseFields) -> Vec<(usize, usize)> {
     let bytes = mrz.as_bytes();
     let is_id = mrz.len() == 90;
     let ln_start = if is_id { 60 } else { 5 };
+    let name_field_end = (if is_id { 90 } else { 44 }).min(bytes.len());
+    let name_field = &bytes[..name_field_end];
     let mut ranges = Vec::new();
 
     // lastname: [ln_start, indexOf("<<", ln_start)+2]
-    let last_end = offset_in(bytes, b"<<", ln_start);
+    let last_end = offset_in(name_field, b"<<", ln_start);
     if f.lastname {
-        ranges.push((ln_start, last_end + 2));
+        ranges.push((ln_start, (last_end + 2).min(name_field_end)));
     }
     // firstname
     if f.firstname {
-        let mut fn_start = offset_in(bytes, b"<<", ln_start) + 2;
+        let mut fn_start = offset_in(name_field, b"<<", ln_start) + 2;
         let mut no_sep = false;
-        if fn_start > 0 && fn_start < bytes.len() && bytes[fn_start] == b'<' {
-            fn_start = offset_in(bytes, b"<", ln_start) + 1;
+        // Also when there is no << at all because the name fills the whole name field
+        if last_end == name_field_end
+            || (fn_start > 0 && fn_start < bytes.len() && bytes[fn_start] == b'<')
+        {
+            fn_start = offset_in(name_field, b"<", ln_start) + 1;
             no_sep = true;
         }
-        let fn_end = offset_in(bytes, b"<", fn_start);
+        let fn_end = offset_in(name_field, b"<", fn_start);
         ranges.push((fn_start - if no_sep { 1 } else { 2 }, fn_end));
     }
     if f.fullname {
@@ -626,6 +634,26 @@ pub fn get_bind_circuit_inputs(
     Ok(obj)
 }
 
+// ---- OPRF auth --------------------------------------------------------------
+
+/// `getOprfAuthCircuitInputs`: the salted values and `comm_in` of the disclosure circuits, and
+/// `beta`, which blinds the private nullifier for the OPRF nodes. Also returns the private
+/// nullifier: the value the nodes evaluate.
+pub fn get_oprf_auth_circuit_inputs(
+    input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    beta: &BigUint,
+) -> Result<(Value, BigUint), String> {
+    let base = DisclosureBase::compute(input, salts)?;
+    let zero = BigUint::from(0u8);
+    let mut obj = base_object(&base, input, salts, &zero, &zero, &zero, 0, &None);
+    if let Value::Object(m) = &mut obj {
+        m.retain(|key, _| key.starts_with("salted_") || key == "comm_in");
+    }
+    insert(&mut obj, "beta", json!(hex_min(beta)));
+    Ok((obj, base.private_nullifier))
+}
+
 // ---- Facematch (App Attest) ----------------------------------------------
 // Circuit ABI: circuits src/noir/bin/facematch/ios/standard/src/main.nr +
 // lib/facematch/src/constants.nr. Same disclosure prologue as the other
@@ -652,6 +680,45 @@ pub fn get_facematch_circuit_inputs(
     attestation: &[u8],
     client_data: &[u8],
 ) -> Result<Value, String> {
+    let mut obj = facematch_id_inputs(
+        input, salts, nullifier_secret, service_scope, service_subscope, current_date_timestamp,
+    )?;
+    let att = crate::facematch::facematch_attestation_inputs(attestation, client_data)?;
+    if let Value::Object(m) = &mut obj {
+        m.extend(app_attest_inputs(&att));
+    }
+    insert(&mut obj, "facematch_mode", json!(att.facematch_mode));
+    Ok(obj)
+}
+
+/// The App Attest part of a circuit's inputs, zero-padded to the circuits' sizes: the same for
+/// `facematch_ios` and `attested_id_ios`. Mirrors `parseAppleAttestationInputs` (TS).
+pub(crate) fn app_attest_inputs(att: &crate::facematch::FacematchAttestationInputs) -> Map<String, Value> {
+    let environment: u8 = if att.environment == "production" { 1 } else { 0 };
+    let mut inputs = Map::new();
+    inputs.insert("root_key".into(), json!(att.root_key));
+    inputs.insert("intermediate_key".into(), json!(att.intermediate_key));
+    inputs.insert("intermediate_tbs".into(), json!(right_pad_with_zeros(&att.intermediate_tbs, FM_INTERMEDIATE_TBS_LEN)));
+    inputs.insert("intermediate_sig".into(), json!(att.intermediate_sig));
+    inputs.insert("credential_tbs".into(), json!(right_pad_with_zeros(&att.credential_tbs, FM_CREDENTIAL_TBS_MAX_LEN)));
+    inputs.insert("credential_sig".into(), json!(att.credential_sig));
+    inputs.insert("auth_data".into(), json!(right_pad_with_zeros(&att.auth_data, FM_AUTH_DATA_MAX_LEN)));
+    inputs.insert("client_data".into(), json!(right_pad_with_zeros(&att.client_data, FM_CLIENT_DATA_MAX_LEN)));
+    inputs.insert("environment".into(), json!(environment));
+    inputs.insert("app_id".into(), json!(right_pad_with_zeros(att.app_id.as_bytes(), FM_APP_ID_MAX_LEN)));
+    inputs
+}
+
+/// The part of the face match circuit inputs that comes from the ID, the same on iPhone and
+/// Android. Mirrors `getFacematchCircuitInputs` (TS).
+pub fn facematch_id_inputs(
+    input: &DisclosureInput,
+    salts: &IntegrityToDisclosureSalts,
+    nullifier_secret: &BigUint,
+    service_scope: &BigUint,
+    service_subscope: &BigUint,
+    current_date_timestamp: u64,
+) -> Result<Value, String> {
     let base = DisclosureBase::compute(input, salts)?;
     let mut obj = base_object(
         &base, input, salts, nullifier_secret, service_scope, service_subscope,
@@ -674,19 +741,6 @@ pub fn get_facematch_circuit_inputs(
         json!("0x0"),
         salted_value_hash_scalar(&salts.private_nullifier_salt, &base.private_nullifier),
     ));
-    let att = crate::facematch::facematch_attestation_inputs(attestation, client_data)?;
-    let environment: u8 = if att.environment == "production" { 1 } else { 0 };
-    insert(&mut obj, "root_key", json!(att.root_key));
-    insert(&mut obj, "intermediate_key", json!(att.intermediate_key));
-    insert(&mut obj, "intermediate_tbs", json!(right_pad_with_zeros(&att.intermediate_tbs, FM_INTERMEDIATE_TBS_LEN)));
-    insert(&mut obj, "intermediate_sig", json!(att.intermediate_sig));
-    insert(&mut obj, "credential_tbs", json!(right_pad_with_zeros(&att.credential_tbs, FM_CREDENTIAL_TBS_MAX_LEN)));
-    insert(&mut obj, "credential_sig", json!(att.credential_sig));
-    insert(&mut obj, "auth_data", json!(right_pad_with_zeros(&att.auth_data, FM_AUTH_DATA_MAX_LEN)));
-    insert(&mut obj, "client_data", json!(right_pad_with_zeros(&att.client_data, FM_CLIENT_DATA_MAX_LEN)));
-    insert(&mut obj, "environment", json!(environment));
-    insert(&mut obj, "app_id", json!(right_pad_with_zeros(att.app_id.as_bytes(), FM_APP_ID_MAX_LEN)));
-    insert(&mut obj, "facematch_mode", json!(att.facematch_mode));
     Ok(obj)
 }
 
@@ -716,5 +770,17 @@ mod tests {
             bound_to("aztec"),
             [user_address_entry, vec![2, 0, 4, 0x7b, 0x6e, 0xd2, 0x98]].concat()
         );
+    }
+
+    #[test]
+    fn name_ranges_stay_within_the_name_field_when_the_name_fills_it() {
+        let mrz = concat!(
+            "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFLI",
+            "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<02"
+        );
+        let firstname = DiscloseFields { firstname: true, ..Default::default() };
+        let lastname = DiscloseFields { lastname: true, ..Default::default() };
+        assert_eq!(mrz_ranges(mrz, &firstname), vec![(13, 20)]);
+        assert_eq!(mrz_ranges(mrz, &lastname), vec![(5, 44)]);
     }
 }

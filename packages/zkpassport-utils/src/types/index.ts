@@ -2,9 +2,9 @@ import type { AllowedVerificationMethod, VerificationMethod } from "./verificati
 export * from "./verification-method"
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import type { Alpha2Code, Alpha3Code } from "i18n-iso-countries"
 import type { SOD } from "../passport"
-import type { CountryName } from "./countries"
+import type { CountryCode, CountryName } from "./countries"
+import type { CountryAlpha2Code } from "../country/country"
 import type { DigestAlgorithm, SignatureAlgorithm } from "../cms/types"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "@/utils"
@@ -32,6 +32,8 @@ export type PassportViewModel = {
   mrz: string
   // How the ID was verified; absent on records saved before the field existed (a chip read)
   verificationMethod?: VerificationMethod
+  // Its number isn't a dependable identifier: only a request that needs none is answered
+  uniqueIdentifier?: false
   // First name (without middle names and secondary given names) and last name
   name: string
   // First name (including middle names and secondary given names) and last name
@@ -162,7 +164,7 @@ export type NumericalIDCredential = "age" | "birthdate" | "expiry_date"
 
 export type IDCredential = NumericalIDCredential | DisclosableIDCredential
 export type IDCredentialValue<T extends IDCredential> = T extends "nationality" | "issuing_country"
-  ? CountryName | Alpha3Code
+  ? CountryName | CountryCode
   : T extends "gender"
     ? "male" | "female"
     : T extends "document_type"
@@ -199,7 +201,7 @@ export type DiscloseFlags = {
 export type QueryResultValue<T extends IDCredential> = {
   eq?: {
     expected: T extends "nationality" | "issuing_country"
-      ? Alpha3Code
+      ? CountryCode
       : T extends "age"
         ? number
         : T extends "birthdate" | "expiry_date"
@@ -228,11 +230,11 @@ export type QueryResultValue<T extends IDCredential> = {
     result: boolean
   }
   in?: {
-    expected: T extends "nationality" | "issuing_country" ? Alpha3Code[] : any[]
+    expected: T extends "nationality" | "issuing_country" ? CountryCode[] : any[]
     result: boolean
   }
   out?: {
-    expected: T extends "nationality" | "issuing_country" ? Alpha3Code[] : any[]
+    expected: T extends "nationality" | "issuing_country" ? CountryCode[] : any[]
     result: boolean
   }
   disclose?: {
@@ -241,12 +243,12 @@ export type QueryResultValue<T extends IDCredential> = {
       : T extends "age"
         ? number
         : T extends "nationality" | "issuing_country"
-          ? Alpha3Code
+          ? CountryCode
           : string
   }
 }
 
-export type ExtendedAlpha2Code = Alpha2Code | "EU" | "UN"
+export type ExtendedAlpha2Code = CountryAlpha2Code | "EU" | "UN"
 // Explicit list of supported countries for sanction lists
 // TODO: extend this list as more countries sanction lists are added
 export type SanctionsAlpha2Code = "US" | "GB" | "CH" | "EU"
@@ -304,7 +306,7 @@ export type AgeCommittedInputs = {
 }
 
 export type CountryCommittedInputs = {
-  countries: Alpha3Code[]
+  countries: CountryCode[]
 }
 
 export type DateCommittedInputs = {
@@ -436,6 +438,8 @@ export type QRCodeData = {
   uniqueIdentifierType: NullifierType | null
   oprfKeyId: string | null
   returnDeepLink: string | null
+  // The bridge envelope version the request link asks for (`bv`); a link without one means 1
+  bridgeEnvelopeVersion?: 1 | 2
   // The credentials the service accepts; null means the default policy
   allowedVerificationMethods: AllowedVerificationMethod[] | null
   // What the user said on the hosted page about the document they will add, if asked
@@ -541,7 +545,7 @@ export type RSACSCPublicKey = {
 export type Certificate = {
   signature_algorithm: SignatureAlgorithm
   public_key: RSACSCPublicKey | ECDSACSCPublicKey
-  country: Alpha3Code
+  country: CountryCode
   validity: {
     not_before: number
     not_after: number
@@ -652,7 +656,7 @@ export type IntegrityToDisclosureSalts = {
   privateNullifierSalt: bigint
 }
 
-export type { CountryName } from "./countries"
+export type { CountryCode, CountryName } from "./countries"
 
 export type {
   ECCurve,

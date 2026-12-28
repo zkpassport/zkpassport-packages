@@ -74,6 +74,8 @@ function isDocument(v: unknown): boolean {
     isOptional(v.barcode, isBoolean) &&
     isOptional(v.text, isBoolean) &&
     isOptional(v.nationality, (n) => NATIONALITIES.includes(n as string)) &&
+    isOptional(v.camera, (c) => typeof c === "string") &&
+    isOptional(v.uniqueIdentifier, isBoolean) &&
     isOptional(v.deprecated, isBoolean) &&
     isOptional(v.available, isBoolean) &&
     isOptional(v.regulaId, isNumber)
@@ -176,7 +178,9 @@ export function withBundledNationalities(remote: Coverage): Coverage {
       {
         ...country,
         documents: country.documents.map((document) => {
-          if (!document.text) return document
+          if (!document.text && !(document.type === "id_card" && document.camera === "text")) {
+            return document
+          }
           const bundledRule =
             (document.regulaId !== undefined && bundledRules.get(document.regulaId)) || "none"
           const remoteRule = document.nationality ?? "none"

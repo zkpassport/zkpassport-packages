@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - packages/zkpassport-sdk/package.json
+  workflow_dispatch:
 
 jobs:
   publish:
@@ -71,6 +72,10 @@ jobs:
         id: version_check
         run: |
           VERSION=$(node -p "require('./packages/zkpassport-sdk/package.json').version")
+          if [[ "$GITHUB_REF" != "refs/heads/main" && ! "$VERSION" =~ - ]]; then
+            echo "::error::Only prerelease versions (e.g. 1.2.3-beta.0) can be published from branches other than main"
+            exit 1
+          fi
           if ! npm view @zkpassport/sdk@$VERSION version 2>/dev/null; then
             echo "publish=true" >> $GITHUB_OUTPUT
             echo "version=$VERSION" >> $GITHUB_OUTPUT

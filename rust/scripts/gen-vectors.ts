@@ -42,6 +42,7 @@ import {
   getIssuingCountryInclusionCircuitInputs,
   getIssuingCountryExclusionCircuitInputs,
   getBindCircuitInputs,
+  getOprfAuthCircuitInputs,
   getCscaForPassportAsync,
   processECDSASignature,
   processSodSignature,
@@ -643,6 +644,7 @@ const DISC_SALT = 0xdeadbeefn
 const DSALTS = integritySalts(DISC_SALT)
 const DTS = 1789000000
 const S0 = 0n
+const OPRF_BETA = 0x2bd5a3c7n
 const utc = (s: string) => Math.floor(Date.parse(s) / 1000)
 const disclosures: any[] = []
 for (const name of ["john", "mary"]) {
@@ -683,6 +685,11 @@ for (const name of ["john", "mary"]) {
       expected: await getBindCircuitInputs(p, { bind: { user_address: "0x5e4B11F7B7995F5Cee0134692a422b045091112F", chain, custom_data: "email:test@test.com" } } as any, DSALTS, 0n, S0, S0, DTS),
     },
   )
+  const oprfAuth = await getOprfAuthCircuitInputs(p, DSALTS, OPRF_BETA)
+  disclosures.push({
+    label: `${name}:oprf_auth`, kind: "oprf_auth", master_salt: DISC_SALT.toString(), beta: OPRF_BETA.toString(),
+    expected: { inputs: oprfAuth.inputs, privateNullifier: oprfAuth.privateNullifier.toString() },
+  })
 }
 
 // --- getPublicSalt (src/lib/index.ts): sha256(Buffer.from(salt.toString(16),"hex")) ---

@@ -29,7 +29,7 @@ const MapSearch: React.FC<MapSearchProps> = ({
   const countryNames = useMemo(() => {
     const names: Record<string, string> = {}
     Object.keys(data).forEach((code) => {
-      names[code] = countryCodeAlpha3ToName(code)
+      names[code] = countryCodeAlpha3ToName(code) ?? code
     })
     return names
   }, [data])

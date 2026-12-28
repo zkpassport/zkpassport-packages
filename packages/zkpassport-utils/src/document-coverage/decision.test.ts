@@ -140,6 +140,25 @@ describe("decideVerificationPaths", () => {
     expect(mrzOnly.outcome).toBe("unsupported")
   })
 
+  test("a document only newer apps read is read by camera", () => {
+    const licence = (fields: Partial<CoverageDocument>): CoverageDocument => ({
+      type: "driving_license",
+      name: "Driving License (2021)",
+      chip: false,
+      mrz: false,
+      ...fields,
+    })
+    const decide = (documents: CoverageDocument[]) =>
+      decideVerificationPaths(table({ TST: country(documents) }), {
+        country: "TST",
+        documentType: "driving_license",
+        allowedVerificationMethods: ANY,
+        supportedSchemes: IOS,
+      })
+    expect(methods(decide([licence({ camera: "text" })]))).toEqual(["camera:200"])
+    expect(decide([licence({})]).outcome).toBe("unsupported")
+  })
+
   test("a signed-only policy leaves the chip read alone and reports the refused camera read", () => {
     const decision = decideVerificationPaths(chipped, {
       country: "TST",
@@ -386,7 +405,7 @@ describe("listDocumentTypes and listCountries", () => {
       mixedChip: true,
     })
     expect(options[1]).toMatchObject({ shape: { aspectRatio: 1.586 }, available: true })
-    expect(options[3]).toMatchObject({ available: false })
+    expect(options[3]).toMatchObject({ available: true })
     expect(listDocumentTypes(BUNDLED_COVERAGE, "XXX")).toEqual([])
   })
 
@@ -482,6 +501,7 @@ describe("loadCoverage", () => {
             textCard(bundledPrinted.regulaId!, "issuer"),
             textCard(bundledPrinted.regulaId!, "none"),
             textCard(99999999, "issuer"),
+            { ...textCard(99999998, "issuer"), text: undefined, camera: "text" },
           ],
         },
       },
@@ -490,6 +510,7 @@ describe("loadCoverage", () => {
     expect(loaded.source).toBe("remote")
     expect(loaded.coverage.countries.XXX.documents.map((d) => d.nationality)).toEqual([
       "printed",
+      "none",
       "none",
       "none",
     ])
@@ -636,19 +657,20 @@ describe("the chip question", () => {
     ).toBe("unsupported")
   })
 
-  test("the picker lists states only, unless asked for everything", () => {
+  test("the picker lists accepted issuers only, unless asked for everything", () => {
     const countries = listCountries(BUNDLED_COVERAGE)
     const codes = countries.map((c) => c.code)
     expect(codes).toContain("IND")
-    // States outside the UN that issue passports with supported chips
     expect(codes).toContain("TWN")
     expect(codes).toContain("RKS")
+    expect(codes).toContain("HKG")
     expect(countries.find((c) => c.code === "TWN")?.name).toBe("Taiwan")
+    expect(countries.find((c) => c.code === "TUR")?.name).toBe("Türkiye")
     expect(codes).not.toContain("XCT")
-    expect(codes).not.toContain("UNO")
-    expect(listCountries(BUNDLED_COVERAGE, { unStatesOnly: false }).map((c) => c.code)).toContain(
-      "XCT",
-    )
+    expect(codes).not.toContain("ESH")
+    expect(
+      listCountries(table({ XCT: country([]) }), { issuersOnly: false }).map((c) => c.code),
+    ).toEqual(["XCT"])
     expect(listDocumentTypes(BUNDLED_COVERAGE, "IND")[0]).toMatchObject({ name: "Passport" })
   })
 })

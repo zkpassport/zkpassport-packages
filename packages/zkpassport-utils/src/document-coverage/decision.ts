@@ -14,7 +14,7 @@ import type {
   CoverageShape,
   ReadMethod,
 } from "./types"
-import { isListedState, STATE_DISPLAY_NAMES } from "./un-members"
+import { countryCodeAlpha3ToName, isIssuerCode } from "../country/country"
 
 export interface CoverageQuery {
   /** ISO 3166-1 alpha-3 code of the issuing country */
@@ -117,7 +117,9 @@ export function decideVerificationPaths(
   ][]) {
     if (!read) continue
     const requires = read.requiresAny ?? (read.requires ? [read.requires] : [])
-    if (requires.length > 0 && !requires.some(has)) continue
+    const ownRead =
+      method === "camera" && available.some((d) => d.camera === "text" || d.camera === "barcode")
+    if (requires.length > 0 && !requires.some(has) && !ownRead) continue
     for (const scheme of read.schemes) {
       candidates.push({
         method,
@@ -228,16 +230,16 @@ export interface CoverageCountryOption {
 }
 
 /**
- * The countries in the table, by name. Only UN member and observer states unless asked
- * otherwise: the rest of the table are territories and bodies a user would not look for.
+ * The countries and regions in the table, by name. Only the issuers whose documents are accepted
+ * unless asked otherwise.
  */
 export function listCountries(
   coverage: Coverage,
-  { unStatesOnly = true }: { unStatesOnly?: boolean } = {},
+  { issuersOnly = true }: { issuersOnly?: boolean } = {},
 ): CoverageCountryOption[] {
   return Object.entries(coverage.countries)
-    .filter(([code]) => !unStatesOnly || isListedState(code))
-    .map(([code, { name }]) => ({ code, name: STATE_DISPLAY_NAMES[code] ?? name }))
+    .filter(([code]) => !issuersOnly || isIssuerCode(code))
+    .map(([code, { name }]) => ({ code, name: countryCodeAlpha3ToName(code) ?? name }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 

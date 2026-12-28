@@ -56,6 +56,12 @@ export interface CoverageDocument {
    * territory's, or one not known to be citizens-only)
    */
   nationality?: "issuer" | "printed" | "none"
+  /** A camera read only apps that know this field make: from the printed text or an AAMVA barcode */
+  camera?: "text" | "barcode"
+  /** The number isn't a dependable identifier: only a request that needs none is answered */
+  uniqueIdentifier?: false
+  /** The state that issued it, written after the number so two states never share a nullifier */
+  subdivision?: string
   /** Regula no longer maintains the template; the document is still in circulation */
   deprecated?: true
   /** Listed ahead of our support for it */

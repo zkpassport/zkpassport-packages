@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
 import { getInitialTestAccountsData } from "@aztec-labs/accounts/testing"
@@ -9,23 +8,12 @@ import { Fr } from "@aztec-labs/aztec.js/fields"
 import { getContractInstanceFromInstantiationParams } from "@aztec-labs/stdlib/contract"
 
 import { ZKPassportRegistryArtifact } from "../src/artifact.ts"
+import { noirAddress as noirAddressIn, noirGlobal, noirSource } from "./noir-source.ts"
 
-const REGISTRY_SRC = new URL("../../noir/registry_contract/src/", import.meta.url)
-const LOCAL_NETWORK_REGISTRY_NR = readFileSync(
-  new URL("local_network_registry.nr", REGISTRY_SRC),
-  "utf8",
-)
-const TYPES_NR = readFileSync(new URL("types.nr", REGISTRY_SRC), "utf8")
+const LOCAL_NETWORK_REGISTRY_NR = noirSource("registry_contract/src/local_network_registry.nr")
+const TYPES_NR = noirSource("registry_contract/src/types.nr")
 
-// The value a Noir global is initialized with, as the first capture group of `value`
-function noirGlobal(source: string, name: string, value: string): string {
-  const match = source.match(new RegExp(`global ${name}: [^=]+=\\s*${value}`))
-  assert.ok(match, `${name} not found`)
-  return match[1]
-}
-
-const noirAddress = (name: string) =>
-  noirGlobal(LOCAL_NETWORK_REGISTRY_NR, name, "AztecAddress::from_field\\(\\s*(0x[0-9a-f]{64})")
+const noirAddress = (name: string) => noirAddressIn(LOCAL_NETWORK_REGISTRY_NR, name)
 
 // sha256_to_field: the first 31 bytes of the sha256 digest
 function sha256ToField(value: string): Fr {

@@ -42,7 +42,9 @@ pub fn has_verification_method(version: Option<&str>) -> bool {
 /// verification method, and the outer proof re-exports it
 pub fn num_public_inputs(name: &str, version: Option<&str>) -> usize {
     let scheme = usize::from(has_verification_method(version));
-    if name == crate::aadhaar::AADHAAR_CIRCUIT_NAME {
+    if name.starts_with("attested_id") {
+        4
+    } else if name == crate::aadhaar::AADHAAR_CIRCUIT_NAME {
         3
     } else if name.starts_with("data_check_integrity") {
         2 + scheme
@@ -56,6 +58,10 @@ pub fn num_public_inputs(name: &str, version: Option<&str>) -> usize {
             .next()
             .and_then(|s| s.parse().ok())
             .unwrap_or(3);
+        // A camera-read ID's outer proof also carries the parameters of its attested ID proof
+        if name.contains("_attested_") {
+            return (9 + n).max(0) as usize;
+        }
         // An Aadhaar outer proof has one base proof and always carries the verification method
         if name.contains("_aadhaar_") {
             return (8 + n).max(0) as usize;
@@ -223,6 +229,27 @@ pub fn get_aadhaar_outer_circuit_inputs(
     Ok(inputs)
 }
 
+/// `getAttestedOuterCircuitInputs`. `attested_id` PI layout:
+/// [0]=attested_date [1]=comm_out [2]=param_commitment [3]=verification_method
+pub fn get_attested_outer_circuit_inputs(
+    attested_id: &OuterSubproof,
+    disclosures: &[OuterSubproof],
+    circuit_registry_root: &str,
+    certificate_registry_root: &str,
+) -> Result<Value, String> {
+    let [.., param_commitment, verification_method] = &attested_id.public_inputs[..] else {
+        return Err("attested_id proof has too few public inputs".into());
+    };
+    let mut inputs = disclosure_outer_inputs(disclosures, circuit_registry_root)?;
+    // The attested ID proof's parameters come first: verifiers check that they name a real phone and app
+    let param_commitments = inputs["param_commitments"].as_array_mut().ok_or("param_commitments is not a list")?;
+    param_commitments.insert(0, json!(param_commitment));
+    inputs["certificate_registry_root"] = json!(certificate_registry_root);
+    inputs["verification_method"] = json!(verification_method);
+    inputs["attested_id_proof"] = attested_id.to_json(&attested_id.public_inputs);
+    Ok(inputs)
+}
+
 /// `getDisclosureOuterInputs`
 fn disclosure_outer_inputs(
     disclosures: &[OuterSubproof],
@@ -290,10 +317,125 @@ pub fn outer_circuit_name(disclosure_count: usize, evm: bool) -> Result<String, 
 
 /// `getAadhaarOuterCircuitName`: N = disclosure_count + 1, range 2..=11.
 pub fn aadhaar_outer_circuit_name(disclosure_count: usize, evm: bool) -> Result<String, String> {
+    single_base_outer_circuit_name("aadhaar", disclosure_count, evm)
+}
+
+/// `getAttestedOuterCircuitName`: N = disclosure_count + 1, range 2..=11.
+pub fn attested_outer_circuit_name(disclosure_count: usize, evm: bool) -> Result<String, String> {
+    single_base_outer_circuit_name("attested_id", disclosure_count, evm)
+}
+
+fn single_base_outer_circuit_name(kind: &str, disclosure_count: usize, evm: bool) -> Result<String, String> {
     if !(1..=10).contains(&disclosure_count) {
         return Err(format!("No outer circuit for {disclosure_count} disclosure proofs: expected 1 to 10"));
     }
-    Ok(format!("outer_{}aadhaar_count_{}", if evm { "evm_" } else { "" }, disclosure_count + 1))
+    Ok(format!("outer_{}{kind}_count_{}", if evm { "evm_" } else { "" }, disclosure_count + 1))
+}
+
+/// A proof to combine, as the prover made it.
+pub struct Subproof<'a> {
+    pub name: &'a str,
+    /// The public inputs, then the proof: hex.
+    pub proof: &'a str,
+    pub vkey: &'a [u8],
+}
+
+pub struct OuterRequest {
+    pub circuit_name: String,
+    pub circuit_registry_root: String,
+    pub outer_circuit_hash: String,
+    pub outer_circuit_url: String,
+    pub inputs: Value,
+}
+
+/// The outer circuit that combines these subproofs, and its inputs. The base subproofs come
+/// first (three for a chip ID, one for an Aadhaar), then one per disclosure.
+pub fn build_outer_request(
+    subproofs: &[Subproof],
+    manifest: &CircuitManifest,
+    evm: bool,
+    chain_id: u64,
+) -> Result<OuterRequest, String> {
+    outer_request(subproofs, manifest, evm, chain_id, None)
+}
+
+/// As `build_outer_request` for an ID read by camera: its one `attested_id` subproof comes first. Such an ID
+/// uses no certificate, but verifiers check the certificate registry root as for a chip ID, so the outer
+/// proof takes a valid one.
+pub fn build_attested_outer_request(
+    subproofs: &[Subproof],
+    manifest: &CircuitManifest,
+    evm: bool,
+    chain_id: u64,
+    certificate_registry_root: &str,
+) -> Result<OuterRequest, String> {
+    outer_request(subproofs, manifest, evm, chain_id, Some(certificate_registry_root))
+}
+
+fn outer_request(
+    subproofs: &[Subproof],
+    manifest: &CircuitManifest,
+    evm: bool,
+    chain_id: u64,
+    attested_certificate_registry_root: Option<&str>,
+) -> Result<OuterRequest, String> {
+    let is_aadhaar = subproofs.first().is_some_and(|s| s.name == crate::aadhaar::AADHAAR_CIRCUIT_NAME);
+    let base_count = if is_aadhaar || attested_certificate_registry_root.is_some() { 1 } else { 3 };
+    if subproofs.len() <= base_count {
+        return Err("need the base subproofs + 1 disclosure subproof".into());
+    }
+    let build = |s: &Subproof| -> Result<OuterSubproof, String> {
+        let key_hash = manifest
+            .circuits
+            .get(s.name)
+            .ok_or_else(|| format!("circuit {} not in manifest", s.name))?
+            .hash
+            .clone();
+        let pd = get_proof_data(s.proof, num_public_inputs(s.name, Some(&manifest.version)))?;
+        let (tree_index, tree_hash_path) = circuit_merkle_proof(manifest, &key_hash)?;
+        Ok(OuterSubproof {
+            // 0x-prefix each proof field so it matches public_inputs and vkey. The
+            // cloud prover's compressed-evm path (bb `prove`, disable_zk) parses
+            // these as witness Fields and rejects bare hex ("Expected hexadecimal
+            // number for parameter: proof"); the recursive path tolerated it.
+            // get_proof_data stays bare-hex (faithful TS port) - normalize only here.
+            proof: pd.proof.iter().map(|f| format!("0x{f}")).collect(),
+            public_inputs: pd.public_inputs,
+            vkey: ultra_vk_to_fields(s.vkey),
+            key_hash,
+            tree_hash_path,
+            tree_index,
+        })
+    };
+    let subs: Vec<OuterSubproof> = subproofs.iter().map(build).collect::<Result<_, _>>()?;
+    let disclosures = &subs[base_count..];
+    let (inputs, circuit_name) = if let Some(certificate_registry_root) = attested_certificate_registry_root {
+        (
+            get_attested_outer_circuit_inputs(&subs[0], disclosures, &manifest.root, certificate_registry_root)?,
+            attested_outer_circuit_name(disclosures.len(), evm)?,
+        )
+    } else if is_aadhaar {
+        (
+            get_aadhaar_outer_circuit_inputs(&subs[0], disclosures, &manifest.root)?,
+            aadhaar_outer_circuit_name(disclosures.len(), evm)?,
+        )
+    } else {
+        (
+            get_outer_circuit_inputs(&subs[0], &subs[1], &subs[2], disclosures, &manifest.root)?,
+            outer_circuit_name(disclosures.len(), evm)?,
+        )
+    };
+    let entry = manifest
+        .circuits
+        .get(&circuit_name)
+        .ok_or_else(|| format!("outer circuit {circuit_name} not in manifest"))?;
+    Ok(OuterRequest {
+        circuit_registry_root: manifest.root.clone(),
+        outer_circuit_hash: entry.hash.clone(),
+        outer_circuit_url: crate::plan::packaged_circuit_url(chain_id, &entry.hash)?,
+        circuit_name,
+        inputs,
+    })
 }
 
 #[cfg(test)]
@@ -313,6 +455,8 @@ mod verification_method_tests {
         assert_eq!(num_public_inputs("outer_evm_count_6", Some("0.23.0")), 12);
         assert_eq!(num_public_inputs("sig_check_dsc_x", Some("0.23.0")), 2);
         assert_eq!(num_public_inputs("compare_age", Some("0.23.0")), 8);
+        assert_eq!(num_public_inputs("attested_id_ios", Some("0.23.0")), 4);
+        assert_eq!(num_public_inputs("outer_evm_attested_id_count_2", Some("0.23.0")), 11);
     }
 
     fn subproof(public_inputs: &[&str]) -> OuterSubproof {
@@ -338,5 +482,21 @@ mod verification_method_tests {
         let legacy = subproof(&["0xb", "0xc"]);
         let without = get_outer_circuit_inputs(&dsc, &id, &legacy, disclosures, "0xr").unwrap();
         assert!(without.get("verification_method").is_none());
+    }
+
+    #[test]
+    fn the_attested_id_proof_gives_the_first_param_commitment_and_the_verification_method() {
+        let attested_id = subproof(&["0x5f", "0xc0", "0xa1", "0xc8"]);
+        let disclosure = subproof(&["0xc0", "0x64", "0xa", "0xb", "0xd1", "0x0", "0xee", "0x0"]);
+
+        let inputs = get_attested_outer_circuit_inputs(&attested_id, &[disclosure], "0xr", "0xcert").unwrap();
+
+        assert_eq!(inputs["param_commitments"], json!(["0xa1", "0xd1"]));
+        assert_eq!(inputs["verification_method"], "0xc8");
+        assert_eq!(inputs["certificate_registry_root"], "0xcert");
+        assert_eq!(inputs["current_date"], 100);
+        assert_eq!(inputs["attested_id_proof"]["public_inputs"], json!(["0x5f", "0xc0", "0xa1", "0xc8"]));
+        assert_eq!(attested_outer_circuit_name(1, false).unwrap(), "outer_attested_id_count_2");
+        assert_eq!(attested_outer_circuit_name(10, true).unwrap(), "outer_evm_attested_id_count_11");
     }
 }

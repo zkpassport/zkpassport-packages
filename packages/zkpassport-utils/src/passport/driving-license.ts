@@ -22,6 +22,8 @@ export const DRIVING_LICENSE_DOCUMENT_CODE = "DL"
 const MAX_LICENSE_NUMBER_LENGTH = 20
 
 export interface DrivingLicenseFields {
+  /** "ID" for a state or provincial ID card, which is proven as an ID card; a licence otherwise */
+  documentCode?: "ID"
   /** ISO 3166-1 alpha-3: USA or CAN */
   country: string
   /** The state or province code, e.g. "CA" or "ON" */
@@ -129,12 +131,9 @@ export function parseAamvaBarcode(text: string): DrivingLicenseFields {
     throw new DrivingLicenseError(`Unsupported licence country ${country}`)
   }
   const yearFirst = country === "CAN" || aamvaVersion(text) === 1
-  // A non-driver ID card carries an "ID" subfile and no "DL" one. It would be proven under the
-  // licence's document code, so it is refused until it has a document code of its own
+  // A non-driver ID card carries an "ID" subfile and no "DL" one
   const types = subfileTypes(text)
-  if (types.includes("ID") && !types.includes("DL")) {
-    throw new DrivingLicenseError("An identification card, not a driving licence, is not supported")
-  }
+  const identification = types.includes("ID") && !types.includes("DL")
 
   // Version 1 writes the whole name in DAA, "FAMILY,GIVEN,MIDDLE"
   const [fullFamily, ...fullGiven] = (get("DAA") ?? "").split(/,|\$/)
@@ -145,6 +144,7 @@ export function parseAamvaBarcode(text: string): DrivingLicenseFields {
     .replace(/,/g, " ")
 
   const fields: DrivingLicenseFields = {
+    ...(identification ? { documentCode: "ID" as const } : {}),
     country,
     subdivision: (get("DAJ") ?? "").toUpperCase(),
     number: (get("DAQ") ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""),
@@ -174,7 +174,7 @@ export function parseAamvaBarcode(text: string): DrivingLicenseFields {
 export function drivingLicenseToMrz(license: DrivingLicenseFields): string {
   try {
     return fieldsToTd1Mrz({
-      documentCode: DRIVING_LICENSE_DOCUMENT_CODE,
+      documentCode: license.documentCode ?? DRIVING_LICENSE_DOCUMENT_CODE,
       issuingCountry: license.country,
       // A licence proves no nationality
       nationality: "",

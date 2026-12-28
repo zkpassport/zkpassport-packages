@@ -107,7 +107,7 @@ describe("verify() modes and the verifier API", () => {
 
   test("local refuses proofs without one well-formed circuit version", async () => {
     const zk = new ZKPassport("example.com")
-    for (const versions of [[undefined], ["0.23"], ["0.23.0", "0.22.0"]]) {
+    for (const versions of [[undefined], ["0.23"], ["0.23.0", "0.22.0"], ["0.21.0"]]) {
       const unversioned = versions.map((version) => ({ ...proofs[0], version })) as any
       const result = await zk.verify({
         proofs: unversioned,

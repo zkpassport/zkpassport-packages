@@ -23,6 +23,7 @@ import {
   VerificationTier,
   serializeAllowedVerificationMethods,
   isCircuitVersion,
+  isSupportedCircuitVersion,
   isVerificationMethodAllowed,
   normalizeHostname,
   type AllowedVerificationMethod,
@@ -92,7 +93,7 @@ export function getRegistryClientOptions(
   config: VerificationConfig | undefined,
 ): RegistryClientOptions {
   if (!config) return {}
-  const { circuitsUrl, ...options } = config
+  const { circuitsUrl, registryChain: _registryChain, ...options } = config
   if (!circuitsUrl) return options
   const base = circuitsUrl.replace(/\/+$/, "")
   return {
@@ -160,12 +161,6 @@ function enforceUniqueIdentifierType(
 export {
   getChainFromId,
   getIdFromChain,
-  SANCTIONED_COUNTRIES,
-  EU_COUNTRIES,
-  EEA_COUNTRIES,
-  SCHENGEN_COUNTRIES,
-  ASEAN_COUNTRIES,
-  MERCOSUR_COUNTRIES,
   ProofType,
   ProofTypeLength,
   NullifierType,
@@ -1012,9 +1007,13 @@ export class ZKPassport {
     const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
 
     let result: VerificationResult
-    // The hosted verifier only knows the published circuits, so proofs made with circuits
-    // served from elsewhere can only be verified locally, and its errors would be misleading
-    if (verifierMode === "local" || (verifierMode === "auto" && config?.circuitsUrl)) {
+    // The hosted verifier only knows the published circuits and checks roots on the query's chain,
+    // so proofs made with circuits served from elsewhere, or checked on another registry chain,
+    // can only be verified locally, and its errors would be misleading
+    if (
+      verifierMode === "local" ||
+      (verifierMode === "auto" && (config?.circuitsUrl || config?.registryChain))
+    ) {
       result = await this.verifyLocally(localParams)
     } else if (verifierMode === "api") {
       result = (await verifyWithVerifierApi(apiParams)) ?? notVerified
@@ -1064,8 +1063,12 @@ export class ZKPassport {
     // state the same well-formed one: a proof without it would be read with the layout of
     // circuits made before the verification method existed, as a chip read
     const version = proofs[0]?.version
-    if (!isCircuitVersion(version) || proofs.some((proof) => proof.version !== version)) {
-      console.warn("The proofs must all state the same circuit version")
+    if (
+      !isCircuitVersion(version) ||
+      !isSupportedCircuitVersion(version) ||
+      proofs.some((proof) => proof.version !== version)
+    ) {
+      console.warn("The proofs must all state the same circuit version, and a supported one")
       return { uniqueIdentifier: undefined, uniqueIdentifierType: undefined, verified: false }
     }
 
@@ -1084,7 +1087,7 @@ export class ZKPassport {
     let verificationMethod: VerificationMethod | undefined
     try {
       const registryClient = createRegistryClient(
-        getChainFromQuery(originalQuery, devMode),
+        config?.registryChain ?? getChainFromQuery(originalQuery, devMode),
         getRegistryClientOptions(config),
       )
       const {
@@ -1267,7 +1270,7 @@ export class ZKPassport {
     const returnDeepLink = this.topicToLocalConfig[requestId].returnDeepLink
     // The popup moves a request the App Clip can start to the `/c` link; the SDK's own URL
     // stays on `/r`
-    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}`
+    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}&bv=2`
     if (nullifierType != null) {
       url += `&nt=${nullifierType}`
     }

@@ -2,7 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { decompressSync, zlibSync } from "fflate"
 import { redcLimbsFromBytes } from "../barrett-reduction"
-import { leftPadArrayWithZeros } from "../utils"
+import { leftPadArrayWithZeros, packBeBytesIntoFields } from "../utils"
 import { Binary } from "../binary"
 import { mrzCheckDigit } from "../passport/td1"
 import {
@@ -284,10 +284,22 @@ export function getAadhaarPhotoHash(aadhaar: AadhaarData): Uint8Array {
   return sha256(aadhaar.photo)
 }
 
-export async function calculateAadhaarPrivateNullifier(photoHash: Uint8Array): Promise<bigint> {
+/**
+ * The Aadhaar private nullifier, from the signed fields UIDAI limits changes to, as the DG1 carries
+ * them: the name, the last 4 digits of the Aadhaar number, the date of birth and the gender. The
+ * photo is left out, as it can be updated without limit.
+ */
+export async function calculateAadhaarPrivateNullifier(dg1: Uint8Array): Promise<bigint> {
+  const mrz = dg1.subarray(DG1_HEADER.length)
+  const fields = [
+    ...mrz.subarray(5, 5 + MRZ_NAME_LENGTH),
+    ...mrz.subarray(49, 53),
+    ...mrz.subarray(57, 63),
+    mrz[64],
+  ]
   return poseidon2HashAsync([
     AADHAAR_NULLIFIER_DOMAIN,
-    await normalizeDg2Hash(Array.from(photoHash)),
+    ...packBeBytesIntoFields(Uint8Array.from(fields), 31).map((x) => BigInt(x)),
   ])
 }
 
@@ -301,10 +313,11 @@ export async function calculateAadhaarCommitment(
   aadhaar: AadhaarData,
 ): Promise<{ commitment: bigint; privateNullifier: bigint }> {
   const photoHash = getAadhaarPhotoHash(aadhaar)
-  const privateNullifier = await calculateAadhaarPrivateNullifier(photoHash)
+  const dg1 = aadhaarToDg1(aadhaar)
+  const privateNullifier = await calculateAadhaarPrivateNullifier(dg1)
   const commitment = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
-    Binary.from(aadhaarToDg1(aadhaar)),
+    Binary.from(dg1),
     getAadhaarExpiryDate(aadhaar.signedAt),
     await normalizeDg2Hash(Array.from(photoHash)),
     AADHAAR_PHOTO_HASH_TYPE,
