@@ -101,9 +101,6 @@ pub struct HeadPose {
 const PART_COUNT: usize = 8;
 /// The last part may stay unlit: some people cannot tilt their head far enough up or down.
 const PARTS_TO_LIGHT: usize = 7;
-/// Where the user moves their head to light each part.
-const DIRECTIONS: [&str; PART_COUNT] =
-    ["up", "to the right", "to the right", "down", "down", "to the left", "to the left", "up"];
 /// How far the head has to move from where it started to point at a part: about 9 degrees.
 const MIN_MOVEMENT: f64 = 0.16;
 
@@ -118,9 +115,8 @@ pub fn head_circle_part_count() -> u32 {
 pub struct HeadCircleProgress {
     /// For each part of the ring, whether it is lit.
     pub lit_parts: Vec<bool>,
-    /// The part the screen asks for next, and where the user moves their head to light it.
+    /// The part the screen asks for next.
     pub next_part: u32,
-    pub next_direction: String,
     pub is_complete: bool,
 }
 
@@ -209,11 +205,9 @@ impl HeadCircle {
     }
 
     fn progress_with(&self, lit_count: usize) -> HeadCircleProgress {
-        let next_part = self.part_at(lit_count);
         HeadCircleProgress {
             lit_parts: (0..PART_COUNT).map(|part| self.position_of(part) < lit_count).collect(),
-            next_part: next_part as u32,
-            next_direction: DIRECTIONS[next_part].to_string(),
+            next_part: self.part_at(lit_count) as u32,
             is_complete: lit_count >= PARTS_TO_LIGHT,
         }
     }
@@ -243,9 +237,9 @@ mod tests {
         comparisons.add(0.5);
         assert!(comparisons.enough_match());
 
-        // The first match is now six comparisons old
         comparisons.add(0.1);
         assert!(comparisons.enough_match());
+        // The first match is now six comparisons old
         comparisons.add(0.1);
         assert!(!comparisons.enough_match());
 
@@ -287,7 +281,6 @@ mod tests {
             for (lit_before, part) in order.into_iter().enumerate() {
                 let before = circle.progress();
                 assert_eq!(before.next_part, part as u32);
-                assert_eq!(before.next_direction, DIRECTIONS[part]);
                 assert_eq!(before.lit_parts.iter().filter(|&&is_lit| is_lit).count(), lit_before);
                 assert!(!before.is_complete);
 
