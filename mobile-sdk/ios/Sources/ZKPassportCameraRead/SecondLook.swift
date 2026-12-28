@@ -108,10 +108,14 @@ final class SecondLook {
         let putBack = keepSettings()
         let outcome: Result<DocumentReaderResults?, Error>
         do { outcome = .success(try await looks(from: presenter)) } catch { outcome = .failure(error) }
-        for _ in 0..<30 where presenter.presentedViewController != nil {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
+        // In a task of its own, so that a cancelled read waits for its screen as any other does
+        await Task { @MainActor in
+            for _ in 0..<30 where presenter.presentedViewController != nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }.value
         putBack()
+        try Task.checkCancellation()
         return try outcome.get()
     }
 
