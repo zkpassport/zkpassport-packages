@@ -25,14 +25,22 @@ import kotlin.coroutines.suspendCoroutine
  * app loaded for its own scans.
  *
  * `licence` is the content of our Regula licence file. Regula accepts it only in an app whose package name it lists.
+ *
+ * Pass `documentKind` when the app already knows it, so the first scan does not ask the user. Later scans ask, since the
+ * user may want to try another ID.
  */
-class RegulaCameraReader(private val licence: ByteArray) : CameraIdReader {
+class RegulaCameraReader(private val licence: ByteArray, documentKind: DocumentKind? = null) : CameraIdReader {
+    enum class DocumentKind { PASSPORT, ID_CARD }
+
+    private var firstScanKind = documentKind
+
     override fun prepare(context: Context) {
         if (!DocumentReader.Instance().isReady) RegulaDatabase.download(context)
     }
 
     override suspend fun read(activity: Activity, onStatus: (String) -> Unit): CameraRead = withContext(Dispatchers.Main) {
-        val twoSided = askIfTwoSided(activity)
+        val twoSided = firstScanKind?.let { it == DocumentKind.ID_CARD } ?: askIfTwoSided(activity)
+        firstScanKind = null
         prepareReader(activity, onStatus)
         val results = ScanSession(activity, twoSided).run()
         val rejections = results.rejections(twoSided)
