@@ -145,13 +145,6 @@ private const val HELD_FRAMES_TO_CAPTURE = 3
 /** How long the face may be missing during the head circle: the detector loses it for a moment at strong head tilts. */
 private const val MAX_FACE_GAP_MILLISECONDS = 300L
 
-/**
- * How much a small head turn of one radian changes the face library's yaw and pitch, for a face of usual shape.
- * The rules of the head circle count in radians.
- */
-private const val YAW_PER_RADIAN = 0.4f
-private const val PITCH_PER_RADIAN = 0.8f
-
 /** The oval's colors, with the iPhone's values. */
 private enum class Oval(val color: Color) {
     NoFrameYet(Color.White.copy(alpha = 0.6f)),
@@ -301,7 +294,7 @@ private fun DetectedFace.placeIn(snapshot: Snapshot) = FaceInFrame(
  * left and to the top of it.
  */
 private val DetectedFace.headPose
-    get() = HeadPose(right = (-yaw / YAW_PER_RADIAN).toDouble(), down = (-pitch / PITCH_PER_RADIAN).toDouble())
+    get() = HeadPose(right = -yaw.toDouble(), down = -pitch.toDouble())
 
 private fun FloatArray.normalized(): FloatArray {
     val length = sqrt(sumOf { it.toDouble() * it }).toFloat()
