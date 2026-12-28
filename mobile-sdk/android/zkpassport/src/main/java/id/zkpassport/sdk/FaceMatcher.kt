@@ -6,6 +6,7 @@ import android.util.Log
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import id.zkpassport.sdk.core.faceMatchThreshold
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -64,8 +65,7 @@ internal class FaceMatcher private constructor(private val detectorPath: String,
     suspend fun faceprint(jpeg: ByteArray): FloatArray? = withContext(dispatcher) { detect(jpeg)?.let { faceprint(jpeg, it) } }
 
     companion object {
-        /** The least similarity of two faceprints of the same person, as in the ZKPassport app. */
-        const val THRESHOLD = 0.5f
+        val THRESHOLD = faceMatchThreshold()
 
         val thread: ExecutorService = Executors.newSingleThreadExecutor()
         private val dispatcher = thread.asCoroutineDispatcher()
@@ -103,7 +103,7 @@ internal class FaceMatcher private constructor(private val detectorPath: String,
 private val detectorModel =
     Model("face_detection_yunet_2023mar.onnx", 232_589, "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4")
 private val recognitionModel = Model(
-    "face_recognition_sface_2021dec_int8.onnx", 9_896_933, "2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a",
+    "face_recognition_sface_2021dec_compressed.onnx", 9_942_477, "3eb717dc7985d58fdb772380d44476c77c9f38140eb66412ee19974321afb033",
 )
 private val headPoseModel =
     Model("face_landmarker_v2.onnx", 2_628_408, "f7ac9873e738d0bd2ff743353a16f38c09d3bc424c7d7021da6cde69b56f7b2a")
