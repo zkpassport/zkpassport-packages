@@ -1,4 +1,5 @@
 import { poseidon2 } from "../merkle-tree"
+import { fromHex } from "../utils"
 import { packLeBytesAndHashPoseidon2 } from "./index"
 import {
   ANDROID_REVOCATION_TREE_DEPTH,
@@ -25,9 +26,6 @@ export const AndroidAttestationLeafType = {
 export const ANDROID_DEBUG_APP_SIGNING_DIGEST =
   "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c"
 
-const fromHex = (hex: string) =>
-  Uint8Array.from(hex.replace(/^0x/, "").match(/.{2}/g) ?? [], (byte) => parseInt(byte, 16))
-
 export type AndroidAppSigner = { appId: string; digest: string | Uint8Array }
 
 export type AndroidAttestationList = {
@@ -36,8 +34,13 @@ export type AndroidAttestationList = {
   appSigners: { production: AndroidAppSigner[]; development: AndroidAppSigner[] }
 }
 
-const digestHash = (digest: string | Uint8Array) =>
-  packLeBytesAndHashPoseidon2(typeof digest === "string" ? fromHex(digest) : digest)
+function digestHash(digest: string | Uint8Array) {
+  const bytes = typeof digest === "string" ? fromHex(digest) : digest
+  if (bytes.length !== 32) {
+    throw new Error(`Expected a 32-byte digest, got ${bytes.length} bytes`)
+  }
+  return packLeBytesAndHashPoseidon2(bytes)
+}
 
 const digestLeaf = async (type: bigint, digest: string | Uint8Array) =>
   poseidon2([type, await digestHash(digest)])

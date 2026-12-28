@@ -125,6 +125,21 @@ describe("android attestation tree", () => {
     )
   })
 
+  test("refuses to list a digest that is not 32 bytes of hex", async () => {
+    const leaves = (digest: string) =>
+      getAndroidAttestationLeaves({
+        revokedSerials: [],
+        verifiedBootKeys: [digest],
+        appSigners: { production: [], development: [] },
+      })
+    expect(await leaves(`0x${BOOT_KEY.toUpperCase()}`)).toEqual(await leaves(BOOT_KEY))
+
+    const withColons = BOOT_KEY.match(/../g)!.join(":")
+    for (const digest of [withColons, BOOT_KEY.slice(2), "zz".repeat(32), ""]) {
+      await expect(leaves(digest)).rejects.toThrow(/Invalid hex string|Expected a 32-byte digest/)
+    }
+  })
+
   test("refuses a chain with a revoked certificate", async () => {
     const tree = await build()
     await expect(
