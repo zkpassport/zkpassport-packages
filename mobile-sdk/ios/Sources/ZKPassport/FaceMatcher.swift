@@ -38,7 +38,7 @@ actor FaceMatcher {
         ("Data/com.apple.CoreML/weights/weight.bin", "de9b900084dc912bf2d008fcb1031a602b511a4255432898fea1f0a9a80a1294"),
         ("Manifest.json", "336613cb1e711580dbb46c826b6a07263c7f692392f4d79583969ad21559136e"),
     ]
-    static let threshold: Float = 0.5
+    static let threshold = faceMatchThreshold()
 
     // Reference landmarks at 112×112 that SFace was trained with: L-eye, R-eye, nose, L-mouth, R-mouth.
     private static let ref5: [[Double]] = [
