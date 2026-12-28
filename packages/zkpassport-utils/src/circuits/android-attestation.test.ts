@@ -8,6 +8,7 @@ import {
 import { ANDROID_REVOCATION_TREE_DEPTH } from "./attested-id"
 import { packLeBytesAndHashPoseidon2 } from "./index"
 import { poseidon2 } from "../merkle-tree"
+import { BN254_FIELD_MODULUS } from "../registry"
 
 const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, "hex"))
 const toHex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
@@ -102,6 +103,26 @@ describe("android attestation tree", () => {
         tree.root,
       )
     }
+  })
+
+  test("proves a serial absent whose leaf falls above every other leaf", async () => {
+    const leaves = await getAndroidAttestationLeaves({
+      revokedSerials: REVOKED,
+      verifiedBootKeys: [],
+      appSigners: { production: [signer(APP_SIGNING_DIGEST)], development: [] },
+    })
+    const serial = 13n
+    const leaf = await poseidon2([AndroidAttestationLeafType.REVOKED_SERIAL, serial])
+    expect(leaf).toBeGreaterThan(leaves[leaves.length - 1])
+
+    const tree = await buildAndroidAttestationTree(leaves)
+    const inputs = await tree.getCircuitInputs({ ...device, intermediateSerials: [serial] })
+    const [{ left, right }] = inputs.revocation_proofs
+    expect(BigInt(left.leaf)).toEqual(leaves[leaves.length - 1])
+    expect(BigInt(right.leaf)).toEqual(BN254_FIELD_MODULUS - 1n)
+    expect(await rootFrom(BigInt(right.leaf), right.leaf_index, right.sibling_path)).toEqual(
+      tree.root,
+    )
   })
 
   test("refuses a chain with a revoked certificate", async () => {

@@ -3,7 +3,7 @@
 //!
 //! A port of `parseAndroidAttestationInputs` and `getFaceMatchCircuit` in the mobile app
 //! (`src/services/facematch/circuit-input-generator.ts`, `src/lib/circuit-matcher.ts`) and of
-//! `getAttestationRevocationProofs` in `@zkpassport/utils`.
+//! `getAttestationRevocationProofs` in `@zkpassport/utils` 0.44.0.
 
 use crate::barrett::redc_limbs_from_bytes;
 use crate::bytes::{left_pad_with_zeros, right_pad_with_zeros};
