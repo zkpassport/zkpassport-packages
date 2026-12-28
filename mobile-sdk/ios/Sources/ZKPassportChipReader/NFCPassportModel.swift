@@ -562,7 +562,6 @@ public class NFCPassportModel {
         }
 
         Log.debug( "Parse SOD - Using Algo - \(sodHashAlgo)" )
-        Log.debug( "      - Hashes     - \(sodHashes)" )
 
         return (sodHashAlgo, sodHashes)
     }

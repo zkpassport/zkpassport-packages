@@ -208,8 +208,6 @@ public func desMAC(key : [UInt8], msg : [UInt8]) -> [UInt8]{
     }
     
     Log.verbose("y: \(binToHexRep(y))" )
-    Log.verbose("bkey: \(binToHexRep([UInt8](key[8..<16])))" )
-    Log.verbose("akey: \(binToHexRep([UInt8](key[0..<8])))" )
     let iv : [UInt8] = [0,0,0,0,0,0,0,0]
     let b = DESDecrypt(key: [UInt8](key[8..<16]), message: y, iv: iv, options:UInt32(kCCOptionECBMode))
     Log.verbose( "b: \(binToHexRep(b))" )
