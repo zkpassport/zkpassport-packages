@@ -40,12 +40,9 @@ public class BACHandler {
         Log.debug( "BACHandler - Getting initial challenge" )
         let response = try await tagReader.getChallenge()
     
-        Log.verbose( "DATA - \(response.data)" )
-        
         Log.debug( "BACHandler - Doing mutual authentication" )
         let cmd_data = self.authentication(rnd_icc: [UInt8](response.data))
         let maResponse = try await tagReader.doMutualAuthentication(cmdData: Data(cmd_data))
-        Log.debug( "DATA - \(maResponse.data)" )
         guard maResponse.data.count > 0 else {
             throw PassportReaderError.InvalidMRZKey
         }
@@ -105,7 +102,6 @@ public class BACHandler {
         self.rnd_icc = rnd_icc
         
         Log.verbose("Request an 8 byte random number from the MRTD's chip")
-        Log.verbose("\tRND.ICC: " + binToHexRep(self.rnd_icc))
         
         self.rnd_icc = rnd_icc
 
@@ -113,7 +109,6 @@ public class BACHandler {
         let kifd = generateRandomUInt8Array(16)
         
         Log.verbose("Generate an 8 byte random and a 16 byte random")
-        Log.verbose("\tRND.IFD: \(binToHexRep(rnd_ifd))" )
         
         let s = rnd_ifd + rnd_icc + kifd
         
@@ -123,17 +118,14 @@ public class BACHandler {
         let eifd = tripleDESEncrypt(key: ksenc,message: s, iv: iv)
         
         Log.verbose("Encrypt S with TDES key Kenc as calculated in Appendix 5.2")
-        Log.verbose("\tEifd: \(binToHexRep(eifd))")
         
         let mifd = mac(algoName: .DES, key: ksmac, msg: pad(eifd, blockSize:8))
 
         Log.verbose("Compute MAC over eifd with TDES key Kmac as calculated in-Appendix 5.2")
-        Log.verbose("\tMifd: \(binToHexRep(mifd))")
         // Construct APDU
         
         let cmd_data = eifd + mifd
         Log.verbose("Construct command data for MUTUAL AUTHENTICATE")
-        Log.verbose("\tcmd_data: \(binToHexRep(cmd_data))")
         
         self.rnd_ifd = rnd_ifd
         self.kifd = kifd
