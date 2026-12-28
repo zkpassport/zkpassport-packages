@@ -9,6 +9,8 @@ on:
       - "packages/aztec/**"
       # core/src/app_attest.nr is generated from its AppAttest library
       - "packages/registry-contracts/src/lib/Constants.sol"
+      # The TS package registers the registry at the address this file has, which must be Noir's
+      - "packages/registry-sdk/src/networks.ts"
       - ".github/workflows/aztec.yml"
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
@@ -16,6 +18,8 @@ on:
       - "packages/aztec/**"
       # core/src/app_attest.nr is generated from its AppAttest library
       - "packages/registry-contracts/src/lib/Constants.sol"
+      # The TS package registers the registry at the address this file has, which must be Noir's
+      - "packages/registry-sdk/src/networks.ts"
       - ".github/workflows/aztec.yml"
 
 jobs:
@@ -104,7 +108,8 @@ jobs:
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
 
-      # The TS package imports @zkpassport/utils from the workspace, which resolves to its build
+      # The TS package imports @zkpassport/registry and @zkpassport/utils from the workspace, which
+      # resolve to their builds
       - name: Build the TS package's workspace dependencies
         run: bunx turbo run build --filter='@zkpassport/aztec^...'
 

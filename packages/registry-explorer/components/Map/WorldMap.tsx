@@ -6,19 +6,20 @@ import { RotateCcw } from "lucide-react"
 import { countryCodeAlpha3ToName } from "@zkpassport/utils"
 import { ExtendedGeometryCollection, geoCentroid, GeoGeometryObjects } from "d3-geo"
 import { GeographyObject, WorldMapProps } from "@/lib/types"
-import {
-  formatCoverage,
-  getCountryCode,
-  getCountryColor,
-  getSupportedDocuments,
-} from "@/lib/mapUtils"
+import { formatCoverage, getCountryCode, getCountryColor, getTierColor } from "@/lib/mapUtils"
+import { formatSupportedDocument } from "@/lib/tierCoverage"
 import { MapTooltip, MapLegend, MapSearch } from "./index"
 import type { TooltipContent } from "./MapTooltip"
 
 // World map data URL (Natural Earth 110m resolution)
 const geoUrl = "/countries-110m.json"
 
-export default function WorldMap({ data = {}, onCountryClick, resetMapView }: WorldMapProps) {
+export default function WorldMap({
+  data = {},
+  onCountryClick,
+  resetMapView,
+  colorBy = "certificates",
+}: WorldMapProps) {
   // Initialize with mobile-friendly defaults
   const initialMobile = typeof window !== "undefined" ? window.innerWidth < 768 : false
 
@@ -271,8 +272,8 @@ export default function WorldMap({ data = {}, onCountryClick, resetMapView }: Wo
     const countryCode = getCountryCode(geo, data, countryNameToCode)
     const countryInfo = countryCode ? data[countryCode] : null
 
+    const supportedDocuments = (countryInfo?.documents ?? []).map(formatSupportedDocument)
     if (countryInfo && countryInfo.support !== "none" && countryCode) {
-      const supportedDocuments = getSupportedDocuments(countryCode)
       const coverage = formatCoverage(countryInfo)
 
       setTooltipContent({
@@ -285,7 +286,7 @@ export default function WorldMap({ data = {}, onCountryClick, resetMapView }: Wo
     } else {
       setTooltipContent({
         title: countryName as string,
-        supportedDocuments: [],
+        supportedDocuments,
         coverage: "No data available",
         certificateCount: 0,
       })
@@ -415,7 +416,7 @@ export default function WorldMap({ data = {}, onCountryClick, resetMapView }: Wo
                       onClick={() => handleCountryClick(geo)}
                       style={{
                         default: {
-                          fill: getCountryColor(geo, data, countryNameToCode),
+                          fill: getCountryColor(geo, data, countryNameToCode, colorBy),
                           stroke: "#e2e8f0",
                           strokeWidth: 0.5,
                           outline: "none",
@@ -426,6 +427,8 @@ export default function WorldMap({ data = {}, onCountryClick, resetMapView }: Wo
                             const countryData = code ? data[code] : null
 
                             if (!countryData) return "#6b7280"
+
+                            if (colorBy === "tier") return getTierColor(countryData.tier, true)
 
                             // Check if country has recent update - if so, use purple
                             if (countryData.hasRecentUpdate) {
@@ -481,7 +484,7 @@ export default function WorldMap({ data = {}, onCountryClick, resetMapView }: Wo
         <MapTooltip tooltipContent={tooltipContent} tooltipPosition={tooltipPosition} />
       )}
 
-      <MapLegend />
+      <MapLegend colorBy={colorBy} />
     </div>
   )
 }

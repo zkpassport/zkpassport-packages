@@ -2,7 +2,7 @@ import { PackagedCertificate } from "@zkpassport/utils"
 import { Calendar } from "lucide-react"
 import React from "react"
 import { CountryData } from "../../lib/types"
-import { getSupportedDocuments, formatCoverage } from "@/lib/mapUtils"
+import { formatCoverage } from "@/lib/mapUtils"
 
 const CoverageSummary = ({
   certificatesByCountry,
@@ -57,17 +57,9 @@ const CoverageSummary = ({
         </div>
       </div>
 
-      {/* Supported Documents and Coverage Info (Mobile Only) */}
+      {/* Coverage Info (Mobile Only) */}
       {isMobileLayout && (
         <div className="mt-3 space-y-1">
-          <div className="text-xs">
-            <span className="font-medium text-blue-700 dark:text-blue-300">
-              Supported Documents:
-            </span>{" "}
-            <span className="text-blue-600 dark:text-blue-400">
-              {getSupportedDocuments(selectedCountry.code).join(", ")}
-            </span>
-          </div>
           {countryData && countryData[selectedCountry.code] && (
             <div className="text-xs">
               <span className="font-medium text-blue-700 dark:text-blue-300">Coverage:</span>{" "}

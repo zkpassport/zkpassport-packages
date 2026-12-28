@@ -2,13 +2,19 @@ import { describe, expect, test } from "bun:test"
 import { p384 } from "@noble/curves/nist.js"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
 import {
+  buildAndroidAttestationTree,
+  GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
   packLeBytesAndHashPoseidon2,
   TEST_ANDROID_ROOT_KEY_HASH,
   TEST_APP_ATTEST_ROOT_KEY_HASH,
-  TEST_PLAY_INTEGRITY_PUBKEY_HASH,
 } from "../circuits"
 import { AttestationType } from "../types"
-import { attestOnAndroid, attestOnIos, getFaceMatchClientData } from "."
+import {
+  attestOnAndroid,
+  attestOnIos,
+  getFaceMatchClientData,
+  getMockAndroidAttestationLeaves,
+} from "."
 
 const ZKPASSPORT_IOS_APP_ID_HASH =
   "0x1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b"
@@ -69,16 +75,15 @@ describe("attestOnAndroid", () => {
     const rootKey = inputs.root_key as number[]
 
     expect(await hashToHex([2, ...rootKey])).toBe(TEST_ANDROID_ROOT_KEY_HASH)
-    expect(await hashToHex(inputs.play_integrity_public_key as number[])).toBe(
-      TEST_PLAY_INTEGRITY_PUBKEY_HASH,
-    )
     expect(anchors).toEqual({
       rootKeyLeaf: TEST_ANDROID_ROOT_KEY_HASH,
       environment: "production",
       appIdHash: ZKPASSPORT_ANDROID_APP_ID_HASH,
-      integrityPubkeyHash: TEST_PLAY_INTEGRITY_PUBKEY_HASH,
-      revocationRoot: inputs.revocation_root as string,
+      integrityPubkeyHash: `0x${GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH.toString(16).padStart(64, "0")}`,
+      revocationRoot: (await buildAndroidAttestationTree(await getMockAndroidAttestationLeaves()))
+        .root,
     })
+    expect(inputs.revocation_root).toBe(anchors.revocationRoot)
     expect(
       p384.verify(
         Uint8Array.from(inputs.intermediate_1_sig as number[]),

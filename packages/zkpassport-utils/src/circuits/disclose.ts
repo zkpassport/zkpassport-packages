@@ -164,8 +164,8 @@ export class DisclosedData {
       nationality: normalizeCountryCode(decode(raw.nationality)),
       documentType: parseDocumentType(decode(raw.documentType)),
       documentNumber: stripChevrons(decode(raw.documentNumber)),
-      dateOfExpiry: parseDate(raw.dateOfExpiry),
-      dateOfBirth: parseDate(raw.dateOfBirth),
+      dateOfExpiry: parseExpiryDate(raw.dateOfExpiry),
+      dateOfBirth: parseBirthDate(raw.dateOfBirth),
       name: formatName(fullName),
       firstName: formatName(firstName),
       lastName: formatName(lastName),
@@ -207,8 +207,8 @@ export class DisclosedData {
       nationality: normalizeCountryCode(decode(raw.nationality)),
       documentType: parseDocumentType(decode(raw.documentType)),
       documentNumber: stripChevrons(decode(raw.documentNumber)),
-      dateOfExpiry: parseDate(raw.dateOfExpiry),
-      dateOfBirth: parseDate(raw.dateOfBirth),
+      dateOfExpiry: parseExpiryDate(raw.dateOfExpiry),
+      dateOfBirth: parseBirthDate(raw.dateOfBirth),
       name: formatName(fullName),
       firstName: formatName(firstName),
       lastName: formatName(lastName),
@@ -266,8 +266,8 @@ export class DisclosedData {
       nationality: normalizeCountryCode(decode(raw.nationality)),
       documentType: parseDocumentType(decode(raw.documentType)),
       documentNumber: stripChevrons(decode(raw.documentNumber)),
-      dateOfExpiry: parseDate(raw.dateOfExpiry),
-      dateOfBirth: parseDate(raw.dateOfBirth),
+      dateOfExpiry: parseExpiryDate(raw.dateOfExpiry),
+      dateOfBirth: parseBirthDate(raw.dateOfBirth),
       name: formatName(fullName),
       firstName: formatName(firstName),
       lastName: formatName(lastName),
@@ -276,18 +276,29 @@ export class DisclosedData {
   }
 }
 
-export function parseDate(bytes: Uint8Array): Date {
+// Same limit as the circuits: an ID's expiry year is at most this many years after the current year
+const MAX_DOCUMENT_VALIDITY_YEARS = 30
+
+export function parseBirthDate(bytes: Uint8Array): Date {
+  return parseDate(bytes, 0)
+}
+
+export function parseExpiryDate(bytes: Uint8Array): Date {
+  return parseDate(bytes, MAX_DOCUMENT_VALIDITY_YEARS)
+}
+
+function parseDate(bytes: Uint8Array, maxYearsAhead: number): Date {
   const str = new TextDecoder().decode(bytes).replace(/\0/g, "")
   // Format: YYMMDD
   const year = parseInt(str.substring(0, 2))
   const month = parseInt(str.substring(2, 4)) - 1 // JS months are 0-based (yes, that's retarded)
   const day = parseInt(str.substring(4, 6))
-  // Assume current century (e.g. 20YY) for dates unless that would make it more than 10 years in the future
+  // Assume current century (e.g. 20YY) for dates unless that would make it more than maxYearsAhead years in the future
   const currentYear = new Date().getFullYear()
   const currentCentury = Math.floor(currentYear / 100) * 100
   const previousCentury = currentCentury - 100
   const fullYear =
-    year + (year + currentCentury > currentYear + 10 ? previousCentury : currentCentury)
+    year + (year + currentCentury > currentYear + maxYearsAhead ? previousCentury : currentCentury)
   return new Date(Date.UTC(fullYear, month, day, 0, 0, 0, 0))
 }
 

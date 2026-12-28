@@ -2,12 +2,12 @@ import { p256, p384 } from "@noble/curves/nist.js"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
 import {
   AttestationType,
-  getAttestationRevocationProofs,
+  buildAndroidAttestationTree,
+  getAndroidAttestationLeaves,
+  GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
   packLeBytesAndHashPoseidon2,
   TEST_ANDROID_ROOT_KEY_HASH,
   TEST_APP_ATTEST_ROOT_KEY_HASH,
-  TEST_PLAY_INTEGRITY_PUBKEY_HASH,
-  type CircuitRevocationProof,
 } from "@zkpassport/utils"
 
 /**
@@ -128,11 +128,23 @@ export async function attestOnIos(
  */
 export const MOCK_ANDROID_CHAIN = "rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
 
+/** The leaves of the Android attestation tree attestOnAndroid proves against */
+export function getMockAndroidAttestationLeaves(): Promise<bigint[]> {
+  return getAndroidAttestationLeaves({
+    revokedSerials: [],
+    verifiedBootKeys: [],
+    appSigners: {
+      production: [{ appId: ANDROID_APP_ID, digest: SIGNING_CERTIFICATE }],
+      development: [],
+    },
+  })
+}
+
 /**
- * A key attestation and Play Integrity verdict of `clientData` by the ZKPassport Android app,
- * chained to the test root through one intermediate, checked against the empty revocation tree
+ * A key attestation of `clientData` by the ZKPassport Android app, chained to the test root
+ * through one intermediate and checked against the tree of getMockAndroidAttestationLeaves
  * @param clientDataMaxLen - The length the circuit pads client data to
- * @param currentDate - When Play Integrity issued the token (unix seconds)
+ * @param currentDate - When the attested key was created (unix seconds)
  */
 export async function attestOnAndroid(
   clientData: Uint8Array,
@@ -152,40 +164,24 @@ export async function attestOnAndroid(
     subject: "Android Keystore Key",
     signatureOid: OID_ECDSA_SHA256,
     subjectKey: credential,
-    extensions: [extension(OID_ANDROID_KEY_ATTESTATION, androidKeyDescription())],
+    extensions: [extension(OID_ANDROID_KEY_ATTESTATION, androidKeyDescription(currentDate))],
   })
 
   const clientDataHash = await getClientDataHash(clientData)
   const clientDataSig = credential.sign(sha256(clientDataHash))
-  const nonce = Buffer.from(sha256(concat(clientDataHash, clientDataSig))).toString("base64url")
-  const token = JSON.stringify({
-    requestDetails: {
-      requestPackageName: ANDROID_APP_ID,
-      timestampMillis: `${currentDate * 1000}`,
-      nonce: `${nonce}=`,
-    },
-    appIntegrity: {
-      appRecognitionVerdict: "PLAY_RECOGNIZED",
-      packageName: ANDROID_APP_ID,
-      certificateSha256Digest: [Buffer.from(SIGNING_CERTIFICATE).toString("base64url")],
-      versionCode: "1",
-    },
-    deviceIntegrity: { deviceRecognitionVerdict: ["MEETS_DEVICE_INTEGRITY"] },
-    accountDetails: { appLicensingVerdict: "LICENSED" },
-    environmentDetails: { playProtectVerdict: "NO_ISSUES" },
-  }).replace("=", "\\u003d")
-  const tokenBytes = enc(token)
-  const signedPayload = enc(`${JWS_HEADER_BASE64}.${Buffer.from(tokenBytes).toString("base64url")}`)
 
-  const { root: revocationRoot, proofs } = await getAttestationRevocationProofs(
-    [],
-    [INTERMEDIATE_SERIAL],
-  )
-  const revocationProof: CircuitRevocationProof = proofs[0]
+  const tree = await buildAndroidAttestationTree(await getMockAndroidAttestationLeaves())
+  const { revocation_proofs: revocationProofs, ...treeInputs } = await tree.getCircuitInputs({
+    intermediateSerials: [INTERMEDIATE_SERIAL],
+    appId: ANDROID_APP_ID,
+    appSigningDigest: SIGNING_CERTIFICATE,
+    environment: "production",
+    verifiedBootKey: VERIFIED_BOOT_KEY,
+  })
   return {
     inputs: {
-      revocation_root: revocationRoot,
-      intermediate_1_revocation_proof: revocationProof,
+      ...treeInputs,
+      intermediate_1_revocation_proof: revocationProofs[0],
       current_date: currentDate,
       root_key: Array.from(ANDROID_ROOT.publicKey),
       intermediate_1_key: Array.from(ANDROID_INTERMEDIATE.publicKey),
@@ -198,16 +194,13 @@ export async function attestOnAndroid(
       client_data_sig: Array.from(clientDataSig),
       environment: 1,
       app_id: pad(enc(ANDROID_APP_ID), APP_ID_MAX_LEN),
-      integrity_token: pad(tokenBytes, INTEGRITY_TOKEN_MAX_LENGTH),
-      integrity_token_signature: Array.from(PLAY_INTEGRITY.sign(sha256(signedPayload))),
-      play_integrity_public_key: Array.from(PLAY_INTEGRITY.publicKey),
     },
     anchors: {
       rootKeyLeaf: TEST_ANDROID_ROOT_KEY_HASH,
       environment: "production",
       appIdHash: await getAppIdHash(ANDROID_APP_ID),
-      integrityPubkeyHash: TEST_PLAY_INTEGRITY_PUBKEY_HASH,
-      revocationRoot,
+      integrityPubkeyHash: `0x${GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH.toString(16).padStart(64, "0")}`,
+      revocationRoot: tree.root,
     },
   }
 }
@@ -218,12 +211,10 @@ const ANDROID_APP_ID = "app.zkpassport.zkpassport"
 const CREDENTIAL_TBS_MAX_LEN = 1000
 const AUTH_DATA_MAX_LEN = 384
 const APP_ID_MAX_LEN = 100
-const INTEGRITY_TOKEN_MAX_LENGTH = 1024
 // The serial tbsCertificate gives every certificate
 const INTERMEDIATE_SERIAL = 0x1234n
-// base64url('{"alg":"ES256"}')
-const JWS_HEADER_BASE64 = "eyJhbGciOiJFUzI1NiJ9"
 const SIGNING_CERTIFICATE = sha256(new TextEncoder().encode("signing certificate"))
+const VERIFIED_BOOT_KEY = sha256(new TextEncoder().encode("verified boot key"))
 
 const OID_EC_PUBLIC_KEY = "2a8648ce3d0201"
 const OID_P256 = "2a8648ce3d030107"
@@ -274,7 +265,6 @@ const IOS_ROOT = Key.p384("zkpassport test app attest root")
 const IOS_INTERMEDIATE = Key.p384("zkpassport test app attest intermediate")
 const ANDROID_ROOT = Key.p384("zkpassport test key attestation root")
 const ANDROID_INTERMEDIATE = Key.p256("zkpassport test key attestation intermediate")
-const PLAY_INTEGRITY = Key.p256("zkpassport test play integrity")
 
 // AAGUID "appattest" followed by zeros: App Attest's production environment
 const AAGUID_PRODUCTION = concat(enc("appattest"), new Uint8Array(7))
@@ -362,11 +352,18 @@ function tbsCertificate(opts: {
   )
 }
 
-/** The key description of an Android key attestation for the ZKPassport app */
-function androidKeyDescription(): Uint8Array {
+/** The key description of a key the ZKPassport app made at `createdAt` on a locked, verified phone */
+function androidKeyDescription(createdAt: number): Uint8Array {
   const attestationApplicationId = seq(
     set(seq(octets(enc(ANDROID_APP_ID)), int(1))),
     set(octets(SIGNING_CERTIFICATE)),
+  )
+  const createdAtMillis = Buffer.from((createdAt * 1000).toString(16).padStart(12, "0"), "hex")
+  const rootOfTrust = seq(
+    octets(VERIFIED_BOOT_KEY),
+    tlv(0x01, new Uint8Array([0xff])),
+    enumerated(0),
+    octets(sha256(enc("verified boot hash"))),
   )
   return seq(
     int(200),
@@ -375,8 +372,11 @@ function androidKeyDescription(): Uint8Array {
     enumerated(1),
     octets(sha256(enc("attestation challenge"))),
     octets(),
-    seq(tlv([0xbf, 0x85, 0x45], octets(attestationApplicationId))),
-    seq(),
+    seq(
+      tlv([0xbf, 0x85, 0x3d], tlv(0x02, createdAtMillis)),
+      tlv([0xbf, 0x85, 0x45], octets(attestationApplicationId)),
+    ),
+    seq(tlv([0xbf, 0x85, 0x40], rootOfTrust)),
   )
 }
 

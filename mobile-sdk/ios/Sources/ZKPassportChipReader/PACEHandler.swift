@@ -148,7 +148,6 @@ public class PACEHandler {
             throw PassportReaderError.UnsupportedCipherAlgorithm
         }
 
-        Log.verbose( "Decrypted nonce - \(binToHexRep(decryptedNonce, asArray:true) )" )
         return decryptedNonce
     }
     
@@ -300,14 +299,11 @@ public class PACEHandler {
 
         Log.debug( "Computing shared secret...")
         let sharedSecret = OpenSSLUtils.computeSharedSecret(privateKeyPair: pcdKeyPair, publicKey: passportPublicKey)
-        Log.verbose( "Shared secret - \(binToHexRep(sharedSecret, asArray:true))")
 
         Log.debug( "Deriving ksEnc and ksMac keys from shared secret")
         let gen = SecureMessagingSessionKeyGenerator()
         let encKey = try gen.deriveKey(keySeed: sharedSecret, cipherAlgName: cipherAlg, keyLength: keyLength, mode: .ENC_MODE)
         let macKey = try gen.deriveKey(keySeed: sharedSecret, cipherAlgName: cipherAlg, keyLength: keyLength, mode: .MAC_MODE)
-        Log.verbose( "encKey - \(binToHexRep(encKey, asArray:true))")
-        Log.verbose( "macKey - \(binToHexRep(macKey, asArray:true))")
 
         // Step 4 - generate authentication token
         Log.debug( "Generating authentication token")
@@ -541,7 +537,6 @@ extension PACEHandler {
         
         Log.verbose( "Generating Authentication Token" )
         Log.verbose( "EncodedPubKey = \(binToHexRep(encodedPublicKeyData, asArray: true))" )
-        Log.verbose( "macKey = \(binToHexRep(macKey, asArray: true))" )
 
         let maccedPublicKeyDataObject = mac(algoName: cipherAlg == "DESede" ? .DES : .AES, key: macKey, msg: encodedPublicKeyData)
 

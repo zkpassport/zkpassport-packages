@@ -25,7 +25,7 @@ export enum VerificationMethod {
   ISO_MDOC = 103,
   /** The data page read by camera on iOS, attested by App Attest with a strict face match */
   ATTESTED_CAPTURE_IOS = 200,
-  /** The data page read by camera on Android, attested by Play Integrity with a strict face match */
+  /** The data page read by camera on Android, attested by key attestation with a strict face match */
   ATTESTED_CAPTURE_ANDROID = 201,
   /** An address the user typed on iOS, attested by App Attest */
   SELF_DECLARED_IOS = 300,

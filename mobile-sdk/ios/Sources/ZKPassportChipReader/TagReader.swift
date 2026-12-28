@@ -285,7 +285,6 @@ public class TagReader {
                 throw error
             }
 
-            Log.verbose( "TagReader - got resp - \(binToHexRep(resp.data, asArray: true)), sw1 : \(resp.sw1), sw2 : \(resp.sw2)" )
             data += resp.data
             partialData = data
             
@@ -517,10 +516,6 @@ public class TagReader {
         
         if let sm = self.secureMessaging {
             rep = try sm.unprotect(rapdu:rep)
-            Log.verbose(String(format:"TagReader [SM - unprotected] \(binToHexRep(rep.data, asArray:true)), sw1:0x%02x sw2:0x%02x", rep.sw1, rep.sw2) )
-        } else {
-            Log.verbose(String(format:"TagReader [unprotected] \(binToHexRep(rep.data, asArray:true)), sw1:0x%02x sw2:0x%02x", rep.sw1, rep.sw2) )
-            
         }
         
         if rep.sw1 != 0x90 && rep.sw2 != 0x00 {

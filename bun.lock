@@ -28,6 +28,7 @@
       "name": "@zkpassport/aztec",
       "version": "0.1.0-beta.3",
       "dependencies": {
+        "@zkpassport/registry": "workspace:*",
         "@zkpassport/utils": "workspace:*",
       },
       "devDependencies": {
@@ -176,7 +177,7 @@
     },
     "packages/zkpassport-sdk": {
       "name": "@zkpassport/sdk",
-      "version": "0.24.0-beta.0",
+      "version": "0.24.0",
       "dependencies": {
         "@aztec-foundation/bb.js": "6.0.0",
         "@aztec/bb.js": "5.0.0",
@@ -200,7 +201,7 @@
     },
     "packages/zkpassport-ui": {
       "name": "@zkpassport/ui",
-      "version": "0.24.0-beta.0",
+      "version": "0.24.0",
       "devDependencies": {
         "@types/qrcode": "^1.5.5",
         "@types/react": "^18.3.0",
@@ -223,7 +224,7 @@
     },
     "packages/zkpassport-utils": {
       "name": "@zkpassport/utils",
-      "version": "0.44.0-beta.6",
+      "version": "0.44.0",
       "dependencies": {
         "@lapo/asn1js": "^2.0.4",
         "@noble/ciphers": "^1.0.0",

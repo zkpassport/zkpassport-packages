@@ -1,5 +1,6 @@
 import CoreImage
 import CoreML
+import CryptoKit
 import Foundation
 import UIKit
 import Vision
@@ -8,11 +9,11 @@ import Vision
 // the live capture are embedded here — neither leaves the device. Model is NOT
 // bundled (clip size budget). Expected I/O: one image input + one MultiArray output.
 //
-// Parity with the full app (mobile-sdk/facematch/src/facematch.rs): same ArcFace
-// weights, normalization (x-127.5)/127.5 baked into the model, threshold 0.5, AND the
+// Parity with the full app (mobile-sdk/facematch/src/facematch.rs): same SFace
+// weights (both store them in 8 bits, in different ways), threshold, AND the
 // same 5-point similarity-warp alignment to 112×112 (umeyama + REF_5PTS) so the clip's
 // embeddings match the app's and the app's threshold transfers. Landmarks come from
-// Vision here (app uses SCRFD) — close but not identical point definitions, so a quick
+// Vision here (app uses YuNet) — close but not identical point definitions, so a quick
 // real-pair sanity check is still worth it.
 actor FaceMatcher {
     enum MatchError: LocalizedError {
@@ -27,14 +28,19 @@ actor FaceMatcher {
         }
     }
 
-    // Per-channel int8 ArcFace as a Core ML .mlpackage (42MB, cosine 0.9992 vs the app's ONNX).
-    // Hosted directly as the .mlpackage (S3 keys with slashes); the clip downloads the 3 files,
-    // rebuilds the folder, and compiles it — no zip/unzip needed.
-    static let packageBase = URL(string: "https://cdn.zkpassport.id/models/arcface.mlpackage/")!
-    static let packageFiles = ["Manifest.json", "Data/com.apple.CoreML/model.mlmodel", "Data/com.apple.CoreML/weights/weight.bin"]
+    // SFace as a Core ML .mlpackage (9.3MB), the same package the App Clip downloads.
+    // Its 3 files sit side by side in one CDN folder, so they can be sent and uploaded as plain
+    // files; the SDK downloads them, rebuilds the package folder, and compiles it.
+    static let packageBase = URL(string: "https://cdn.zkpassport.id/models/sface.mlpackage/")!
+    // Each file is checked against its SHA-256, because a swapped model could let any face pass.
+    static let packageFiles: [(path: String, sha256: String)] = [
+        ("Data/com.apple.CoreML/model.mlmodel", "f39d76bf7c243ff9fda7b7a17d1c7788a66fd87e4ec8dd777168945895a1afb1"),
+        ("Data/com.apple.CoreML/weights/weight.bin", "de9b900084dc912bf2d008fcb1031a602b511a4255432898fea1f0a9a80a1294"),
+        ("Manifest.json", "336613cb1e711580dbb46c826b6a07263c7f692392f4d79583969ad21559136e"),
+    ]
     static let threshold: Float = 0.5
 
-    // insightface ArcFace reference landmarks at 112×112: L-eye, R-eye, nose, L-mouth, R-mouth.
+    // Reference landmarks at 112×112 that SFace was trained with: L-eye, R-eye, nose, L-mouth, R-mouth.
     private static let ref5: [[Double]] = [
         [38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041],
     ]
@@ -236,24 +242,28 @@ private actor CompiledModel {
 
     private static func make() async throws -> URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let compiled = caches.appendingPathComponent("facematch.mlmodelc")
+        let compiled = caches.appendingPathComponent("sface.mlmodelc")
         if !FileManager.default.fileExists(atPath: compiled.path) {
-            let pkg = caches.appendingPathComponent("facematch.mlpackage")
+            // Older SDK versions kept the previous model under these names
+            for old in ["facematch.mlmodelc", "facematch.mlpackage"] {
+                try? FileManager.default.removeItem(at: caches.appendingPathComponent(old))
+            }
+            let pkg = caches.appendingPathComponent("sface.mlpackage")
             let downloaded = FaceMatcher.packageFiles.allSatisfy {
-                FileManager.default.fileExists(atPath: pkg.appendingPathComponent($0).path)
+                FileManager.default.fileExists(atPath: pkg.appendingPathComponent($0.path).path)
             }
             if !downloaded {
-                for rel in FaceMatcher.packageFiles {
+                for (rel, sha256) in FaceMatcher.packageFiles {
                     let dst = pkg.appendingPathComponent(rel)
                     try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    guard let src = URL(string: rel, relativeTo: FaceMatcher.packageBase) else {
-                        throw FaceMatcher.MatchError.download("url \(rel)")
-                    }
+                    let src = FaceMatcher.packageBase.appendingPathComponent(dst.lastPathComponent)
                     NSLog("[FaceMatcher] downloading \(rel)")
                     let (tmp, resp) = try await URLSession.shared.download(from: src)
                     guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
                         throw FaceMatcher.MatchError.download("\(rel) status \((resp as? HTTPURLResponse)?.statusCode ?? -1)")
                     }
+                    let digest = SHA256.hash(data: try Data(contentsOf: tmp)).map { String(format: "%02x", $0) }.joined()
+                    guard digest == sha256 else { throw FaceMatcher.MatchError.download("\(rel) hash mismatch") }
                     try? FileManager.default.removeItem(at: dst); try FileManager.default.moveItem(at: tmp, to: dst)
                 }
                 NSLog("[FaceMatcher] package downloaded")

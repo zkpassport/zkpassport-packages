@@ -28,7 +28,7 @@ library VerificationMethod {
     uint256 constant ISO_MDOC = 103;
     // The data page read by camera on iOS, attested by App Attest
     uint256 constant ATTESTED_CAPTURE_IOS = 200;
-    // The data page read by camera on Android, attested by Play Integrity
+    // The data page read by camera on Android, attested by key attestation
     uint256 constant ATTESTED_CAPTURE_ANDROID = 201;
     // An address the user typed on iOS, attested by App Attest
     uint256 constant SELF_DECLARED_IOS = 300;
