@@ -6,7 +6,7 @@ import { PassportViewModel, VerificationMethod } from "../types"
 import { hashSaltDg1Dg2HashPrivateNullifier, normalizeDg2Hash } from "./index"
 import { ProofData } from "./index"
 import { poseidon2 } from "../merkle-tree"
-import { BN254_MODULUS_MINUS_ONE } from "../merkle-tree/async-ordered-mt"
+import { BN254_FIELD_MODULUS } from "../registry"
 
 /**
  * The base proof of a Tier 2 verification: an ID read by camera, with no chip to sign its
@@ -43,7 +43,7 @@ export const isAndroidAttestedIdCircuit = (circuitName: string) =>
 
 /**
  * The attested_id proof's public inputs on either platform: the attestation's date (the Android
- * integrity token's, the iOS credential certificate's notBefore day), so the verifier can check
+ * attested key's creation time, the iOS credential certificate's notBefore day), so the verifier can check
  * the face match is recent, then comm_out, param_commitment and verification_method.
  */
 export function getAttestedIdProofPublicInputCount(_circuitName?: string): number {
@@ -95,8 +95,8 @@ export function getAttestedIdAndroidCircuitName({
 export const ANDROID_REVOCATION_TREE_DEPTH = 20
 
 /**
- * Root of the revocation tree with no revoked serials. Verifiers accept it while the attestation
- * revocation registry has no root yet, so proofs can be made before the registry goes live.
+ * Root of the empty revocation tree that circuits before 0.24.0 prove against. Verifiers accept it
+ * while the attestation revocation registry has no root yet.
  */
 export const EMPTY_ATTESTATION_REVOCATION_ROOT =
   "0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525"
@@ -109,17 +109,13 @@ export type CircuitRevocationProof = {
 const toHex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
 
 /**
- * Shows each certificate serial is not among the revoked ones, as the circuits'
- * `assert_serial_not_revoked` takes it. The tree is the ordered one the sanctions use (sorted
- * leaves between a 0 and a BN254_MODULUS_MINUS_ONE sentinel, zero padded), built sparsely here
- * since a full depth 20 tree takes over a minute to hash on a phone.
+ * The ordered tree the Android circuits check against: sorted leaves between 0 and the largest
+ * field element, zero padded. Built sparsely here since a full depth 20 tree takes over a minute to
+ * hash on a phone.
  */
-export async function getAttestationRevocationProofs(
-  revokedSerials: bigint[],
-  serials: bigint[],
-): Promise<{ root: string; proofs: CircuitRevocationProof[] }> {
-  const sorted = Array.from(new Set(revokedSerials)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  const layers: bigint[][] = [[0n, ...sorted, BN254_MODULUS_MINUS_ONE]]
+export async function buildAttestationRevocationTree(leaves: bigint[]) {
+  const sorted = Array.from(new Set(leaves)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const layers: bigint[][] = [[0n, ...sorted, BN254_FIELD_MODULUS - 1n]]
   const empty: bigint[] = [0n]
   for (let level = 0; level < ANDROID_REVOCATION_TREE_DEPTH; level++) {
     const nodes = layers[level]
@@ -130,25 +126,30 @@ export async function getAttestationRevocationProofs(
     layers.push(next)
     empty.push(await poseidon2([empty[level], empty[level]]))
   }
-  const inclusion = (index: number) => {
+  const siblingPath = (index: number) => {
     const siblings: bigint[] = []
     for (let level = 0, i = index; level < ANDROID_REVOCATION_TREE_DEPTH; level++, i >>= 1) {
       siblings.push(layers[level][i ^ 1] ?? empty[level])
     }
-    return {
-      leaf: toHex(layers[0][index]),
-      leaf_index: toHex(BigInt(index)),
-      sibling_path: siblings.map(toHex),
-    }
+    return siblings.map(toHex)
   }
-  const proofs = serials.map((serial) => {
-    const right = layers[0].findIndex((leaf) => leaf > serial)
-    if (right <= 0 || layers[0][right - 1] === serial) {
-      throw new Error(`Attestation certificate serial ${serial} is revoked`)
-    }
-    return { left: inclusion(right - 1), right: inclusion(right) }
+  const inclusion = (index: number) => ({
+    leaf: toHex(layers[0][index]),
+    leaf_index: toHex(BigInt(index)),
+    sibling_path: siblingPath(index),
   })
-  return { root: toHex(layers[ANDROID_REVOCATION_TREE_DEPTH][0]), proofs }
+  return {
+    root: toHex(layers[ANDROID_REVOCATION_TREE_DEPTH][0]),
+    /** Index of a leaf, or -1 */
+    indexOf: (leaf: bigint) => layers[0].indexOf(leaf),
+    siblingPath,
+    /** The two adjacent leaves `leaf` falls between, or undefined when the tree holds it */
+    absence: (leaf: bigint): CircuitRevocationProof | undefined => {
+      const right = layers[0].findIndex((other) => other > leaf)
+      if (right <= 0 || layers[0][right - 1] === leaf) return undefined
+      return { left: inclusion(right - 1), right: inclusion(right) }
+    },
+  }
 }
 
 /** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
