@@ -26,6 +26,12 @@ public final class RegulaCameraReader: CameraIDReader {
         let rejections = results.rejections(twoSided: twoSided)
         guard rejections.isEmpty else {
             results.logRefusal(rejections)
+            if !twoSided, results.onlyCodeLinesFailed(rejections), SecondLook.isAvailable,
+               let portrait = results.portraitField?.value.pngData(),
+               let second = try await SecondLook().run(from: presenter),
+               let lines = results.codeLines(replacing: results.joinedMRZ, with: second) {
+                return ZKPassport.CameraRead(mrz: lines, portrait: portrait)
+            }
             throw CameraReadError(rejections)
         }
         guard let portrait = results.portraitField?.value.pngData() else { throw CameraReadError([.portraitMissing]) }

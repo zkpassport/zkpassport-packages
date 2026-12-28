@@ -160,7 +160,7 @@ private extension CheckResult {
     }
 }
 
-private extension DocumentReaderTextField {
+extension DocumentReaderTextField {
     // The field failed only because its printed value was misread, while every other source is valid
     var printedValueUnread: Bool {
         let printed = values.filter { $0.sourceType == .visualOCRExtended }
@@ -185,7 +185,7 @@ private func isPassportOrCard(_ mrz: String) -> Bool {
 }
 
 // The MRZ's checksum covers its date of expiry. nil when the date can't be read there.
-private func mrzExpired(_ mrz: String) -> Bool? {
+func mrzExpired(_ mrz: String) -> Bool? {
     let dateStart: Int
     switch mrz.count {
     case passportMRZLength: dateStart = 44 + 21
