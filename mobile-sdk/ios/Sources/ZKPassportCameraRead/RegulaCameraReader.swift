@@ -6,19 +6,23 @@ import ZKPassport
 /// document with the rules of the ZKPassport app. It changes the settings of Regula's shared reader and replaces
 /// a database the app loaded for its own scans.
 public final class RegulaCameraReader: CameraIDReader {
+    public enum DocumentKind {
+        case passport, idCard
+    }
+
     private let licence: Data
-    private let twoSided: Bool?
+    private var firstScanKind: DocumentKind?
 
     /// `licence` is the content of our Regula licence file. Regula accepts it only in an app whose bundle id it lists.
     public convenience init(licence: Data) {
-        self.init(licence: licence, twoSided: nil)
+        self.init(licence: licence, documentKind: nil)
     }
 
-    /// `twoSided` is whether the document is an ID card. Pass it when the app already knows, so the user is not
-    /// asked again; nil asks the user.
-    public init(licence: Data, twoSided: Bool?) {
+    /// Pass `documentKind` when the app already knows it, so the first scan does not ask the user. Later scans ask,
+    /// since the user may want to try another ID.
+    public init(licence: Data, documentKind: DocumentKind?) {
         self.licence = licence
-        self.twoSided = twoSided
+        firstScanKind = documentKind
     }
 
     public func prepare() {
@@ -28,8 +32,8 @@ public final class RegulaCameraReader: CameraIDReader {
     @MainActor
     public func read(from presenter: UIViewController,
                      onStatus: @escaping @MainActor (String) -> Void) async throws -> ZKPassport.CameraRead {
-        let twoSided: Bool
-        if let told = self.twoSided { twoSided = told } else { twoSided = try await askIfTwoSided(from: presenter) }
+        let twoSided = if let firstScanKind { firstScanKind == .idCard } else { try await askIfTwoSided(from: presenter) }
+        firstScanKind = nil
         try await prepareReader(onStatus: onStatus)
         let results = try await ScanSession(twoSided: twoSided).run(from: presenter)
         let rejections = results.rejections(twoSided: twoSided)
