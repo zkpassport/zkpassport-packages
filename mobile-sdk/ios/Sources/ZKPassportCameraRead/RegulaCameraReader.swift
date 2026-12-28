@@ -7,10 +7,18 @@ import ZKPassport
 /// a database the app loaded for its own scans.
 public final class RegulaCameraReader: CameraIDReader {
     private let licence: Data
+    private let twoSided: Bool?
 
     /// `licence` is the content of our Regula licence file. Regula accepts it only in an app whose bundle id it lists.
-    public init(licence: Data) {
+    public convenience init(licence: Data) {
+        self.init(licence: licence, twoSided: nil)
+    }
+
+    /// `twoSided` is whether the document is an ID card. Pass it when the app already knows, so the user is not
+    /// asked again; nil asks the user.
+    public init(licence: Data, twoSided: Bool?) {
         self.licence = licence
+        self.twoSided = twoSided
     }
 
     public func prepare() {
@@ -20,7 +28,8 @@ public final class RegulaCameraReader: CameraIDReader {
     @MainActor
     public func read(from presenter: UIViewController,
                      onStatus: @escaping @MainActor (String) -> Void) async throws -> ZKPassport.CameraRead {
-        let twoSided = try await askIfTwoSided(from: presenter)
+        let twoSided: Bool
+        if let told = self.twoSided { twoSided = told } else { twoSided = try await askIfTwoSided(from: presenter) }
         try await prepareReader(onStatus: onStatus)
         let results = try await ScanSession(twoSided: twoSided).run(from: presenter)
         let rejections = results.rejections(twoSided: twoSided)
