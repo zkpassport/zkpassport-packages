@@ -216,10 +216,8 @@ public class SecureMessaging {
             // There is a payload
             data = unpad(dec)
             Log.verbose("Decrypt data of DO'87 with KSenc")
-            Log.verbose("\tDecryptedData: " + binToHexRep(data))
         }
         
-        Log.verbose("Unprotected APDU: [\(binToHexRep(data))] \(binToHexRep(sw1)) \(binToHexRep(sw2))" )
         return ResponseAPDU(data: data, sw1: sw1, sw2: sw2)
     }
 

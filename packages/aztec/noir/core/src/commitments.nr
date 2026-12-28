@@ -53,26 +53,22 @@ pub fn nationality_exclusion_commitment<let N: u32>(countries: [Alpha3CountryCod
     country_exclusion_commitment(PROOF_TYPE_NATIONALITY_EXCLUSION, countries)
 }
 
+/// nationality in a list of alpha-3 codes in the form `nationality_exclusion_commitment_sorted`
+/// takes. The same commitment as `nationality_inclusion_commitment` of the same countries in
+/// ascending order, so the proof request must list them in that order.
+pub fn nationality_inclusion_commitment_sorted<let N: u32>(codes: [u32; N]) -> Field {
+    let countries = sorted_country_list(codes).map(|code: u32| {
+        [(code >> 16) as u8, (code >> 8) as u8, code as u8].as_str_unchecked()
+    });
+    country_inclusion_param_commitment(PROOF_TYPE_NATIONALITY_INCLUSION, countries)
+}
+
 /// nationality not in a list of alpha-3 codes packed as 24-bit numbers, `(b0 << 16) | (b1 << 8) |
 /// b2`, strictly ascending and zero-padded at the end: the form L1's PolicyEvaluatorV2 takes. The
 /// same commitment as `nationality_exclusion_commitment` of the same countries. A list in any other
 /// form fails.
 pub fn nationality_exclusion_commitment_sorted<let N: u32>(codes: [u32; N]) -> Field {
-    std::static_assert(N != 0, "empty country list");
-    std::static_assert(N <= COUNTRY_LIST_LENGTH, "too many countries");
-    let mut list = [0 as u32; COUNTRY_LIST_LENGTH];
-    for i in 0..N {
-        assert(
-            (codes[i] == 0) | is_country_code(codes[i]),
-            "country code not three letters A to Z",
-        );
-        list[i] = codes[i];
-    }
-
-    // The circuits' own check of the list also rejects a list with no country or with a zero
-    // before a country
-    assert(check_country_list_sorted(list), "countries not strictly ascending");
-    country_exclusion_param_commitment(PROOF_TYPE_NATIONALITY_EXCLUSION, list)
+    country_exclusion_param_commitment(PROOF_TYPE_NATIONALITY_EXCLUSION, sorted_country_list(codes))
 }
 
 /// issuing country in a list, given in the order the proof request lists it
@@ -305,6 +301,25 @@ fn country_exclusion_commitment<let N: u32>(
     country_exclusion_param_commitment(proof_type, list)
 }
 
+// `codes` padded to the circuits' length, checked to be in the form the sorted commitments take
+fn sorted_country_list<let N: u32>(codes: [u32; N]) -> [u32; COUNTRY_LIST_LENGTH] {
+    std::static_assert(N != 0, "empty country list");
+    std::static_assert(N <= COUNTRY_LIST_LENGTH, "too many countries");
+    let mut list = [0 as u32; COUNTRY_LIST_LENGTH];
+    for i in 0..N {
+        assert(
+            (codes[i] == 0) | is_country_code(codes[i]),
+            "country code not three letters A to Z",
+        );
+        list[i] = codes[i];
+    }
+
+    // The circuits' own check of the list also rejects a list with no country or with a zero
+    // before a country
+    assert(check_country_list_sorted(list), "countries not strictly ascending");
+    list
+}
+
 fn country_weighted_sum(country: Alpha3CountryCode) -> u32 {
     let bytes = country.as_bytes();
     (bytes[0] as u32) * 0x10000 + (bytes[1] as u32) * 0x100 + (bytes[2] as u32)
@@ -324,7 +339,8 @@ mod test {
         disclose_commitment, expiry_date_commitment, face_match_commitment,
         issuing_country_exclusion_commitment, issuing_country_inclusion_commitment,
         nationality_exclusion_commitment, nationality_exclusion_commitment_sorted,
-        nationality_inclusion_commitment, sanctions_commitment,
+        nationality_inclusion_commitment, nationality_inclusion_commitment_sorted,
+        sanctions_commitment,
     };
     use crate::constants::CUSTOM_DATA_MAX_LENGTH;
     use crate::fixtures::{
@@ -493,6 +509,23 @@ mod test {
             nationality_inclusion_commitment(["DEU", "FRA", "ITA"])
                 != NATIONALITY_INCLUSION_COMMITMENT,
         );
+    }
+
+    #[test]
+    fn sorted_nationality_inclusion_is_the_inclusion_of_the_ascending_list() {
+        let mut codes = [0 as u32; 16];
+        codes[0] = country_weighted_sum("DEU");
+        codes[1] = country_weighted_sum("FRA");
+        codes[2] = country_weighted_sum("ITA");
+        assert(
+            nationality_inclusion_commitment_sorted(codes)
+                == nationality_inclusion_commitment(["DEU", "FRA", "ITA"]),
+        );
+    }
+
+    #[test(should_fail_with = "countries not strictly ascending")]
+    fn sorted_inclusion_out_of_order_rejected() {
+        let _ = nationality_inclusion_commitment_sorted(["FRA", "DEU"].map(country_weighted_sum));
     }
 
     #[test]

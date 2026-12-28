@@ -39,6 +39,7 @@
     "zero-knowledge"
   ],
   "dependencies": {
+    "@zkpassport/registry": "workspace:*",
     "@zkpassport/utils": "workspace:*"
   },
   "peerDependencies": {

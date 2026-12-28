@@ -3,11 +3,19 @@ import { AztecAddress } from "@aztec-labs/aztec.js/addresses"
 import type { Fr } from "@aztec-labs/aztec.js/fields"
 import { getContractClassFromArtifact } from "@aztec-labs/stdlib/contract"
 import type { ContractInstanceWithAddress } from "@aztec-labs/stdlib/contract"
+import { getNetworkConstants } from "@zkpassport/registry"
+import { CHAIN_IDS } from "@zkpassport/utils"
 
 import { ZKPassportRegistryArtifact } from "./artifact.ts"
 
 export interface RegistryNode {
   getContract(address: AztecAddress): Promise<ContractInstanceWithAddress | undefined>
+}
+
+/** A `RegistryNode` that also says which network it is on, as an aztec.js `AztecNode` does. */
+export interface NetworkRegistryNode extends RegistryNode {
+  /** The network's rollup version. */
+  getVersion(): Promise<number>
 }
 
 /** The slice of an aztec.js `Wallet` that registration uses. */
@@ -68,4 +76,28 @@ export async function registerZKPassportRegistry(
   if (known && isArtifactRegistered) return instance
   await wallet.registerContract(instance, artifact)
   return instance
+}
+
+/**
+ * `registerZKPassportRegistry` for ZKPassport's registry on the node's network. The rollup version
+ * names the network, as in a proof bound to it, and `@zkpassport/registry` has the address.
+ *
+ * It works on the Aztec testnet and mainnet. On another network, such as a local one, it throws:
+ * pass the address of the registry the app verifies against to `registerZKPassportRegistry`.
+ */
+export async function registerDefaultZKPassportRegistry(
+  wallet: RegistryWallet,
+  node: NetworkRegistryNode,
+  artifact: ContractArtifact = ZKPassportRegistryArtifact,
+): Promise<ContractInstanceWithAddress> {
+  const rollupVersion = await node.getVersion()
+  // Not every known id is an Aztec network's: TXE's rollup version is Ethereum's chain id
+  if (rollupVersion !== CHAIN_IDS.aztec && rollupVersion !== CHAIN_IDS.aztec_testnet) {
+    throw new Error(
+      `no default ZKPassport registry on this network (rollup version ${rollupVersion}): pass a ` +
+        `registry's address to registerZKPassportRegistry`,
+    )
+  }
+  const { rootRegistry } = getNetworkConstants(rollupVersion)
+  return registerZKPassportRegistry(wallet, node, rootRegistry, artifact)
 }

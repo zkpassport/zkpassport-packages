@@ -174,6 +174,20 @@ describe("Sanctions", () => {
       "SMITH<<MARY<MILLER<<<<<<<<<<<<<<<<<<<<<",
     ])
   })
+
+  test("should get the correct name combinations when a name without full name separator fills the name field", () => {
+    const passport = {
+      ...PASSPORTS.john,
+      mrz:
+        "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFLI" +
+        "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<02",
+    }
+    expect(getNameCombinations(passport)).toEqual([
+      "MUHAMMAD<<AMIRUL<<<<<<<<<<<<<<<<<<<<<<<",
+      "MUHAMMAD<<AMIRUL<HAKIM<<<<<<<<<<<<<<<<<",
+      "MUHAMMAD<<AMIRUL<HAKIM<BIN<<<<<<<<<<<<<",
+    ])
+  })
 })
 
 describe("SanctionsBuilder", () => {

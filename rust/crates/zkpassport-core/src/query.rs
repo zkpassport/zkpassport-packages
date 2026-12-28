@@ -237,7 +237,7 @@ pub fn build_query_result(query: &Value, disclosed: &Value, current_date: u64) -
                 let mut v = disclosed.get(field).cloned().unwrap_or(Value::Null);
                 // The SDK reads a disclosed date as a date, so send it as one, not as the MRZ's YYMMDD
                 if field == "birthdate" || field == "expiry_date" {
-                    v = v.as_str().and_then(|s| mrz_date_iso(s, current_date)).map_or(Value::Null, Value::from);
+                    v = v.as_str().and_then(|s| mrz_date_iso(s, max_years_ahead_for(field), current_date)).map_or(Value::Null, Value::from);
                 }
                 field_result.insert("disclose".into(), json!({ "result": v }));
             } else {
@@ -327,15 +327,23 @@ fn year_of_unix(secs: i64) -> i64 {
     civil_from_days(secs.div_euclid(86400)).0
 }
 
+/// Same limit as the circuits: an ID's expiry year is at most this many years after the current year.
+const MAX_DOCUMENT_VALIDITY_YEARS: i64 = 30;
+
+/// How many years after the current year a disclosed date may fall: never for a birth date.
+fn max_years_ahead_for(field: &str) -> i64 {
+    if field == "expiry_date" { MAX_DOCUMENT_VALIDITY_YEARS } else { 0 }
+}
+
 /// `parseDate(YYMMDD).toISOString()`: the disclosed date as the SDK reads it.
-fn mrz_date_iso(yymmdd: &str, current_date: u64) -> Option<String> {
-    let (year, month, day) = civil_from_days(parse_mrz_date(yymmdd, current_date)? / 86400);
+fn mrz_date_iso(yymmdd: &str, max_years_ahead: i64, current_date: u64) -> Option<String> {
+    let (year, month, day) = civil_from_days(parse_mrz_date(yymmdd, max_years_ahead, current_date)? / 86400);
     Some(format!("{year:04}-{month:02}-{day:02}T00:00:00.000Z"))
 }
 
 /// `parseDate(YYMMDD)` + `getUnixTimestamp`: 2-digit year → current century unless that
-/// lands >10 years in the future (then previous century); UTC midnight → unix secs.
-fn parse_mrz_date(yymmdd: &str, current_date: u64) -> Option<i64> {
+/// lands more than `max_years_ahead` years in the future (then previous century); UTC midnight → unix secs.
+fn parse_mrz_date(yymmdd: &str, max_years_ahead: i64, current_date: u64) -> Option<i64> {
     let s: &str = yymmdd.trim_end_matches('\0');
     if s.len() < 6 {
         return None;
@@ -346,7 +354,7 @@ fn parse_mrz_date(yymmdd: &str, current_date: u64) -> Option<i64> {
     let current_year = year_of_unix(current_date as i64);
     let current_century = (current_year / 100) * 100;
     let full_year = year
-        + if year + current_century > current_year + 10 { current_century - 100 } else { current_century };
+        + if year + current_century > current_year + max_years_ahead { current_century - 100 } else { current_century };
     Some(days_from_civil(full_year, month, day) * 86400)
 }
 
@@ -357,9 +365,9 @@ mod date_disclose_tests {
     fn parse_mrz_date_dob() {
         // 1990-01-01 UTC = 631152000; "900101" with a 2026-ish now → 1990 (century rule).
         let now = 1_760_000_000; // ~Oct 2025
-        assert_eq!(parse_mrz_date("900101", now), Some(631_152_000));
+        assert_eq!(parse_mrz_date("900101", 0, now), Some(631_152_000));
         // "000229" (2000-02-29, a leap day) = 951_782_400.
-        assert_eq!(parse_mrz_date("000229", now), Some(951_782_400));
+        assert_eq!(parse_mrz_date("000229", 0, now), Some(951_782_400));
     }
 }
 
@@ -412,6 +420,18 @@ mod query_result_tests {
         assert_eq!(result["expiry_date"]["disclose"]["result"], "2035-01-01T00:00:00.000Z");
     }
 
+    #[test]
+    fn a_birth_date_is_never_in_the_future_and_an_expiry_date_can_be_years_ahead() {
+        let query = json!({ "birthdate": { "disclose": true }, "expiry_date": { "disclose": true } });
+        let disclosed = json!({ "birthdate": "300101", "expiry_date": "410101" });
+        let now = 1_760_000_000; // ~Oct 2025
+
+        let result = build_query_result(&query, &disclosed, now);
+
+        assert_eq!(result["birthdate"]["disclose"]["result"], "1930-01-01T00:00:00.000Z");
+        assert_eq!(result["expiry_date"]["disclose"]["result"], "2041-01-01T00:00:00.000Z");
+    }
+
     /// Disclose `fields` from `mrz` and return the values the SDK's checker compares, with
     /// the dates in the SDK's ISO form.
     fn disclose(mrz: &str, fields: DiscloseFields) -> Value {
@@ -421,7 +441,7 @@ mod query_result_tests {
         let mask = disclose_mask(mrz, &fields);
         let mut v = disclosed_values(&disclosed_bytes(&dg1, &mask), mrz);
         for date in ["birthdate", "expiry_date"] {
-            let iso = mrz_date_iso(v[date].as_str().unwrap(), 1_760_000_000);
+            let iso = mrz_date_iso(v[date].as_str().unwrap(), max_years_ahead_for(date), 1_760_000_000);
             v[date] = iso.map_or(Value::Null, Value::from);
         }
         v

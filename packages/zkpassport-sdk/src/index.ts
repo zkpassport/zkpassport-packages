@@ -23,6 +23,7 @@ import {
   VerificationTier,
   serializeAllowedVerificationMethods,
   isCircuitVersion,
+  isSupportedCircuitVersion,
   isVerificationMethodAllowed,
   normalizeHostname,
   type AllowedVerificationMethod,
@@ -1062,8 +1063,12 @@ export class ZKPassport {
     // state the same well-formed one: a proof without it would be read with the layout of
     // circuits made before the verification method existed, as a chip read
     const version = proofs[0]?.version
-    if (!isCircuitVersion(version) || proofs.some((proof) => proof.version !== version)) {
-      console.warn("The proofs must all state the same circuit version")
+    if (
+      !isCircuitVersion(version) ||
+      !isSupportedCircuitVersion(version) ||
+      proofs.some((proof) => proof.version !== version)
+    ) {
+      console.warn("The proofs must all state the same circuit version, and a supported one")
       return { uniqueIdentifier: undefined, uniqueIdentifierType: undefined, verified: false }
     }
 
@@ -1265,7 +1270,7 @@ export class ZKPassport {
     const returnDeepLink = this.topicToLocalConfig[requestId].returnDeepLink
     // The popup moves a request the App Clip can start to the `/c` link; the SDK's own URL
     // stays on `/r`
-    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}`
+    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}&bv=2`
     if (nullifierType != null) {
       url += `&nt=${nullifierType}`
     }

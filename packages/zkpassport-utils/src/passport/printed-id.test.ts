@@ -53,6 +53,28 @@ describe("national IDs read from their printed text", () => {
     expect(nationality({ nationalityRule: "none" })).toBe("<<<")
   })
 
+  test("a licence is proven as one, and a state's document carries the state", () => {
+    const mrz = printedIdToMrz({
+      ...CHINA,
+      issuingCountry: "AUS",
+      nationalityRule: "none",
+      documentCode: "DL",
+      subdivision: "VIC",
+      number: "012345678",
+    })
+    expect(mrz.slice(0, 30)).toBe("DLAUS012345678<4<VIC<<<<<<<<<<")
+  })
+
+  test("a document that prints no expiry is dated by its issuer's rules", () => {
+    const expiry = (fields: Partial<PrintedIdFields>) =>
+      printedIdToMrz({ ...CHINA, dateOfExpiry: {}, ...fields }).slice(38, 44)
+    const russia = { issuingCountry: "RUS", dateOfBirth: { year: 1990, month: 5, day: 10 } }
+    expect(expiry({ ...russia, dateOfIssue: { year: 2010, month: 6, day: 1 } })).toBe("350510")
+    expect(expiry({ ...russia, dateOfIssue: { year: 2035, month: 6, day: 1 } })).toBe("551231")
+    expect(expiry({ issuingCountry: "BRA" })).toBe("551231")
+    expect(() => expiry({ ...russia, dateOfIssue: { year: 2010 } })).toThrow("expiry date")
+  })
+
   test("refuses a card missing a required field", () => {
     expect(() => printedIdToMrz({ ...CHINA, number: "-" })).toThrow(PrintedIdError)
     expect(() => printedIdToMrz({ ...CHINA, surname: "", givenNames: "" })).toThrow("name")
