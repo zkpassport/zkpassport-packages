@@ -342,7 +342,6 @@ func getImage() -> UIImage? {
                 
                 if codestreamStart + 10 < rawImageData.count {
                     let codestreamHeader = Array(rawImageData[codestreamStart..<codestreamStart+10])
-                    Log.debug("DataGroup2 Codestream first 10 bytes: \(codestreamHeader)")
                     
                     // JPEG2000 codestream should start with SOC marker (0xFF 0x4F)
                     if codestreamHeader[0] != 0xFF || codestreamHeader[1] != 0x4F {
@@ -372,8 +371,6 @@ func getImage() -> UIImage? {
         
         Log.debug("DataGroup2 imageFormat: JPEG=\(isJPEG), JP2=\(isJPEG2000Bitmap), J2K=\(isJPEG2000Codestream)")
         Log.debug("DataGroup2 imageData length: \(rawImageData.count)")
-        Log.debug("DataGroup2 imageData first 20 bytes: \(Array(rawImageData.prefix(20)))")
-        Log.debug("DataGroup2 imageData last 20 bytes: \(Array(rawImageData.suffix(20)))")
         imageData = rawImageData
     }
 }
