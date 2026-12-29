@@ -9,11 +9,11 @@ Early version: the API can still change.
 ## Install
 
 **iOS**: add the Swift package `https://github.com/zkpassport/zkpassport-swift` (in Xcode: File > Add Package
-Dependencies), exact version `0.1.4`, and its product `ZKPassport`.
+Dependencies), exact version `0.1.5`, and its product `ZKPassport`.
 
 ```swift
 // Package.swift
-dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.4")],
+dependencies: [.package(url: "https://github.com/zkpassport/zkpassport-swift", exact: "0.1.5")],
 // your target
 dependencies: [.product(name: "ZKPassport", package: "zkpassport-swift")]
 ```
@@ -25,14 +25,14 @@ maven("https://jitpack.io")
 ```
 
 ```kotlin
-implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.4")
+implementation("com.github.zkpassport.zkpassport-packages:zkpassport-sdk:mobile-sdk-v0.1.5")
 ```
 
 **React Native** (Expo): install the package file of the release (not on npm yet), then add `"@zkpassport/react-native"`
 to the `plugins` of the Expo config. It takes the iOS and Android SDK of the same version.
 
 ```sh
-pnpm add https://github.com/zkpassport/zkpassport-packages/releases/download/mobile-sdk-v0.1.4/zkpassport-react-native-0.1.4.tgz
+pnpm add https://github.com/zkpassport/zkpassport-packages/releases/download/mobile-sdk-v0.1.5/zkpassport-react-native-0.1.5.tgz
 ```
 
 ## Use it
@@ -137,7 +137,7 @@ Other limits:
 - **Android phones and emulators that are not 64-bit ARM**: the SDK has no library for them and fails at its first
   call.
 - **Aztec contracts**: turning a `"compressed"` proof into a contract's inputs (`getAztecVerifierParameters`) needs
-  `@zkpassport/sdk` `0.23.0-beta.4`. The latest version on npm does not have it yet.
+  `@zkpassport/sdk` `0.24.0` or newer.
 - **App size on iOS**: apps download Regula's packages (about 110 MB) even without the camera read, because the Swift
   package lists them.
 
