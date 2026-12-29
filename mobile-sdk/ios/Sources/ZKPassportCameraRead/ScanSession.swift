@@ -200,8 +200,10 @@ final class ScanSession {
         return awaySince.map { $0.duration(to: .now) >= maxAway } ?? false
     }
 
-    // Regula's frames carry the range the card was tilted through only while its tilt checks run
+    // Regula's frames carry the range the card was tilted through only while its tilt checks run. A frame without
+    // the ID's position has none either: Regula lost the ID for a moment, and the checks go on.
     private func tiltNeeded(_ results: DocumentReaderResults?) -> Bool {
+        guard (results?.documentPosition?.count ?? 0) > positionsOfFirstSide else { return true }
         guard let raw = results?.rawResult,
               let min = jsonInt("docAngleMin", in: raw), let max = jsonInt("docAngleMax", in: raw) else { return false }
         return min > -fullTiltDegrees || max < fullTiltDegrees
