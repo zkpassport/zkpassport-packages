@@ -765,6 +765,83 @@ describe("Registry", () => {
     expect(await verifyRevocationExclusionProof(fakeAfterEndProof)).toBe(false)
   })
 
+  test("should produce a valid exclusion proof for any revocation when the tree is empty", async () => {
+    const targetLeaf = await getRevocationLeafHash({
+      fingerprint: "0x111a08ff123a169cf2a0830649262c875eaa9544d707a9bd0ba2a92e9dfe1eba",
+      serial: "0x01",
+    })
+    const proof = await buildRevocationExclusionProof([], targetLeaf)
+    expect(proof?.root).toEqual((await buildMerkleTreeFromRevocations([])).root)
+    expect(proof?.lowerProof).toBeNull()
+    expect(proof?.upperProof.leaf).toEqual(MERKLE_TREE_ZERO_VALUE)
+    expect(await verifyRevocationExclusionProof(proof!)).toBe(true)
+  })
+
+  test("should refuse an exclusion proof before the first leaf that points at an unused place", async () => {
+    const sortedLeaves = await getRevocationLeafHashes([
+      {
+        fingerprint: "0x111a08ff123a169cf2a0830649262c875eaa9544d707a9bd0ba2a92e9dfe1eba",
+        serial: "0x01",
+      },
+    ])
+    const imt = new AsyncIMT(poseidon2, REVOCATION_MERKLE_TREE_HEIGHT, 2)
+    await imt.initialize(MERKLE_TREE_ZERO_VALUE, [...sortedLeaves, MERKLE_TREE_ZERO_VALUE])
+    expect(
+      await verifyRevocationExclusionProof({
+        root: `0x${(imt.root as bigint).toString(16).padStart(64, "0")}`,
+        targetLeaf: sortedLeaves[0],
+        lowerProof: null,
+        upperProof: imt.createProof(1),
+      }),
+    ).toBe(false)
+  })
+
+  test("should refuse an exclusion proof whose path leads to another place than its leaf index", async () => {
+    const sortedLeaves = await getRevocationLeafHashes(
+      ["0x01", "0x02", "0x03"].map((serial) => ({
+        fingerprint: "0x111a08ff123a169cf2a0830649262c875eaa9544d707a9bd0ba2a92e9dfe1eba",
+        serial,
+      })),
+    )
+    const imt = new AsyncIMT(poseidon2, REVOCATION_MERKLE_TREE_HEIGHT, 2)
+    await imt.initialize(MERKLE_TREE_ZERO_VALUE, [...sortedLeaves, MERKLE_TREE_ZERO_VALUE])
+    const root = `0x${(imt.root as bigint).toString(16).padStart(64, "0")}`
+
+    for (const [index, targetLeaf] of sortedLeaves.entries()) {
+      for (const otherPlace of [index + 1, 3]) {
+        expect(
+          await verifyRevocationExclusionProof({
+            root,
+            targetLeaf,
+            lowerProof: null,
+            upperProof: { ...imt.createProof(otherPlace), leafIndex: 0 },
+          }),
+        ).toBe(false)
+      }
+    }
+  })
+
+  test("should refuse an exclusion proof that passes an inner node off as a leaf", async () => {
+    const sortedLeaves = [1n, 2n, 3n]
+    const imt = new AsyncIMT(poseidon2, REVOCATION_MERKLE_TREE_HEIGHT, 2)
+    await imt.initialize(MERKLE_TREE_ZERO_VALUE, [...sortedLeaves])
+    const { root, siblings, pathIndices } = imt.createProof(0)
+    expect(
+      await verifyRevocationExclusionProof({
+        root: `0x${(root as bigint).toString(16).padStart(64, "0")}`,
+        targetLeaf: 2n,
+        lowerProof: null,
+        upperProof: {
+          root,
+          leaf: await poseidon2([1n, 2n]),
+          leafIndex: 0,
+          siblings: siblings.slice(1),
+          pathIndices: pathIndices.slice(1),
+        },
+      }),
+    ).toBe(false)
+  })
+
   test("should correctly convert timestamp to 4 byte array and back again", () => {
     const timestamp = 1768823285
     const expiry = new Uint8Array(4)

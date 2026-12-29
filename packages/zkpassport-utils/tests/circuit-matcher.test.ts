@@ -20,7 +20,13 @@ import {
   isIDSupported,
 } from "../src/circuit-matcher"
 import { getCountryWeightedSum } from "../src/circuits/country"
-import { PackagedCertificate, PackagedCertificatesFile, Query, SaltedValue } from "../src/types"
+import {
+  IntermediateCertificateRevocation,
+  PackagedCertificate,
+  PackagedCertificatesFile,
+  Query,
+  SaltedValue,
+} from "../src/types"
 import {
   getNowTimestamp,
   getUnixTimestamp,
@@ -29,6 +35,14 @@ import {
 } from "../src/utils"
 import rootCerts from "./fixtures/root-certs-v1.json"
 import { createMockPassport } from "../src/mock-passports"
+import {
+  buildMerkleTreeFromRevocations,
+  createPackagedCertificatesFile,
+  getRevocationLeafHash,
+  getRevocationLeafHashes,
+} from "../src/registry"
+import type { CircuitRevocationProof } from "../src/circuits/attested-id"
+import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import * as fs from "fs"
 import * as path from "path"
 import {
@@ -63,6 +77,60 @@ const PASSPORTS = {
     documentNumber: "ZP2222222",
     signature: "ecdsa-p256-sha256",
   }),
+}
+
+const CSCA_FINGERPRINT = "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62"
+const JOHN_DSC = {
+  fingerprint: CSCA_FINGERPRINT,
+  serial: PASSPORTS.john.sod.certificate.tbs.serialNumber.toHex(),
+}
+const OTHER_REVOCATIONS = Array.from({ length: 20 }, (_, i) => ({
+  fingerprint: CSCA_FINGERPRINT,
+  serial: `0x${(0x1000 + i).toString(16)}`,
+}))
+
+function withRevocations(revocations: IntermediateCertificateRevocation[]) {
+  return createPackagedCertificatesFile({
+    timestamp: rootCerts.timestamp,
+    certificates: rootCerts.certificates as PackagedCertificate[],
+    masterlists: rootCerts.masterlists,
+    revocations,
+  })
+}
+
+// Every place of an empty tree is zero, so the siblings are the roots of ever larger empty subtrees
+const EMPTY_TREE_REVOCATION_PROOF: CircuitRevocationProof = {
+  left: { leaf: "0x00", leaf_index: "0x00", sibling_path: Array<string>(14).fill("0x00") },
+  right: {
+    leaf: "0x00",
+    leaf_index: "0x00",
+    sibling_path: [
+      "0x00",
+      "0x0b63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+      "0x0e34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290",
+      "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+      "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+      "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+      "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+      "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+      "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+      "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+      "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+      "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+      "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+      "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1",
+    ],
+  },
+}
+
+async function rootFromPath(place: CircuitRevocationProof["left"]) {
+  let node = BigInt(place.leaf)
+  let index = BigInt(place.leaf_index)
+  for (const sibling of place.sibling_path.map(BigInt)) {
+    node = await poseidon2HashAsync(index % 2n === 0n ? [node, sibling] : [sibling, node])
+    index /= 2n
+  }
+  return node
 }
 
 function getDSCs() {
@@ -281,6 +349,7 @@ describe("Circuit Matcher - RSA", () => {
       csc_expiry: 2061209141,
       csc_fingerprint: "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
       revocation_tree_root: "0x0197f2171ef99c2d053ee1fb5ff5ab288d56b9b41b4716c9214a4d97facc4c4a",
+      revocation_proof: EMPTY_TREE_REVOCATION_PROOF,
       masterlist_tree_root: "0x23018223bd4413ac3342f1affbd3efe17b73d247ddc24de02915437b13e02f01",
       salt: EXPECTED_SALT,
       tbs_certificate: rightPadArrayWithZeros(
@@ -321,6 +390,70 @@ describe("Circuit Matcher - RSA", () => {
       exponent: 65537,
       pss_salt_len: 0,
     })
+  })
+
+  it("should refuse a DSC on the revocation list", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    await expect(getDSCCircuitInputs(PASSPORTS.john, SALT, file)).rejects.toThrow(
+      "The DSC is revoked",
+    )
+  })
+
+  it("should refuse a DSC on the revocation list when the file has no stored tree", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    await expect(
+      getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised: undefined }),
+    ).rejects.toThrow("The DSC is revoked")
+  })
+
+  it("should refuse a DSC on the revocation list when the stored tree has only its root", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    const root = file.revocations_serialised![14]
+    const revocations_serialised = [...Array.from({ length: 14 }, () => []), root]
+    await expect(
+      getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised }),
+    ).rejects.toThrow("The DSC is revoked")
+  })
+
+  it("should prove a DSC is not on the revocation list from its two neighbours in the tree", async () => {
+    const file = await withRevocations(OTHER_REVOCATIONS)
+    const leaves = await getRevocationLeafHashes(OTHER_REVOCATIONS)
+    const dscLeaf = await getRevocationLeafHash(JOHN_DSC)
+
+    const inputs = (await getDSCCircuitInputs(PASSPORTS.john, SALT, file))!
+    const { left, right } = inputs.revocation_proof
+    expect(inputs.revocation_tree_root).toEqual(
+      (await buildMerkleTreeFromRevocations(OTHER_REVOCATIONS)).root,
+    )
+    expect(BigInt(left.leaf) < dscLeaf && dscLeaf < BigInt(right.leaf)).toBe(true)
+    expect(BigInt(left.leaf_index)).toEqual(BigInt(leaves.indexOf(BigInt(left.leaf))))
+    expect(BigInt(right.leaf_index)).toEqual(BigInt(left.leaf_index) + 1n)
+    expect(await rootFromPath(left)).toEqual(BigInt(inputs.revocation_tree_root))
+    expect(await rootFromPath(right)).toEqual(BigInt(inputs.revocation_tree_root))
+  })
+
+  it("should rebuild the revocation tree when the stored one is missing or does not lead to the file's root", async () => {
+    const file = await withRevocations(OTHER_REVOCATIONS)
+    const expected = await getDSCCircuitInputs(PASSPORTS.john, SALT, file)
+    const emptyTree = (await withRevocations([])).revocations_serialised
+    const storedTree = file.revocations_serialised!
+    const withoutLastLeaf = [storedTree[0].slice(0, -1), ...storedTree.slice(1)]
+    const withoutLayer = (layer: number) => storedTree.map((nodes, i) => (i === layer ? [] : nodes))
+
+    for (const revocations_serialised of [
+      undefined,
+      emptyTree,
+      [["not a hash"]],
+      withoutLastLeaf,
+      withoutLayer(0),
+      withoutLayer(1),
+    ]) {
+      const inputs = await getDSCCircuitInputs(PASSPORTS.john, SALT, {
+        ...file,
+        revocations_serialised,
+      })
+      expect(inputs).toEqual(expected)
+    }
   })
 
   it("should get the correct ID circuit inputs", async () => {
@@ -850,6 +983,7 @@ describe("Circuit Matcher - ECDSA", () => {
       csc_expiry: 2061209142,
       csc_fingerprint: "0x0a5ff627895f7b54499fb864b0250acfd5f209cb2934af4d964e862a67d01010",
       revocation_tree_root: "0x0197f2171ef99c2d053ee1fb5ff5ab288d56b9b41b4716c9214a4d97facc4c4a",
+      revocation_proof: EMPTY_TREE_REVOCATION_PROOF,
       masterlist_tree_root: "0x23018223bd4413ac3342f1affbd3efe17b73d247ddc24de02915437b13e02f01",
       salt: EXPECTED_SALT,
       csc_pubkey_x: [

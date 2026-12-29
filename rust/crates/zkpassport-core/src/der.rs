@@ -52,6 +52,14 @@ impl<'a> Tlv<'a> {
         Ok(v)
     }
 
+    /// The serial number of a certificate, from its TBSCertificate.
+    pub fn tbs_serial_number(&self) -> Result<BigUint, String> {
+        let fields = self.children()?;
+        let has_version = fields.first().is_some_and(|field| field.tag == 0xa0);
+        let serial = fields.get(usize::from(has_version)).ok_or("certificate: missing serial number")?;
+        Ok(serial.expect_tag(0x02, "serial number")?.as_biguint())
+    }
+
     /// OBJECT IDENTIFIER content as dotted string.
     pub fn as_oid(&self) -> Result<String, String> {
         let bytes = self.content;
