@@ -8,20 +8,23 @@ import {
   VerificationTier,
 } from "@zkpassport/utils"
 
+/** A tier that proves an ID; a self-declared address proves none */
+export type IdTier = Exclude<VerificationTier, VerificationTier.SELF_DECLARED>
+
 export interface SupportedDocument {
   name: string
-  tiers: VerificationTier[]
+  tiers: IdTier[]
 }
 
 export interface CountryTierCoverage {
-  tier: VerificationTier | null
+  tier: IdTier | null
   documents: SupportedDocument[]
 }
 
 const ALL_SCHEMES = Object.values(VerificationMethod).filter(
   (value): value is VerificationMethod => typeof value === "number",
 )
-const ALL_TIERS = [VerificationTier.GOVERNMENT_SIGNED, VerificationTier.DEVICE_ATTESTED]
+const ID_TIERS: IdTier[] = [VerificationTier.GOVERNMENT_SIGNED, VerificationTier.DEVICE_ATTESTED]
 
 /** The documents each accepted issuer has that some ZKPassport client can verify, by tier */
 export function tierCoverage(coverage: Coverage): Record<string, CountryTierCoverage> {
@@ -32,11 +35,11 @@ export function tierCoverage(coverage: Coverage): Record<string, CountryTierCove
         country: code,
         documentType: option.type,
         supportedSchemes: ALL_SCHEMES,
-        allowedVerificationMethods: ALL_TIERS,
+        allowedVerificationMethods: ID_TIERS,
       })
-      const tiers = [
-        ...new Set(decision.paths.map((path) => getTierForVerificationMethod(path.scheme))),
-      ].sort()
+      const tiers = ID_TIERS.filter((tier) =>
+        decision.paths.some((path) => getTierForVerificationMethod(path.scheme) === tier),
+      )
       return tiers.length > 0 ? [{ name: option.name, tiers }] : []
     })
     const best = Math.min(...documents.flatMap((document) => document.tiers))
@@ -45,7 +48,7 @@ export function tierCoverage(coverage: Coverage): Record<string, CountryTierCove
   return result
 }
 
-const TIER_LABELS: Record<VerificationTier, string> = {
+const TIER_LABELS: Record<IdTier, string> = {
   [VerificationTier.GOVERNMENT_SIGNED]: "Chip based",
   [VerificationTier.DEVICE_ATTESTED]: "Attested ID",
 }
