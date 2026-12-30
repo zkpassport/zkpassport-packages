@@ -5,8 +5,7 @@
  *   requires a tier 1 address → SDK request() for that policy's scope → bridge → headless app proves
  *   the address the mock passport's DG11 signs, in one outer EVM proof → issue()
  *
- * No circuits release has the address circuits yet, so these tests run only on packaged circuits
- * that do (LOCAL_CIRCUITS_DIR).
+ * Circuits have had addresses since 0.24.0, so these tests are skipped on earlier ones.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -27,8 +26,7 @@ import {
   parseEventLogs,
 } from "viem"
 import type { HeadlessApp } from "../src/headless-app"
-import { localCircuitsHave } from "../src/packaged-circuits"
-import { startTestEnv, type TestEnv } from "../src/test-env"
+import { circuitsHave, startTestEnv, type TestEnv } from "../src/test-env"
 import { CHIP_ADDRESS_CIRCUIT, createMockPassportWithAddress } from "../src/utils"
 
 const ADMIN: Address = "0x00000000000000000000000000000000000ad111"
@@ -43,7 +41,7 @@ const requiringAddress = (allowedVerificationMethods: number[]): CredentialPolic
   address: { allowedVerificationMethods },
 })
 
-describe.skipIf(!localCircuitsHave(CHIP_ADDRESS_CIRCUIT))(
+describe.skipIf(!(await circuitsHave(CHIP_ADDRESS_CIRCUIT)))(
   "a credential that requires an address, end to end on a Sepolia fork",
   () => {
     let testEnv: TestEnv

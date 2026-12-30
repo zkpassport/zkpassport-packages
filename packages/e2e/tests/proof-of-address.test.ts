@@ -4,17 +4,15 @@
  *   SDK request() for the address → bridge → headless app proves the address the mock passport's
  *   DG11 signs with the chip address circuit → SDK verify() against Sepolia's registries
  *
- * No circuits release has the address circuits yet, so these tests run only on packaged circuits
- * that do (LOCAL_CIRCUITS_DIR).
+ * Circuits have had addresses since 0.24.0, so these tests are skipped on earlier ones.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import type { ProofMode } from "@zkpassport/utils"
 import type { HeadlessApp } from "../src/headless-app"
-import { localCircuitsHave } from "../src/packaged-circuits"
-import { startTestEnv, type TestEnv } from "../src/test-env"
+import { circuitsHave, startTestEnv, type TestEnv } from "../src/test-env"
 import { CHIP_ADDRESS_CIRCUIT, createMockPassportWithAddress } from "../src/utils"
 
-describe.skipIf(!localCircuitsHave(CHIP_ADDRESS_CIRCUIT))(
+describe.skipIf(!(await circuitsHave(CHIP_ADDRESS_CIRCUIT)))(
   "proof of address from a chip, end to end on a Sepolia fork",
   () => {
     let testEnv: TestEnv

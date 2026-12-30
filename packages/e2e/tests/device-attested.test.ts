@@ -6,8 +6,7 @@
  *   SDK request() → bridge → headless app attests with the test App Attest or Android root of
  *   @zkpassport/utils/mock-attestations and proves → SDK verify() accepting test attestations
  *
- * No circuits release has the address circuits yet, so these tests run only on packaged circuits
- * that do (LOCAL_CIRCUITS_DIR).
+ * Circuits have had addresses since 0.24.0, so these tests are skipped on earlier ones.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
@@ -16,11 +15,13 @@ import {
   VerificationMethod,
   VerificationTier,
 } from "@zkpassport/utils"
-import { MOCK_ANDROID_CHAIN } from "@zkpassport/utils/mock-attestations"
+import {
+  getMockAndroidAttestationLeaves,
+  MOCK_ANDROID_CHAIN,
+} from "@zkpassport/utils/mock-attestations"
 import { encodeAddress } from "@zkpassport/utils/proof-of-address"
 import type { HeadlessApp } from "../src/headless-app"
-import { localCircuitsHave } from "../src/packaged-circuits"
-import { startTestEnv, type TestEnv } from "../src/test-env"
+import { circuitsHave, startTestEnv, type TestEnv } from "../src/test-env"
 import { createMockCameraReadId, createMockPassportWithAddress } from "../src/utils"
 
 const CHIP_BASE = [
@@ -56,7 +57,7 @@ async function verifyAttested(
   })
 }
 
-describe.skipIf(!localCircuitsHave("address_attested_ios"))(
+describe.skipIf(!(await circuitsHave("address_attested_ios")))(
   "device-attested proofs, end to end on a Sepolia fork",
   () => {
     let testEnv: TestEnv
@@ -177,13 +178,17 @@ describe.skipIf(!localCircuitsHave("address_attested_ios"))(
 
 const ANDROID_ADDRESS = `address_attested_android_${MOCK_ANDROID_CHAIN}`
 
-describe.skipIf(!localCircuitsHave(ANDROID_ADDRESS))(
+describe.skipIf(!(await circuitsHave(ANDROID_ADDRESS)))(
   "Android device-attested proofs, end to end on a Sepolia fork",
   () => {
     let testEnv: TestEnv
 
     beforeAll(async () => {
       testEnv = await startTestEnv()
+      await testEnv.fork.registerAndroidAttestationRoot(
+        await getMockAndroidAttestationLeaves(),
+        testEnv.registry,
+      )
     }, 60_000)
 
     afterAll(() => testEnv?.stop())
@@ -223,6 +228,14 @@ describe.skipIf(!localCircuitsHave(ANDROID_ADDRESS))(
         expect(verification.queryResultErrors).toBeUndefined()
         expect(verification.verified).toBe(true)
         expect(verification.verificationMethod).toBe(VerificationMethod.ATTESTED_CAPTURE_ANDROID)
+
+        // The ID's attestation and the address's were both checked against that root
+        await testEnv.fork.setAndroidAttestationRootRevoked(true, testEnv.registry)
+        const revoked = await verifyAttested(testEnv, app, allowed)
+        await testEnv.fork.setAndroidAttestationRootRevoked(false, testEnv.registry)
+        expect(revoked.verified).toBe(false)
+        expect(revoked.queryResultErrors?.attested_id?.revocation).toBeDefined()
+        expect(revoked.queryResultErrors?.address?.revocation).toBeDefined()
       }, 600_000)
 
       test(`in ${mode} mode, a chip ID discloses the address the user typed and passes a strict face match`, async () => {

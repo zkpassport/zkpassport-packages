@@ -83,6 +83,17 @@ export type TestEnv = {
   stop: () => Promise<void>
 }
 
+/** Whether the circuits the tests prove with, LOCAL_CIRCUITS_DIR's or CIRCUIT_VERSION's, have `circuit` */
+export async function circuitsHave(circuit: string): Promise<boolean> {
+  const { circuits } = LOCAL_CIRCUITS_DIR
+    ? loadPackagedCircuits(LOCAL_CIRCUITS_DIR).manifest
+    : await createRegistryClient("ethereum_sepolia").getCircuitManifest(undefined, {
+        version: CIRCUIT_VERSION,
+        validate: false,
+      })
+  return circuit in circuits
+}
+
 /** Fork Sepolia, start the bridge relay, then restrict fetch to this machine and Sepolia's CDNs */
 export async function startTestEnv(): Promise<TestEnv> {
   const zkPassport = new ZKPassport(DOMAIN)
