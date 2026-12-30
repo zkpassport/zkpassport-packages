@@ -476,6 +476,7 @@ async function createExclusionProof(
  * Verify an {@link OrderedMerkleExclusionProof} against the canonical revocation tree.
  *
  * Returns `true` iff every required structural and ordering constraint holds:
+ *  - `targetLeaf` and every leaf and sibling are bigints in the BN254 scalar field.
  *  - `upperProof` is present, verifies (Poseidon2), its path leads to its `leafIndex`,
  *      and its root matches `proof.root`.
  *  - When `lowerProof === null` (left boundary):
@@ -496,6 +497,11 @@ export async function verifyRevocationExclusionProof(
   proof: OrderedMerkleExclusionProof,
 ): Promise<boolean> {
   const { root, targetLeaf, lowerProof, upperProof } = proof
+
+  // Poseidon2 reduces its inputs, so a value outside the field would hash like a committed
+  // leaf but compare differently.
+  const placeValues = [upperProof, lowerProof].flatMap((p) => (p ? [p.leaf, ...p.siblings] : []))
+  if (![targetLeaf, ...placeValues.flat()].every(isFieldElement)) return false
 
   const proofRootMatches = (p: IMTMerkleProof) =>
     `0x${(p.root as bigint).toString(16).padStart(64, "0")}` === root
@@ -529,6 +535,10 @@ export async function verifyRevocationExclusionProof(
   // (next slot is the canonical zero padding).
   if (upperLeaf === MERKLE_TREE_ZERO_VALUE) return true
   return upperLeaf > targetLeaf
+}
+
+function isFieldElement(value: unknown): boolean {
+  return typeof value === "bigint" && value >= 0n && value < BN254_FIELD_MODULUS
 }
 
 /**

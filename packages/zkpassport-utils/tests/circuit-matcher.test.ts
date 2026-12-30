@@ -36,6 +36,7 @@ import {
 import rootCerts from "./fixtures/root-certs-v1.json"
 import { createMockPassport } from "../src/mock-passports"
 import {
+  BN254_FIELD_MODULUS,
   buildMerkleTreeFromRevocations,
   createPackagedCertificatesFile,
   getRevocationLeafHash,
@@ -121,6 +122,11 @@ const EMPTY_TREE_REVOCATION_PROOF: CircuitRevocationProof = {
       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1",
     ],
   },
+}
+
+/** Adds the field modulus to a serialised node, or only to the node that equals `target` */
+function addModulus(node: string, target = BigInt(node)) {
+  return BigInt(node) === target ? `0x${(target + BN254_FIELD_MODULUS).toString(16)}` : node
 }
 
 async function rootFromPath(place: CircuitRevocationProof["left"]) {
@@ -415,6 +421,16 @@ describe("Circuit Matcher - RSA", () => {
     ).rejects.toThrow("The DSC is revoked")
   })
 
+  it("should refuse a DSC on the revocation list when the stored tree has its leaf outside the field", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    const dscLeaf = await getRevocationLeafHash(JOHN_DSC)
+    const [leaves, ...layers] = file.revocations_serialised!
+    const revocations_serialised = [leaves.map((leaf) => addModulus(leaf, dscLeaf)), ...layers]
+    await expect(
+      getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised }),
+    ).rejects.toThrow("The DSC is revoked")
+  })
+
   it("should prove a DSC is not on the revocation list from its two neighbours in the tree", async () => {
     const file = await withRevocations(OTHER_REVOCATIONS)
     const leaves = await getRevocationLeafHashes(OTHER_REVOCATIONS)
@@ -447,6 +463,7 @@ describe("Circuit Matcher - RSA", () => {
       withoutLastLeaf,
       withoutLayer(0),
       withoutLayer(1),
+      storedTree.map((nodes) => nodes.map((node) => addModulus(node))),
     ]) {
       const inputs = await getDSCCircuitInputs(PASSPORTS.john, SALT, {
         ...file,

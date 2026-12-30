@@ -1,4 +1,5 @@
 import {
+  BN254_FIELD_MODULUS,
   calculateCircuitRoot,
   CERT_TYPE_DSC,
   getCertificateLeafHash,
@@ -818,6 +819,28 @@ describe("Registry", () => {
           }),
         ).toBe(false)
       }
+    }
+  })
+
+  test("should refuse an exclusion proof with a value outside the field", async () => {
+    const sortedLeaves = [1n, 2n, 3n]
+    const imt = new AsyncIMT(poseidon2, REVOCATION_MERKLE_TREE_HEIGHT, 2)
+    await imt.initialize(MERKLE_TREE_ZERO_VALUE, [
+      ...sortedLeaves,
+      MERKLE_TREE_ZERO_VALUE,
+      MERKLE_TREE_ZERO_VALUE,
+    ])
+    const root = `0x${(imt.root as bigint).toString(16).padStart(64, "0")}`
+    const place = (index: number, leaf = imt.leaves[index]) => ({ ...imt.createProof(index), leaf })
+    const forged = [
+      { targetLeaf: 2n, lowerProof: place(0), upperProof: place(1, 2n + BN254_FIELD_MODULUS) },
+      { targetLeaf: 2n, lowerProof: place(1, 2n - BN254_FIELD_MODULUS), upperProof: place(2) },
+      { targetLeaf: 2n, lowerProof: place(3, -BN254_FIELD_MODULUS), upperProof: place(4) },
+      { targetLeaf: 2n, lowerProof: place(3, "0"), upperProof: place(4) },
+      { targetLeaf: 2n + BN254_FIELD_MODULUS, lowerProof: place(2), upperProof: place(3) },
+    ]
+    for (const proof of forged) {
+      expect(await verifyRevocationExclusionProof({ root, ...proof })).toBe(false)
     }
   })
 
