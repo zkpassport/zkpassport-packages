@@ -431,6 +431,16 @@ describe("Circuit Matcher - RSA", () => {
     ).rejects.toThrow("The DSC is revoked")
   })
 
+  it("should refuse a DSC on the revocation list when the stored tree is another list's", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    for (const otherList of [OTHER_REVOCATIONS, []]) {
+      const { revocations_serialised } = await withRevocations(otherList)
+      await expect(
+        getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised }),
+      ).rejects.toThrow("The DSC is revoked")
+    }
+  })
+
   it("should prove a DSC is not on the revocation list from its two neighbours in the tree", async () => {
     const file = await withRevocations(OTHER_REVOCATIONS)
     const leaves = await getRevocationLeafHashes(OTHER_REVOCATIONS)
