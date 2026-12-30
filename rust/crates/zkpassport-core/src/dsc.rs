@@ -7,10 +7,11 @@
 use crate::barrett::redc_limbs_from_bytes;
 use crate::bytes::{left_pad_with_zeros, right_pad_with_zeros};
 use crate::curves;
+use crate::der::Reader;
 use crate::id_data::get_tbs_max_len;
 use crate::merkle::compute_merkle_proof;
 use crate::registry::{
-    get_certificate_leaf_hash, masterlist_tree_root, revocation_tree_root, hex_to_biguint,
+    get_certificate_leaf_hash, masterlist_tree_root, revocation_exclusion_proof, hex_to_biguint,
     tags_array_to_bits_flag, PackagedCertificate, PublicKey, Revocation, CERT_TYPE_CSCA,
     CERTIFICATE_MERKLE_TREE_HEIGHT,
 };
@@ -77,6 +78,10 @@ pub fn get_dsc_circuit_inputs(
         .fingerprint
         .as_ref()
         .ok_or("certificate fingerprint required")?;
+    let serial = Reader::new(input.tbs_certificate).read()?.tbs_serial_number()?;
+    let certificate = Revocation { fingerprint: fingerprint.clone(), serial: hex_min(&serial) };
+    let revocation =
+        revocation_exclusion_proof(meta.revocations, &certificate).ok_or("The DSC is revoked")?;
 
     let base = json!({
         "certificate_registry_root": meta.root,
@@ -89,7 +94,8 @@ pub fn get_dsc_circuit_inputs(
         "country": csca.country,
         "csc_expiry": csca.validity.not_after,
         "csc_fingerprint": fingerprint,
-        "revocation_tree_root": revocation_tree_root(meta.revocations),
+        "revocation_tree_root": revocation.root,
+        "revocation_proof": revocation.proof,
         "masterlist_tree_root": masterlist_tree_root(meta.masterlists),
         "salt": hex_min(salt),
     });
