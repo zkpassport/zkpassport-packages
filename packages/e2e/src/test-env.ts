@@ -7,6 +7,7 @@ import { type QueryBuilder, type VerificationResult, ZKPassport } from "@zkpassp
 import {
   type CircuitManifest,
   getIdFromChain,
+  type PackagedCertificatesFile,
   type PassportViewModel,
   type ProofMode,
   type ProofResult,
@@ -41,6 +42,8 @@ export type TestEnv = {
   registry: RegistryClient
   /** URLs the fetch proxy blocked */
   blockedFetches: string[]
+  /** Make `certificates`' root the fork's latest certificate root */
+  registerCertificateRoot: (certificates: PackagedCertificatesFile) => Promise<void>
   /**
    * A dev-mode request in `mode`, fast by default, with `query`, answered by the headless app with
    * `passport`
@@ -93,6 +96,7 @@ export async function startTestEnv(): Promise<TestEnv> {
   return {
     registry,
     blockedFetches: fetchProxy.blocked,
+    registerCertificateRoot: (certificates) => fork.registerCertificateRoot(certificates, registry),
     runHeadlessApp: async ({ passport, query, mode = "fast", overrides }) => {
       const queryBuilder = await zkPassport.request({
         name: "ZKPassport e2e",
