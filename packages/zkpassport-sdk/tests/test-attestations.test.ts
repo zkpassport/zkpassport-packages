@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
+  GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
   TEST_ANDROID_ROOT_KEY_HASH,
   TEST_APP_ATTEST_ROOT_KEY_HASH,
-  TEST_PLAY_INTEGRITY_PUBKEY_HASH,
   type AttestedIdCommittedInputs,
   type FacematchCommittedInputs,
 } from "@zkpassport/utils"
@@ -26,7 +26,7 @@ const ANDROID_ATTESTED_ID: AttestedIdCommittedInputs = {
   rootKeyLeaf: TEST_ANDROID_ROOT_KEY_HASH,
   environment: "production",
   appIdHash: "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
-  integrityPubkeyHash: TEST_PLAY_INTEGRITY_PUBKEY_HASH,
+  integrityPubkeyHash: `0x${GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH.toString(16)}`,
   mode: "strict",
 }
 
@@ -35,9 +35,6 @@ describe("test attestation roots", () => {
     expect(getAttestationRoots(false)).toBe(GENUINE_ATTESTATION_ROOTS)
     expect(GENUINE_ATTESTATION_ROOTS.ios).not.toContain(TEST_APP_ATTEST_ROOT_KEY_HASH)
     expect(GENUINE_ATTESTATION_ROOTS.android).not.toContain(TEST_ANDROID_ROOT_KEY_HASH)
-    expect(GENUINE_ATTESTATION_ROOTS.playIntegrity).not.toContain(
-      BigInt(TEST_PLAY_INTEGRITY_PUBKEY_HASH),
-    )
   })
 
   test("add to the genuine roots in dev mode", () => {

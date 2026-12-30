@@ -29,7 +29,7 @@ export enum VerificationMethod {
   ATTESTED_CAPTURE_ANDROID = 201,
   /** An address the user typed on iOS, attested by App Attest */
   SELF_DECLARED_IOS = 300,
-  /** An address the user typed on Android, attested by Play Integrity */
+  /** An address the user typed on Android, attested by key attestation */
   SELF_DECLARED_ANDROID = 301,
 }
 

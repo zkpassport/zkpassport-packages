@@ -107,7 +107,6 @@ import {
   Query,
   TEST_ANDROID_ROOT_KEY_HASH,
   TEST_APP_ATTEST_ROOT_KEY_HASH,
-  TEST_PLAY_INTEGRITY_PUBKEY_HASH,
   IDCredential,
   IDCredentialConfig,
   getDiscloseMask,
@@ -127,21 +126,16 @@ import {
   ZKPASSPORT_IOS_APP_ID_HASH,
 } from "./constants"
 
-/**
- * The device attestation roots a verifier accepts per platform, and the Play Integrity keys an
- * Android attestation may be checked with
- */
+/** The device attestation roots a verifier accepts per platform */
 export type AttestationRoots = {
   ios: readonly string[]
   android: readonly string[]
-  playIntegrity: readonly bigint[]
 }
 
-/** Apple's and Google's roots, and Google's Play Integrity key */
+/** Apple's and Google's roots */
 export const GENUINE_ATTESTATION_ROOTS: AttestationRoots = {
   ios: [APPLE_APP_ATTEST_ROOT_KEY_HASH],
   android: [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH],
-  playIntegrity: [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH],
 }
 
 /**
@@ -153,21 +147,7 @@ export function getAttestationRoots(devMode: boolean): AttestationRoots {
   return {
     ios: [...GENUINE_ATTESTATION_ROOTS.ios, TEST_APP_ATTEST_ROOT_KEY_HASH],
     android: [...GENUINE_ATTESTATION_ROOTS.android, TEST_ANDROID_ROOT_KEY_HASH],
-    playIntegrity: [
-      ...GENUINE_ATTESTATION_ROOTS.playIntegrity,
-      BigInt(TEST_PLAY_INTEGRITY_PUBKEY_HASH),
-    ],
   }
-}
-
-/**
- * The Play Integrity key a face match or attested ID proof commits to, implied by its root: the
- * test key for the test Android root, else the default for its app
- */
-function getIntegrityAnchor(rootKeyLeaf: string): bigint | undefined {
-  return rootKeyLeaf === TEST_ANDROID_ROOT_KEY_HASH
-    ? BigInt(TEST_PLAY_INTEGRITY_PUBKEY_HASH)
-    : undefined
 }
 
 // Allowance for clock/timezone skew between the proving device and the verifier
@@ -2422,7 +2402,7 @@ export class PublicInputChecker {
           "The address attestation's root key is not its platform's",
         )
       }
-      const integrityAnchors = android ? attestationRoots.playIntegrity : [0n]
+      const integrityAnchors = android ? [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH] : [0n]
       if (!integrityAnchors.includes(anchors.androidPlayIntegrityAnchor)) {
         fail(
           "eq",
@@ -3419,7 +3399,7 @@ export class PublicInputChecker {
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-                getIntegrityAnchor(facematchCommittedInputs.rootKeyLeaf),
+                undefined,
                 BigInt(facematchCommittedInputs.revocationRoot ?? 0),
                 commitsRevocationRoot,
               )
@@ -3428,7 +3408,7 @@ export class PublicInputChecker {
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-                getIntegrityAnchor(facematchCommittedInputs.rootKeyLeaf),
+                undefined,
                 BigInt(facematchCommittedInputs.revocationRoot ?? 0),
                 commitsRevocationRoot,
               )
@@ -4364,7 +4344,7 @@ export class PublicInputChecker {
           facematchCommittedInputs.environment === "development" ? 0n : 1n,
           BigInt(facematchCommittedInputs.appIdHash),
           facematchCommittedInputs.mode === "regular" ? 1n : 2n,
-          getIntegrityAnchor(facematchCommittedInputs.rootKeyLeaf),
+          undefined,
           BigInt(facematchCommittedInputs.revocationRoot ?? 0),
           commitsRevocationRoot,
         )
@@ -4743,7 +4723,7 @@ export class PublicInputChecker {
       committed.environment === "development" ? 0n : 1n,
       BigInt(committed.appIdHash),
       committed.mode === "regular" ? 1n : 2n,
-      getIntegrityAnchor(committed.rootKeyLeaf),
+      undefined,
       BigInt(committed.revocationRoot ?? 0),
     )
     if (attestationParamCommitment !== expected) {
@@ -4789,7 +4769,7 @@ export class PublicInputChecker {
     if (committed.appIdHash !== appIdHash) {
       fail(appIdHash, committed.appIdHash, "Invalid attested ID app id hash")
     }
-    const integrityAnchors = android ? attestationRoots.playIntegrity : [0n]
+    const integrityAnchors = android ? [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH] : [0n]
     if (!integrityAnchors.includes(BigInt(committed.integrityPubkeyHash))) {
       fail(
         integrityAnchors.join(" or "),
