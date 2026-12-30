@@ -3,7 +3,7 @@
 //!
 //! A port of `parseAndroidAttestationInputs` and `getFaceMatchCircuit` in the mobile app
 //! (`src/services/facematch/circuit-input-generator.ts`, `src/lib/circuit-matcher.ts`) and of
-//! `getAttestationRevocationProofs` in `@zkpassport/utils`.
+//! `getAttestationRevocationProofs` in `@zkpassport/utils` 0.44.0.
 
 use crate::barrett::redc_limbs_from_bytes;
 use crate::bytes::{left_pad_with_zeros, right_pad_with_zeros};
@@ -144,10 +144,7 @@ impl<'a> Certificate<'a> {
 
     fn serial_number(&self) -> Result<BigUint, String> {
         let tbs = Reader::new(self.der).read().and_then(|certificate| child(&certificate, 0, "tbsCertificate"))?;
-        let fields = tbs.children()?;
-        let has_version = fields.first().is_some_and(|field| field.tag == 0xa0);
-        let serial = fields.get(usize::from(has_version)).ok_or("certificate: missing serial number")?;
-        Ok(serial.expect_tag(0x02, "serial number")?.as_biguint())
+        tbs.tbs_serial_number()
     }
 
     fn padded_tbs(&self, max_len: usize) -> Result<Vec<u8>, String> {

@@ -320,7 +320,6 @@ public class NFCPassportModel {
 
         Log.verbose( "Active Authentication")
         Log.verbose( "   challange - \(binToHexRep(challenge))")
-        Log.verbose( "   signature - \(binToHexRep(signature))")
 
         // 6AFA696A51C302C7EB44B5B13EFFCA9CBFB8A24522195A54F84FA71F367EB90123CCD7411B7037DA3155C28721E59E3F1F649500305B3CF6056F58214A13EB4A87323869C9A5926D534A857456333387975B603924A7ECADEA9B2C14F6D632C6523062E838C4D7726438128FE9258FFA4E00D45D3D1B5A23C2FA574882B573BC
 
@@ -562,7 +561,6 @@ public class NFCPassportModel {
         }
 
         Log.debug( "Parse SOD - Using Algo - \(sodHashAlgo)" )
-        Log.debug( "      - Hashes     - \(sodHashes)" )
 
         return (sodHashAlgo, sodHashes)
     }

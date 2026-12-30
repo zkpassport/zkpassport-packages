@@ -5,10 +5,11 @@
 //! the revocation/masterlist tree roots used by the DSC circuit inputs).
 
 use crate::bytes::pack_be_bytes_into_field_elems;
-use crate::merkle::MerkleTree;
+use crate::merkle::{normalise_hex, MerkleTree};
 use crate::poseidon2::poseidon2_hash;
 use num_bigint::BigUint;
 use serde::Deserialize;
+use serde_json::{json, Value};
 
 pub const CERT_TYPE_CSCA: u8 = 1;
 pub const CERT_TYPE_DSC: u8 = 2;
@@ -231,6 +232,51 @@ pub fn revocation_tree_root(revocations: &[Revocation]) -> String {
     let mut leaves: Vec<BigUint> = revocations.iter().map(get_revocation_leaf_hash).collect();
     leaves.sort();
     MerkleTree::new(REVOCATION_MERKLE_TREE_HEIGHT, BigUint::from(0u8), &leaves).root_hex_padded()
+}
+
+pub struct RevocationExclusionProof {
+    /// Root of the revocation tree, formatted 0x + 64-char hex.
+    pub root: String,
+    /// The two neighbouring places the certificate falls between, as the DSC circuit takes them.
+    pub proof: Value,
+}
+
+/// Proves that a certificate, given by its CSCA's fingerprint and its serial number, is not
+/// among the revoked ones. `None` when it is.
+pub fn revocation_exclusion_proof(
+    revocations: &[Revocation],
+    certificate: &Revocation,
+) -> Option<RevocationExclusionProof> {
+    let target = get_revocation_leaf_hash(certificate);
+    let mut leaves: Vec<BigUint> = revocations.iter().map(get_revocation_leaf_hash).collect();
+    leaves.sort();
+    if leaves.contains(&target) {
+        return None;
+    }
+
+    let right = leaves.partition_point(|leaf| *leaf < target);
+    // The place after the last leaf already counts as zero, so the root stays the same
+    leaves.push(BigUint::from(0u8));
+    let tree = MerkleTree::new(REVOCATION_MERKLE_TREE_HEIGHT, BigUint::from(0u8), &leaves);
+    let place = |index: usize| {
+        json!({
+            "leaf": normalise_hex(&leaves[index]),
+            "leaf_index": normalise_hex(&BigUint::from(index)),
+            "sibling_path": tree.siblings(index).iter().map(normalise_hex).collect::<Vec<_>>(),
+        })
+    };
+    // The circuit ignores the left place when the right one is the first of the tree
+    let unused_place = json!({
+        "leaf": "0x00",
+        "leaf_index": "0x00",
+        "sibling_path": vec!["0x00"; REVOCATION_MERKLE_TREE_HEIGHT],
+    });
+    let left = if right == 0 { unused_place } else { place(right - 1) };
+
+    Some(RevocationExclusionProof {
+        root: tree.root_hex_padded(),
+        proof: json!({ "left": left, "right": place(right) }),
+    })
 }
 
 /// Root of `buildMerkleTreeFromMasterlists`, formatted 0x + 64-char hex.

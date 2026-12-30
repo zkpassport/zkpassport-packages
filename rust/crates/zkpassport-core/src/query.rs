@@ -129,17 +129,7 @@ pub fn build_disclosures(
     }
 
     // Age
-    let age_q = AgeQuery {
-        gt: u32_at(query, "age", "gt"),
-        gte: u32_at(query, "age", "gte"),
-        lt: u32_at(query, "age", "lt"),
-        lte: u32_at(query, "age", "lte"),
-        eq: u32_at(query, "age", "eq"),
-        range: query.get("age").and_then(|a| a.get("range")).and_then(|r| r.as_array()).and_then(|r| {
-            Some((r.first()?.as_u64()? as u32, r.get(1)?.as_u64()? as u32))
-        }),
-        disclose_age: None,
-    };
+    let age_q = age_query(query);
     if query.get("age").map(|a| a.is_object() && !a.as_object().unwrap().is_empty()).unwrap_or(false) {
         let inputs = get_age_circuit_inputs(input, &age_q, salts, z, ss, sub, current_date, oprf_proof.clone())?;
         let committed = json!({
@@ -206,6 +196,55 @@ pub fn build_disclosures(
     Ok(out)
 }
 
+/// The check an expired ID fails. Every disclosure circuit makes it.
+pub const NOT_EXPIRED: &str = "not_expired";
+
+/// The first check of the query that the ID fails, by the name of its circuit. The rules are the circuits' own.
+/// Sanctions, the face match and a date that cannot be read are left to the proofs.
+pub fn failing_check(query: &Value, mrz: &str, current_date: u64) -> Option<&'static str> {
+    let id_values = disclosed_values(mrz.as_bytes(), mrz);
+    let date_on_id = |field: &str| {
+        parse_mrz_date(id_values[field].as_str()?, max_years_ahead_for(field), current_date).map(date_of_unix)
+    };
+    let (birthdate, expiry_date) = (date_on_id("birthdate"), date_on_id("expiry_date"));
+    let today = date_of_unix(current_date as i64);
+
+    if expiry_date.is_some_and(|expiry_date| today >= expiry_date) {
+        return Some(NOT_EXPIRED);
+    }
+    if let Some((birth_year, month, day)) = birthdate {
+        let birthday_at = |age: u32| (birth_year + age as i64, month, day);
+        let (min_age, max_age) = age_query(query).bounds();
+        if (min_age != 0 && today < birthday_at(min_age)) || (max_age != 0 && today >= birthday_at(max_age + 1)) {
+            return Some("compare_age");
+        }
+    }
+    for (field, date, circuit) in
+        [("birthdate", birthdate, "compare_birthdate"), ("expiry_date", expiry_date, "compare_expiry")]
+    {
+        let (Some(date), Some(bounds)) = (date, resolve_date_bounds(query, field)) else { continue };
+        let is_too_early = bounds.min.is_some_and(|min| date < date_of_unix(min));
+        let is_too_late = bounds.max.is_some_and(|max| date > date_of_unix(max));
+        if is_too_early || is_too_late {
+            return Some(circuit);
+        }
+    }
+    for (field, inclusion_circuit, exclusion_circuit) in [
+        ("nationality", "inclusion_check_nationality", "exclusion_check_nationality"),
+        ("issuing_country", "inclusion_check_issuing_country", "exclusion_check_issuing_country"),
+    ] {
+        let is_listed = |countries: &[String]| countries.iter().any(|country| id_values[field] == *country);
+        let included = str_list(query, field, "in");
+        if !included.is_empty() && !is_listed(&included) {
+            return Some(inclusion_circuit);
+        }
+        if is_listed(&str_list(query, field, "out")) {
+            return Some(exclusion_circuit);
+        }
+    }
+    None
+}
+
 /// Build the QueryResult the verifier expects in the `done` message, from the
 /// query + the disclosed values (computed by `disclosed_values`). Each operator
 /// becomes `{field: {op: {expected, result:true}}}`; `disclose` (and `eq` on a
@@ -237,7 +276,7 @@ pub fn build_query_result(query: &Value, disclosed: &Value, current_date: u64) -
                 let mut v = disclosed.get(field).cloned().unwrap_or(Value::Null);
                 // The SDK reads a disclosed date as a date, so send it as one, not as the MRZ's YYMMDD
                 if field == "birthdate" || field == "expiry_date" {
-                    v = v.as_str().and_then(|s| mrz_date_iso(s, current_date)).map_or(Value::Null, Value::from);
+                    v = v.as_str().and_then(|s| mrz_date_iso(s, max_years_ahead_for(field), current_date)).map_or(Value::Null, Value::from);
                 }
                 field_result.insert("disclose".into(), json!({ "result": v }));
             } else {
@@ -264,6 +303,20 @@ fn sanctions_result(config: &serde_json::Map<String, Value>) -> Value {
 /// after the face match proof was made, so the check passed.
 fn facematch_result(config: &serde_json::Map<String, Value>) -> Value {
     json!({ "mode": config.get("mode"), "passed": true })
+}
+
+fn age_query(query: &Value) -> AgeQuery {
+    AgeQuery {
+        gt: u32_at(query, "age", "gt"),
+        gte: u32_at(query, "age", "gte"),
+        lt: u32_at(query, "age", "lt"),
+        lte: u32_at(query, "age", "lte"),
+        eq: u32_at(query, "age", "eq"),
+        range: query.get("age").and_then(|a| a.get("range")).and_then(|r| r.as_array()).and_then(|r| {
+            Some((r.first()?.as_u64()? as u32, r.get(1)?.as_u64()? as u32))
+        }),
+        disclose_age: None,
+    }
 }
 
 /// Resolve a date field's min/max bounds (gt/gte/lt/lte/range/eq), applying
@@ -322,20 +375,33 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (if month <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, month, day)
 }
 
+/// Year, month and day of a unix timestamp.
+fn date_of_unix(secs: i64) -> (i64, i64, i64) {
+    civil_from_days(secs.div_euclid(86400))
+}
+
 /// Year of a unix timestamp (for parseDate's current-year century rule).
 fn year_of_unix(secs: i64) -> i64 {
-    civil_from_days(secs.div_euclid(86400)).0
+    date_of_unix(secs).0
+}
+
+/// Same limit as the circuits: an ID's expiry year is at most this many years after the current year.
+const MAX_DOCUMENT_VALIDITY_YEARS: i64 = 30;
+
+/// How many years after the current year a disclosed date may fall: never for a birth date.
+fn max_years_ahead_for(field: &str) -> i64 {
+    if field == "expiry_date" { MAX_DOCUMENT_VALIDITY_YEARS } else { 0 }
 }
 
 /// `parseDate(YYMMDD).toISOString()`: the disclosed date as the SDK reads it.
-fn mrz_date_iso(yymmdd: &str, current_date: u64) -> Option<String> {
-    let (year, month, day) = civil_from_days(parse_mrz_date(yymmdd, current_date)? / 86400);
+fn mrz_date_iso(yymmdd: &str, max_years_ahead: i64, current_date: u64) -> Option<String> {
+    let (year, month, day) = civil_from_days(parse_mrz_date(yymmdd, max_years_ahead, current_date)? / 86400);
     Some(format!("{year:04}-{month:02}-{day:02}T00:00:00.000Z"))
 }
 
 /// `parseDate(YYMMDD)` + `getUnixTimestamp`: 2-digit year → current century unless that
-/// lands >10 years in the future (then previous century); UTC midnight → unix secs.
-fn parse_mrz_date(yymmdd: &str, current_date: u64) -> Option<i64> {
+/// lands more than `max_years_ahead` years in the future (then previous century); UTC midnight → unix secs.
+fn parse_mrz_date(yymmdd: &str, max_years_ahead: i64, current_date: u64) -> Option<i64> {
     let s: &str = yymmdd.trim_end_matches('\0');
     if s.len() < 6 {
         return None;
@@ -346,7 +412,7 @@ fn parse_mrz_date(yymmdd: &str, current_date: u64) -> Option<i64> {
     let current_year = year_of_unix(current_date as i64);
     let current_century = (current_year / 100) * 100;
     let full_year = year
-        + if year + current_century > current_year + 10 { current_century - 100 } else { current_century };
+        + if year + current_century > current_year + max_years_ahead { current_century - 100 } else { current_century };
     Some(days_from_civil(full_year, month, day) * 86400)
 }
 
@@ -357,9 +423,83 @@ mod date_disclose_tests {
     fn parse_mrz_date_dob() {
         // 1990-01-01 UTC = 631152000; "900101" with a 2026-ish now → 1990 (century rule).
         let now = 1_760_000_000; // ~Oct 2025
-        assert_eq!(parse_mrz_date("900101", now), Some(631_152_000));
+        assert_eq!(parse_mrz_date("900101", 0, now), Some(631_152_000));
         // "000229" (2000-02-29, a leap day) = 951_782_400.
-        assert_eq!(parse_mrz_date("000229", now), Some(951_782_400));
+        assert_eq!(parse_mrz_date("000229", 0, now), Some(951_782_400));
+    }
+}
+
+#[cfg(test)]
+mod failing_check_tests {
+    use super::*;
+
+    fn noon_of(year: i64, month: i64, day: i64) -> u64 {
+        (days_from_civil(year, month, day) * 86400 + 43200) as u64
+    }
+
+    fn german_passport(birthdate: &str, expiry_date: &str) -> String {
+        format!("P<D<<{:<<39}C01X00T478D<<{birthdate}0F{expiry_date}0<<<<<<<<<<<<<<00", "MUSTERMANN<<ERIKA")
+    }
+
+    #[test]
+    fn an_age_counts_from_the_birthday() {
+        let adult = json!({ "age": { "gte": 18 } });
+        let minor = json!({ "age": { "lte": 17 } });
+        let born_31_december = german_passport("081231", "350101");
+        let born_29_february = german_passport("080229", "350101");
+
+        assert_eq!(failing_check(&adult, &born_31_december, noon_of(2026, 12, 30)), Some("compare_age"));
+        assert_eq!(failing_check(&adult, &born_31_december, noon_of(2026, 12, 31)), None);
+        assert_eq!(failing_check(&minor, &born_31_december, noon_of(2026, 12, 30)), None);
+        assert_eq!(failing_check(&minor, &born_31_december, noon_of(2026, 12, 31)), Some("compare_age"));
+        assert_eq!(failing_check(&adult, &born_29_february, noon_of(2026, 2, 28)), Some("compare_age"));
+        assert_eq!(failing_check(&adult, &born_29_february, noon_of(2026, 3, 1)), None);
+    }
+
+    #[test]
+    fn an_id_is_expired_from_its_expiry_date_on() {
+        let passport = german_passport("640812", "270101");
+
+        assert_eq!(failing_check(&json!({}), &passport, noon_of(2026, 12, 31)), None);
+        assert_eq!(failing_check(&json!({}), &passport, noon_of(2027, 1, 1)), Some(NOT_EXPIRED));
+    }
+
+    #[test]
+    fn date_bounds_include_their_own_day() {
+        let failing_check_of =
+            |query: Value| failing_check(&query, &german_passport("640812", "350101"), noon_of(2026, 12, 30));
+
+        assert_eq!(failing_check_of(json!({ "birthdate": { "lte": "1964-08-12T00:00:00.000Z" } })), None);
+        assert_eq!(
+            failing_check_of(json!({ "birthdate": { "lte": "1964-08-11T00:00:00.000Z" } })),
+            Some("compare_birthdate")
+        );
+        assert_eq!(failing_check_of(json!({ "expiry_date": { "gte": "2035-01-01T00:00:00.000Z" } })), None);
+        assert_eq!(
+            failing_check_of(json!({ "expiry_date": { "gte": "2035-01-02T00:00:00.000Z" } })),
+            Some("compare_expiry")
+        );
+    }
+
+    #[test]
+    fn a_country_must_be_on_the_accepted_list_and_not_on_the_blocked_one() {
+        let failing_check_of =
+            |query: Value| failing_check(&query, &german_passport("640812", "350101"), noon_of(2026, 12, 30));
+
+        assert_eq!(failing_check_of(json!({ "nationality": { "in": ["FRA", "DEU"], "out": ["PRK"] } })), None);
+        assert_eq!(failing_check_of(json!({ "nationality": { "in": ["FRA"] } })), Some("inclusion_check_nationality"));
+        assert_eq!(failing_check_of(json!({ "nationality": { "out": ["DEU"] } })), Some("exclusion_check_nationality"));
+        assert_eq!(
+            failing_check_of(json!({ "issuing_country": { "out": ["DEU"] } })),
+            Some("exclusion_check_issuing_country")
+        );
+    }
+
+    #[test]
+    fn a_birth_date_that_cannot_be_read_is_left_to_the_proof() {
+        let passport = german_passport("64<<<<", "350101");
+
+        assert_eq!(failing_check(&json!({ "age": { "gte": 18 } }), &passport, noon_of(2026, 12, 30)), None);
     }
 }
 
@@ -412,6 +552,18 @@ mod query_result_tests {
         assert_eq!(result["expiry_date"]["disclose"]["result"], "2035-01-01T00:00:00.000Z");
     }
 
+    #[test]
+    fn a_birth_date_is_never_in_the_future_and_an_expiry_date_can_be_years_ahead() {
+        let query = json!({ "birthdate": { "disclose": true }, "expiry_date": { "disclose": true } });
+        let disclosed = json!({ "birthdate": "300101", "expiry_date": "410101" });
+        let now = 1_760_000_000; // ~Oct 2025
+
+        let result = build_query_result(&query, &disclosed, now);
+
+        assert_eq!(result["birthdate"]["disclose"]["result"], "1930-01-01T00:00:00.000Z");
+        assert_eq!(result["expiry_date"]["disclose"]["result"], "2041-01-01T00:00:00.000Z");
+    }
+
     /// Disclose `fields` from `mrz` and return the values the SDK's checker compares, with
     /// the dates in the SDK's ISO form.
     fn disclose(mrz: &str, fields: DiscloseFields) -> Value {
@@ -421,7 +573,7 @@ mod query_result_tests {
         let mask = disclose_mask(mrz, &fields);
         let mut v = disclosed_values(&disclosed_bytes(&dg1, &mask), mrz);
         for date in ["birthdate", "expiry_date"] {
-            let iso = mrz_date_iso(v[date].as_str().unwrap(), 1_760_000_000);
+            let iso = mrz_date_iso(v[date].as_str().unwrap(), max_years_ahead_for(date), 1_760_000_000);
             v[date] = iso.map_or(Value::Null, Value::from);
         }
         v

@@ -40,12 +40,9 @@ public class BACHandler {
         Log.debug( "BACHandler - Getting initial challenge" )
         let response = try await tagReader.getChallenge()
     
-        Log.verbose( "DATA - \(response.data)" )
-        
         Log.debug( "BACHandler - Doing mutual authentication" )
         let cmd_data = self.authentication(rnd_icc: [UInt8](response.data))
         let maResponse = try await tagReader.doMutualAuthentication(cmdData: Data(cmd_data))
-        Log.debug( "DATA - \(maResponse.data)" )
         guard maResponse.data.count > 0 else {
             throw PassportReaderError.InvalidMRZKey
         }
@@ -81,14 +78,10 @@ public class BACHandler {
     func generateInitialKseed(kmrz : String ) -> [UInt8] {
         
         Log.verbose("Calculate the SHA-1 hash of MRZ_information")
-        Log.verbose("\tMRZ KEY - \(kmrz)")
         let hash = calcSHA1Hash( [UInt8](kmrz.data(using:.utf8)!) )
-        
-        Log.verbose("\tsha1(MRZ_information): \(binToHexRep(hash))")
         
         let subHash = Array(hash[0..<16])
         Log.verbose("Take the most significant 16 bytes to form the Kseed")
-        Log.verbose("\tKseed: \(binToHexRep(subHash))" )
         
         return Array(subHash)
     }
@@ -109,7 +102,6 @@ public class BACHandler {
         self.rnd_icc = rnd_icc
         
         Log.verbose("Request an 8 byte random number from the MRTD's chip")
-        Log.verbose("\tRND.ICC: " + binToHexRep(self.rnd_icc))
         
         self.rnd_icc = rnd_icc
 
@@ -117,29 +109,23 @@ public class BACHandler {
         let kifd = generateRandomUInt8Array(16)
         
         Log.verbose("Generate an 8 byte random and a 16 byte random")
-        Log.verbose("\tRND.IFD: \(binToHexRep(rnd_ifd))" )
-        Log.verbose("\tRND.Kifd: \(binToHexRep(kifd))")
         
         let s = rnd_ifd + rnd_icc + kifd
         
         Log.verbose("Concatenate RND.IFD, RND.ICC and Kifd")
-        Log.verbose("\tS: \(binToHexRep(s))")
         
         let iv : [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0]
         let eifd = tripleDESEncrypt(key: ksenc,message: s, iv: iv)
         
         Log.verbose("Encrypt S with TDES key Kenc as calculated in Appendix 5.2")
-        Log.verbose("\tEifd: \(binToHexRep(eifd))")
         
         let mifd = mac(algoName: .DES, key: ksmac, msg: pad(eifd, blockSize:8))
 
         Log.verbose("Compute MAC over eifd with TDES key Kmac as calculated in-Appendix 5.2")
-        Log.verbose("\tMifd: \(binToHexRep(mifd))")
         // Construct APDU
         
         let cmd_data = eifd + mifd
         Log.verbose("Construct command data for MUTUAL AUTHENTICATE")
-        Log.verbose("\tcmd_data: \(binToHexRep(cmd_data))")
         
         self.rnd_ifd = rnd_ifd
         self.kifd = kifd
@@ -154,14 +140,13 @@ public class BACHandler {
     /// @type data: a binary string
     /// @return: A set of two 16 bytes keys (KSenc, KSmac) and the SSC
     public func sessionKeys(data : [UInt8] ) throws -> ([UInt8], [UInt8], [UInt8]) {
-        Log.verbose("Decrypt and verify received data and compare received RND.IFD with generated RND.IFD \(binToHexRep(self.ksmac))" )
+        Log.verbose("Decrypt and verify received data and compare received RND.IFD with generated RND.IFD" )
         
         let response = tripleDESDecrypt(key: self.ksenc, message: [UInt8](data[0..<32]), iv: [0,0,0,0,0,0,0,0] )
 
         let response_kicc = [UInt8](response[16..<32])
         let Kseed = xor(self.kifd, response_kicc)
         Log.verbose("Calculate XOR of Kifd and Kicc")
-        Log.verbose("\tKseed: \(binToHexRep(Kseed))" )
         
         let smskg = SecureMessagingSessionKeyGenerator()
         let KSenc = try smskg.deriveKey(keySeed: Kseed, mode: .ENC_MODE)
@@ -171,8 +156,6 @@ public class BACHandler {
 //        let KSmac = self.keyDerivation(kseed: Kseed,c: KMAC)
         
         Log.verbose("Calculate Session Keys (KSenc and KSmac) using Appendix 5.1")
-        Log.verbose("\tKSenc: \(binToHexRep(KSenc))" )
-        Log.verbose("\tKSmac: \(binToHexRep(KSmac))" )
         
         
         let ssc = [UInt8](self.rnd_icc.suffix(4) + self.rnd_ifd.suffix(4))

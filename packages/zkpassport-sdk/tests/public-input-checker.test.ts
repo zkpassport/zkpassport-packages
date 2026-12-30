@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import { PublicInputChecker, getAppIdHash } from "../src/public-input-checker"
 import type {
   Query,
@@ -20,6 +20,8 @@ import {
   hashOprfPublicKey,
   NullifierType,
   EMPTY_ATTESTATION_REVOCATION_ROOT,
+  DEFAULT_OPRF_PUB_KEY,
+  DisclosedData,
 } from "@zkpassport/utils"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
@@ -337,6 +339,37 @@ describe("PublicInputChecker - originalQuery validation", () => {
         )
         expect(queryResultErrors.firstname?.disclose).toBeUndefined()
         expect(queryResultErrors.lastname?.disclose).toBeUndefined()
+      })
+    })
+
+    describe("dates sourced from MRZ", () => {
+      // ID card of someone born in 1930, valid until 2041; reveal both dates.
+      const idCardMRZ =
+        "I<ZKRZID222222<<<<<<<<<<<<<<<<3001019F4101019ZKR<<<<<<<<<<<6DOE<<JANE<<<<<<<<<<<<<<<<<<<<<"
+      const dateMask = new Array(90).fill(0)
+      dateMask.fill(1, 30, 36)
+      dateMask.fill(1, 38, 44)
+      const proof = makeDiscloseProof(getDisclosedBytesFromMrzAndMask(idCardMRZ, dateMask))
+      const originalQuery: Query = {
+        birthdate: { disclose: true },
+        expiry_date: { disclose: true },
+      }
+
+      beforeEach(() => setSystemTime(new Date("2026-12-22T00:00:00Z")))
+      afterEach(() => setSystemTime())
+
+      test("passes when the birth date is in 1930 and the expiry date in 2041", () => {
+        const queryResult: QueryResult = {
+          birthdate: { disclose: { result: new Date("1930-01-01T00:00:00.000Z") } },
+          expiry_date: { disclose: { result: new Date("2041-01-01T00:00:00.000Z") } },
+        }
+        const { queryResultErrors } = PublicInputChecker.checkDiscloseBytesPublicInputs(
+          proof,
+          originalQuery,
+          queryResult,
+        )
+        expect(queryResultErrors.birthdate?.disclose).toBeUndefined()
+        expect(queryResultErrors.expiry_date?.disclose).toBeUndefined()
       })
     })
   })
@@ -723,6 +756,15 @@ describe("PublicInputChecker - originalQuery validation", () => {
         ["FRA", "ITA"],
       )
       expect(hasOriginalQueryError(queryResultErrors.nationality, "in")).toBe(true)
+    })
+
+    test("fails when the proof's country list is larger than the requested one", () => {
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        { nationality: { in: ["FRA"] } },
+        { nationality: { in: { expected: ["FRA"], result: true } } },
+        ["FRA", "ZKR"],
+      )
+      expect(isCorrect).toBe(false)
     })
   })
 
@@ -1417,6 +1459,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
   describe("checkNationalityExclusionPublicInputs", () => {
     const originalQuery: Query = { nationality: { out: ["GBR", "USA"] } }
 
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        nationality: { out: { expected: ["USA", "USA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkNationalityExclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["USA"],
+      )
+      expect(isCorrect).toBe(false)
+    })
+
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
         nationality: { out: { expected: ["GBR", "USA"], result: true } },
@@ -1475,6 +1529,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
   describe("checkNationalityInclusionPublicInputs", () => {
     const originalQuery: Query = { nationality: { in: ["DEU", "FRA"] } }
 
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        nationality: { in: { expected: ["FRA", "FRA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["FRA", "RUS"],
+      )
+      expect(isCorrect).toBe(false)
+    })
+
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
         nationality: { in: { expected: ["DEU", "FRA"], result: true } },
@@ -1516,6 +1582,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkIssuingCountryExclusionPublicInputs", () => {
     const originalQuery: Query = { issuing_country: { out: ["GBR", "USA"] } }
+
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        issuing_country: { out: { expected: ["USA", "USA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkIssuingCountryExclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["USA"],
+      )
+      expect(isCorrect).toBe(false)
+    })
 
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
@@ -1559,6 +1637,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkIssuingCountryInclusionPublicInputs", () => {
     const originalQuery: Query = { issuing_country: { in: ["DEU", "FRA"] } }
+
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        issuing_country: { in: { expected: ["FRA", "FRA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkIssuingCountryInclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["FRA", "RUS"],
+      )
+      expect(isCorrect).toBe(false)
+    })
 
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
@@ -2220,6 +2310,27 @@ describe("PublicInputChecker - checkPublicInputs", () => {
         86400 * 365,
       )
       expect(isCorrect).toBe(false)
+    })
+
+    test("fails when the result for a requested condition is false or missing", async () => {
+      const chain = [
+        makeDSCProof(1n, commitment1),
+        makeIDDataProof(commitment1, commitment2),
+        makeIntegrityProof(commitment2, commitment3),
+      ]
+      for (const [proof, age] of [
+        [await makeAgeDisclosureProof(commitment3), { gte: { expected: 60, result: false } }],
+        [await makeAgeDisclosureProof(commitment3, { minAge: 0 }), {}],
+      ] as const) {
+        const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+          domain,
+          [...chain, proof],
+          { age: { gte: 60 } },
+          { age } as QueryResult,
+          86400 * 365,
+        )
+        expect(isCorrect).toBe(false)
+      }
     })
   })
 
@@ -2978,7 +3089,7 @@ describe("PublicInputChecker - checkPublicInputs", () => {
     const domain = "example.com"
     const domainScopeHash = getServiceScopeHash(domain)
     const todayTs = BigInt(getTodayTimestamp())
-    const legitOprfKey = { x: 1n, y: 2n }
+    const legitOprfKey = DEFAULT_OPRF_PUB_KEY
     const attackerOprfKey = { x: 3n, y: 4n }
     const legitNullifier = 111n
     const attackerNullifier = 222n
@@ -3083,6 +3194,17 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       expect(isCorrect).toBe(true)
       expect(uniqueIdentifier).toBe(legitNullifier.toString(10))
       expect(uniqueIdentifierType).toBe(NullifierType.SALTED)
+    })
+
+    test("fails when the first OPRF node serves another key", async () => {
+      fetchSpy.mockImplementation((async () =>
+        Response.json({
+          key: [attackerOprfKey.x.toString(), attackerOprfKey.y.toString()],
+          epoch: 0,
+        })) as unknown as typeof fetch)
+      const { isCorrect } = await check([await makeAgeProof(attacker)])
+
+      expect(isCorrect).toBe(false)
     })
 
     test("fails when a second proof of the same type uses another OPRF key", async () => {
@@ -3748,7 +3870,7 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
 
     test("the reported query passes end to end", () => {
       const { isCorrect } = PublicInputChecker.checkDiscloseBytesPublicInputs(
-        makeDiscloseProofFromMrz(germanPassportMRZ, [5, 44], [54, 57], [57, 63]),
+        makeDiscloseProofFromMrz(germanPassportMRZ, [0, 2], [5, 44], [54, 57], [57, 63]),
         {
           firstname: { disclose: true },
           lastname: { disclose: true },
@@ -3764,6 +3886,52 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
       )
       expect(isCorrect).toBe(true)
     })
+  })
+
+  const checkForged = (
+    mask: number[],
+    disclosedBytes: number[],
+    field: "birthdate" | "firstname" | "nationality",
+    layout: "passport" | "id_card",
+  ) => {
+    const parsed = DisclosedData.fromDisclosedBytes(disclosedBytes, layout)
+    const value = {
+      birthdate: parsed.dateOfBirth,
+      firstname: parsed.firstName,
+      nationality: parsed.nationality,
+    }[field]
+    return PublicInputChecker.checkDiscloseBytesPublicInputs(
+      {
+        name: "disclose_bytes",
+        proof: "",
+        total: 1,
+        committedInputs: {
+          disclose_bytes: { discloseMask: mask, disclosedBytes } as DiscloseCommittedInputs,
+        },
+      },
+      { [field]: { disclose: true } },
+      { [field]: { disclose: { result: value } } } as QueryResult,
+    ).isCorrect
+  }
+
+  test("rejects a birthdate with a hidden digit", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 58, 63)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "birthdate", "passport")).toBe(false)
+  })
+
+  test("rejects a name with a hidden letter", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 5, 44)
+    mask[20] = 0
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "firstname", "passport")).toBe(false)
+  })
+
+  test("rejects a disclosed value that is not a byte", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 45, 48).fill(1, 54, 57)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    bytes[0] += 256
+    expect(checkForged(mask, bytes, "nationality", "id_card")).toBe(false)
   })
 
   describe("id cards (TD1)", () => {

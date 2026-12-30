@@ -8,8 +8,6 @@ private let scanTimeout: TimeInterval = 90
 private let livenessTimeout: TimeInterval = 25
 // How long after the tilt checks' own timeout the scan is stopped for them
 private let tiltGrace: TimeInterval = 10
-// Tilt checks that end with more than this much of their time left were cut short
-private let tiltCutShortMargin: TimeInterval = 3
 // A tilted ID turns by about 20 degrees at most in the picture and keeps about 80% of its width
 private let maxTurnDegrees = 25.0
 private let minWidthShare = 0.7
@@ -59,8 +57,6 @@ final class ScanSession {
     private var tiltChecksRunning = false
     // When this side's tilt checks started
     private var tiltStart: ContinuousClock.Instant?
-    // Page numbers can't tell whose check ran out of time: Regula renumbers the sides once it knows the front
-    private var timedOutChecksOnFirstSide = 0
     // Where this side was when its tilt checks started
     private var tiltStartPosition: DocumentPosition?
     private var awaySince: ContinuousClock.Instant?
@@ -106,8 +102,7 @@ final class ScanSession {
 
     private func handle(_ action: DocReaderAction, _ results: DocumentReaderResults?, _ error: Error?) {
         guard continuation != nil else { return }
-        let sideRead = action == .morePagesAvailable || action == .complete
-        if (action == .process || sideRead) && tiltCutShort(results) || action == .process && movedAway(results) {
+        if action == .process, movedAway(results) {
             stop(refusedWith: .leftFrame)
             return
         }
@@ -145,7 +140,6 @@ final class ScanSession {
             tiltStartPosition = nil
             unseenSince = nil
             positionsOfFirstSide = results?.documentPosition?.count ?? 0
-            timedOutChecksOnFirstSide = timedOutChecks(results)
             idFoundOnThisSide = false
             askForSide(backRead ? "Now show the front of your ID card" : "Now show the back of your ID card")
             // Regula's own text for this is blocked while a fixed text shows
@@ -185,20 +179,9 @@ final class ScanSession {
         }
     }
 
-    // Once the ID leaves the frame, Regula ends this side's tilt checks for good, with time left, and goes on without
-    // them or waits for ever
-    private func tiltCutShort(_ results: DocumentReaderResults?) -> Bool {
-        guard let tiltStart, tiltStart.duration(to: .now) < .seconds(livenessTimeout - tiltCutShortMargin) else { return false }
-        return timedOutChecks(results) > timedOutChecksOnFirstSide
-    }
-
-    private func timedOutChecks(_ results: DocumentReaderResults?) -> Int {
-        (results?.authenticityResults?.checks ?? []).flatMap { $0.elements ?? [] }
-            .filter { $0.elementDiagnose == .finishedByTimeout }.count
-    }
-
     // Regula never says that the ID is gone: it waits for it, or goes on with anything else it takes for one, at
-    // another place. A short misread does not count.
+    // another place. A short misread does not count. A tilt check that ran out of time is no sign of it: that also
+    // happens with the ID in view.
     private func movedAway(_ results: DocumentReaderResults?) -> Bool {
         guard tiltStart != nil else { return false }
         // The side shown comes first
@@ -217,8 +200,10 @@ final class ScanSession {
         return awaySince.map { $0.duration(to: .now) >= maxAway } ?? false
     }
 
-    // Regula's frames carry the range the card was tilted through only while its tilt checks run
+    // Regula's frames carry the range the card was tilted through only while its tilt checks run. A frame without
+    // the ID's position has none either: Regula lost the ID for a moment, and the checks go on.
     private func tiltNeeded(_ results: DocumentReaderResults?) -> Bool {
+        guard (results?.documentPosition?.count ?? 0) > positionsOfFirstSide else { return true }
         guard let raw = results?.rawResult,
               let min = jsonInt("docAngleMin", in: raw), let max = jsonInt("docAngleMax", in: raw) else { return false }
         return min > -fullTiltDegrees || max < fullTiltDegrees

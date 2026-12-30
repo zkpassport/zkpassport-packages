@@ -392,9 +392,8 @@ export async function buildMerkleTreeFromRevocations(
  * knowledge of the total committed leaf count:
  *
  *  - `lowerProof === null`: `targetLeaf` sorts before every committed leaf.
- *    The verifier requires `upperProof.leafIndex === 0`, `upperProof.leaf !== 0`
- *    (otherwise the tree is empty and the bound is degenerate), and
- *    `targetLeaf < upperProof.leaf`.
+ *    The verifier requires `upperProof.leafIndex === 0` and `targetLeaf < upperProof.leaf`,
+ *    or `upperProof.leaf === 0`, which means the tree is empty.
  *
  *  - `upperProof.leaf === 0n`: `targetLeaf` sorts after every committed leaf.
  *    The verifier requires `upperProof.leafIndex === lowerProof.leafIndex + 1`
@@ -428,10 +427,7 @@ export type OrderedMerkleExclusionProof = {
  * there is no strict bracket `lower < target < upper` around a value that equals one
  * of the leaves.
  *
- * Internally the IMT is initialised with one trailing sentinel zero leaf so that
- * `createProof` works at index `N` for the after-the-end case. Appending an explicit
- * zero at the first padding slot does not change any internal hash and therefore does
- * not change the canonical `root` (which is identical to `buildMerkleTreeFromRevocations`).
+ * The canonical `root` is identical to `buildMerkleTreeFromRevocations`.
  */
 export async function buildRevocationExclusionProof(
   sortedLeaves: bigint[],
@@ -449,38 +445,30 @@ export async function buildRevocationExclusionProof(
     sortedLeaves.length < 2 ** REVOCATION_MERKLE_TREE_HEIGHT,
     `tree is full; cannot append zero sentinel for after-the-end exclusion proofs`,
   )
+
+  const tree = new AsyncIMT(poseidon2, REVOCATION_MERKLE_TREE_HEIGHT, 2)
+  await tree.initialize(MERKLE_TREE_ZERO_VALUE, [...sortedLeaves])
+  return createExclusionProof(tree, targetLeaf)
+}
+
+async function createExclusionProof(
+  tree: AsyncIMT,
+  targetLeaf: bigint,
+): Promise<OrderedMerkleExclusionProof | null> {
+  const leaves = tree.leaves as bigint[]
   // Membership ⇒ no exclusion proof can exist in an ordered tree.
-  if (sortedLeaves.includes(targetLeaf)) return null
+  if (leaves.includes(targetLeaf)) return null
 
-  const imt = new AsyncIMT(poseidon2, REVOCATION_MERKLE_TREE_HEIGHT, 2)
-  await imt.initialize(MERKLE_TREE_ZERO_VALUE, [...sortedLeaves, MERKLE_TREE_ZERO_VALUE])
-  const root = `0x${(imt.root as bigint).toString(16).padStart(64, "0")}`
-  const upperIdx = sortedLeaves.findIndex((l) => l > targetLeaf)
-
-  if (upperIdx === -1) {
-    // After the last committed leaf: lower at N-1, upper at N (zero sentinel).
-    return {
-      root,
-      targetLeaf,
-      lowerProof: imt.createProof(sortedLeaves.length - 1),
-      upperProof: imt.createProof(sortedLeaves.length),
-    }
-  }
-  if (upperIdx === 0) {
-    // Before the first committed leaf: only upper, anchored at index 0.
-    return {
-      root,
-      targetLeaf,
-      lowerProof: null,
-      upperProof: imt.createProof(0),
-    }
-  }
-  // Interior bracket.
+  // `createProof` only covers inserted leaves. The first padding slot already counts as zero,
+  // so inserting a zero there makes it provable without changing the root.
+  await tree.insert(MERKLE_TREE_ZERO_VALUE)
+  const nextIdx = leaves.findIndex((leaf) => leaf > targetLeaf)
+  const upperIdx = nextIdx === -1 ? leaves.length : nextIdx
   return {
-    root,
+    root: `0x${(tree.root as bigint).toString(16).padStart(64, "0")}`,
     targetLeaf,
-    lowerProof: imt.createProof(upperIdx - 1),
-    upperProof: imt.createProof(upperIdx),
+    lowerProof: upperIdx === 0 ? null : tree.createProof(upperIdx - 1),
+    upperProof: tree.createProof(upperIdx),
   }
 }
 
@@ -488,13 +476,15 @@ export async function buildRevocationExclusionProof(
  * Verify an {@link OrderedMerkleExclusionProof} against the canonical revocation tree.
  *
  * Returns `true` iff every required structural and ordering constraint holds:
- *  - `upperProof` is present, verifies (Poseidon2), and its root matches `proof.root`.
+ *  - `targetLeaf` and every leaf and sibling are bigints in the BN254 scalar field.
+ *  - `upperProof` is present, verifies (Poseidon2), its path leads to its `leafIndex`,
+ *      and its root matches `proof.root`.
  *  - When `lowerProof === null` (left boundary):
  *      `upperProof.leafIndex === 0`,
- *      `upperProof.leaf !== 0n` (tree must have at least one committed leaf),
- *      `upperProof.leaf > targetLeaf`.
+ *      AND either `upperProof.leaf > targetLeaf` or
+ *      `upperProof.leaf === 0n` (empty tree).
  *  - When `lowerProof !== null`:
- *      `lowerProof` verifies, root matches,
+ *      `lowerProof` verifies, its path leads to its `leafIndex`, root matches,
  *      `lowerProof.leaf !== 0n` (must be a real committed leaf, not zero padding),
  *      `lowerProof.leaf < targetLeaf`,
  *      `upperProof.leafIndex - lowerProof.leafIndex === 1`,
@@ -508,24 +498,31 @@ export async function verifyRevocationExclusionProof(
 ): Promise<boolean> {
   const { root, targetLeaf, lowerProof, upperProof } = proof
 
+  // Poseidon2 reduces its inputs, so a value outside the field would hash like a committed
+  // leaf but compare differently.
+  const placeValues = [upperProof, lowerProof].flatMap((p) => (p ? [p.leaf, ...p.siblings] : []))
+  if (![targetLeaf, ...placeValues.flat()].every(isFieldElement)) return false
+
   const proofRootMatches = (p: IMTMerkleProof) =>
     `0x${(p.root as bigint).toString(16).padStart(64, "0")}` === root
 
   // Upper is always required.
   if (!proofRootMatches(upperProof)) return false
+  if (!pathLeadsToLeafIndex(upperProof)) return false
   if (!(await AsyncIMT.verifyProof(upperProof, poseidon2))) return false
   const upperLeaf = upperProof.leaf as bigint
 
   if (lowerProof === null) {
-    // Left boundary: upper anchored at index 0 with target < upper.leaf.
+    // Left boundary: upper anchored at index 0 with target < upper.leaf, or an empty tree.
     if (upperProof.leafIndex !== 0) return false
-    if (upperLeaf === MERKLE_TREE_ZERO_VALUE) return false // empty tree ⇒ degenerate
+    if (upperLeaf === MERKLE_TREE_ZERO_VALUE) return true
     return upperLeaf > targetLeaf
   }
 
   // Both proofs supplied. Lower must verify, share the root, and be a real
   // (non-zero) committed leaf strictly less than the target.
   if (!proofRootMatches(lowerProof)) return false
+  if (!pathLeadsToLeafIndex(lowerProof)) return false
   if (!(await AsyncIMT.verifyProof(lowerProof, poseidon2))) return false
   const lowerLeaf = lowerProof.leaf as bigint
   if (lowerLeaf === MERKLE_TREE_ZERO_VALUE) return false
@@ -538,6 +535,21 @@ export async function verifyRevocationExclusionProof(
   // (next slot is the canonical zero padding).
   if (upperLeaf === MERKLE_TREE_ZERO_VALUE) return true
   return upperLeaf > targetLeaf
+}
+
+function isFieldElement(value: unknown): boolean {
+  return typeof value === "bigint" && value >= 0n && value < BN254_FIELD_MODULUS
+}
+
+/**
+ * Whether a proof's path starts at the bottom of the revocation tree, at its `leafIndex`.
+ * `AsyncIMT.verifyProof` follows the path alone, so the index needs its own check.
+ */
+function pathLeadsToLeafIndex({ leafIndex, siblings, pathIndices }: IMTMerkleProof): boolean {
+  if (siblings.length !== REVOCATION_MERKLE_TREE_HEIGHT) return false
+  if (pathIndices.length !== REVOCATION_MERKLE_TREE_HEIGHT) return false
+  const index = pathIndices.reduce((sum, position, level) => sum + position * 2 ** level, 0)
+  return index === leafIndex && pathIndices.every((position) => position === 0 || position === 1)
 }
 
 /**
@@ -773,6 +785,55 @@ export async function getCertificateMerkleProofFromFile(
     }
   } catch {
     // A stored tree that cannot be parsed is treated like a missing one
+    return null
+  }
+}
+
+/**
+ * Prove that a certificate is not on the revocation list of a packaged certificates file. Uses
+ * the tree stored in the file, which is much faster than rebuilding it, if the proof from it
+ * leads to the file's root.
+ * @param certificate The certificate's CSCA fingerprint and serial number
+ * @param masterlistRoot Masterlist tree root of the same file
+ * @returns The exclusion proof, or null if the certificate is revoked
+ */
+export async function getRevocationExclusionProofFromFile(
+  packagedCerts: PackagedCertificatesFileV1,
+  certificate: IntermediateCertificateRevocation,
+  masterlistRoot: string,
+): Promise<OrderedMerkleExclusionProof | null> {
+  const targetLeaf = await getRevocationLeafHash(certificate)
+
+  const storedProof = await createStoredExclusionProof(packagedCerts, targetLeaf, masterlistRoot)
+  if (storedProof) return storedProof
+
+  const leaves = await getRevocationLeafHashes(packagedCerts.revocations ?? [])
+  return buildRevocationExclusionProof(leaves, targetLeaf)
+}
+
+async function createStoredExclusionProof(
+  packagedCerts: PackagedCertificatesFileV1,
+  targetLeaf: bigint,
+  masterlistRoot: string,
+): Promise<OrderedMerkleExclusionProof | null> {
+  const certificateTreeRoot =
+    packagedCerts.certificates_serialised?.[CERTIFICATE_MERKLE_TREE_HEIGHT]?.[0]
+  const layers = packagedCerts.revocations_serialised
+  if (!certificateTreeRoot || layers?.length !== REVOCATION_MERKLE_TREE_HEIGHT + 1) return null
+  try {
+    const tree = await AsyncIMT.fromSerialized(poseidon2, layers)
+    const proof = await createExclusionProof(tree, targetLeaf)
+    if (!proof || !(await verifyRevocationExclusionProof(proof))) return null
+    const { certificateRoot: registryRoot } = await calculateCertificateRootV1({
+      schemaVersion: packagedCerts.version,
+      timestamp: packagedCerts.timestamp,
+      certificateRoot: certificateTreeRoot,
+      revocationRoot: proof.root,
+      masterlistRoot,
+    })
+    return BigInt(registryRoot) === BigInt(packagedCerts.root) ? proof : null
+  } catch {
+    // A stored tree that cannot be used is treated like a missing one
     return null
   }
 }
