@@ -32,16 +32,25 @@ contract AttestedIdHarness {
         bytes32 appIdHash,
         bytes32 integrityPublicKeyHash,
         FaceMatchMode mode
-    ) external pure returns (bool) {
-        return AttestedId.isValid(scheme, rootKeyHash, environment, appIdHash, integrityPublicKeyHash, mode);
+    ) external view returns (bool) {
+        return AttestedId.isValid(
+            RootRegistry(address(0)),
+            bytes32(0),
+            scheme,
+            rootKeyHash,
+            environment,
+            appIdHash,
+            integrityPublicKeyHash,
+            mode
+        );
     }
 }
 
 contract SubVerifierHarness is SubVerifier {
     constructor() SubVerifier(address(0x1), RootVerifier(address(0x2)), bytes32(0)) {}
 
-    function verifyDeviceAttestation(uint256 verificationMethod, bytes calldata committedInputs) external pure {
-        _verifyDeviceAttestation(verificationMethod, committedInputs);
+    function verifyDeviceAttestation(uint256 verificationMethod, bytes calldata committedInputs) external view {
+        _verifyDeviceAttestation(RootRegistry(address(0)), bytes32(0), verificationMethod, committedInputs);
     }
 
     function verifyAttestationRevocation(
