@@ -726,6 +726,20 @@ fn an_id_read_by_camera_on_android_is_proved_with_the_circuit_of_the_phones_cert
 }
 
 #[test]
+fn an_id_that_cannot_meet_the_request_is_refused_before_anything_is_proved() {
+    let phone = Phone::new(Setup::default());
+    let request = phone.request(Query { age: Some(AgeBounds { min: Some(99), max: None }), ..Default::default() }, None);
+
+    let refusal = request.check_requirements(test_passport()).unwrap_err();
+
+    assert_eq!(refusal.code(), "requirements-not-met");
+    assert_eq!(refusal.message(), "Your age does not meet what this request asks for.");
+    assert_eq!(phone.prove(&request, test_passport(), None).unwrap_err().code(), "requirements-not-met");
+    assert!(phone.requests_to("").is_empty(), "nothing is downloaded");
+    assert!(phone.request(age_18_or_older(), None).check_requirements(test_passport()).is_ok());
+}
+
+#[test]
 fn an_id_that_fails_a_check_of_the_request_is_reported_as_such() {
     let phone = Phone::new(Setup { prover_rejects_inputs_of: Some("compare_age"), ..Default::default() });
 

@@ -167,7 +167,7 @@ pub struct AgeQuery {
 }
 
 impl AgeQuery {
-    fn bounds(&self) -> (u32, u32) {
+    pub(crate) fn bounds(&self) -> (u32, u32) {
         let (mut min_age, mut max_age) = (0, 0);
         if let Some(gt) = self.gt {
             min_age = gt + 1;

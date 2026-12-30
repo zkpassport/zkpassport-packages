@@ -170,6 +170,12 @@ impl Request {
         self.accepted_id_types.clone()
     }
 
+    /// Fails with `RequirementsNotMet` when this ID cannot pass the request, so that the user hears it before the face
+    /// scan and the proofs. Sanctions are checked only when the proofs are made.
+    pub fn check_requirements(&self, id: IdData) -> Result<(), ZkPassportError> {
+        flow::check_requirements(self, &id)
+    }
+
     /// Makes the proofs. Run it off the main thread: building the inputs keeps the CPU busy.
     pub async fn prove(
         &self,

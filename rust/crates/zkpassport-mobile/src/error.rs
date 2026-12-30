@@ -1,3 +1,5 @@
+use zkpassport_core::query::NOT_EXPIRED;
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum ZkPassportError {
     /// The request cannot be made, `prove` lacks the face scan the request needs, or the OPRF nodes refuse its proofs.
@@ -15,7 +17,7 @@ pub enum ZkPassportError {
     /// This kind of ID cannot answer this request.
     #[error("This ID cannot be used for this request: {reason}")]
     IdNotAccepted { reason: String },
-    /// A check of the request rejected the ID's data.
+    /// The ID fails a check of the request. `circuit` is the name of the check's circuit, or `not_expired`.
     #[error("The ID does not pass the check {circuit}")]
     RequirementsNotMet { circuit: String },
     #[error("The face did not match the ID photo closely enough")]
@@ -39,7 +41,7 @@ impl ZkPassportError {
             Self::Registry { .. } => "Something went wrong. Please try again later.",
             Self::UnsupportedId { .. } => "This ID is not supported yet.",
             Self::IdNotAccepted { .. } => "This ID cannot be used for this request.",
-            Self::RequirementsNotMet { .. } => "Your ID does not meet what this request asks for.",
+            Self::RequirementsNotMet { circuit } => return unmet_requirement(circuit),
             Self::FaceDoesNotMatch => "Your face did not match the photo on your ID.",
             Self::Prover { .. } | Self::CloudProver { .. } => "The proof could not be made. Please try again.",
             Self::Cancelled => "The check was cancelled.",
@@ -64,6 +66,19 @@ impl ZkPassportError {
         }
         .into()
     }
+}
+
+fn unmet_requirement(circuit: &str) -> String {
+    let value = match circuit.trim_end_matches("_evm") {
+        NOT_EXPIRED => return "Your ID has expired.".into(),
+        "compare_age" => "Your age",
+        "compare_birthdate" => "Your date of birth",
+        "compare_expiry" => "The expiry date of your ID",
+        "inclusion_check_nationality" | "exclusion_check_nationality" => "Your nationality",
+        "inclusion_check_issuing_country" | "exclusion_check_issuing_country" => "The country that issued your ID",
+        _ => "Your ID",
+    };
+    format!("{value} does not meet what this request asks for.")
 }
 
 impl ZkPassportError {
