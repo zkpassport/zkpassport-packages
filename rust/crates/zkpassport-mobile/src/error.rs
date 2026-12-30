@@ -41,7 +41,7 @@ impl ZkPassportError {
             Self::Registry { .. } => "Something went wrong. Please try again later.",
             Self::UnsupportedId { .. } => "This ID is not supported yet.",
             Self::IdNotAccepted { .. } => "This ID cannot be used for this request.",
-            Self::RequirementsNotMet { circuit } => return unmet_requirement(circuit),
+            Self::RequirementsNotMet { circuit } => return requirements_not_met_message(circuit),
             Self::FaceDoesNotMatch => "Your face did not match the photo on your ID.",
             Self::Prover { .. } | Self::CloudProver { .. } => "The proof could not be made. Please try again.",
             Self::Cancelled => "The check was cancelled.",
@@ -68,8 +68,8 @@ impl ZkPassportError {
     }
 }
 
-fn unmet_requirement(circuit: &str) -> String {
-    let value = match circuit.trim_end_matches("_evm") {
+fn requirements_not_met_message(circuit: &str) -> String {
+    let subject = match circuit {
         NOT_EXPIRED => return "Your ID has expired.".into(),
         "compare_age" => "Your age",
         "compare_birthdate" => "Your date of birth",
@@ -78,7 +78,7 @@ fn unmet_requirement(circuit: &str) -> String {
         "inclusion_check_issuing_country" | "exclusion_check_issuing_country" => "The country that issued your ID",
         _ => "Your ID",
     };
-    format!("{value} does not meet what this request asks for.")
+    format!("{subject} does not meet what this request asks for.")
 }
 
 impl ZkPassportError {

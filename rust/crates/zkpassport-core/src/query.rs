@@ -199,33 +199,32 @@ pub fn build_disclosures(
 /// The check an expired ID fails. Every disclosure circuit makes it.
 pub const NOT_EXPIRED: &str = "not_expired";
 
-/// The first check of the query that the ID fails, by the name of its circuit, so that a proof that must fail is never
-/// started. The rules are the circuits' own. Sanctions and the face match are left to their proofs, and so is a date
-/// that cannot be read.
+/// The first check of the query that the ID fails, by the name of its circuit. The rules are the circuits' own.
+/// Sanctions, the face match and a date that cannot be read are left to the proofs.
 pub fn failing_check(query: &Value, mrz: &str, current_date: u64) -> Option<&'static str> {
     let id_values = disclosed_values(mrz.as_bytes(), mrz);
-    let today = current_date as i64 / DAY;
-    let id_day = |field: &str| {
-        Some(parse_mrz_date(id_values[field].as_str()?, max_years_ahead_for(field), current_date)? / DAY)
+    let date_on_id = |field: &str| {
+        parse_mrz_date(id_values[field].as_str()?, max_years_ahead_for(field), current_date).map(date_of_unix)
     };
-    let (birth_day, expiry_day) = (id_day("birthdate"), id_day("expiry_date"));
+    let (birthdate, expiry_date) = (date_on_id("birthdate"), date_on_id("expiry_date"));
+    let today = date_of_unix(current_date as i64);
 
-    if expiry_day.is_some_and(|expiry_day| today >= expiry_day) {
+    if expiry_date.is_some_and(|expiry_date| today >= expiry_date) {
         return Some(NOT_EXPIRED);
     }
-    if let Some((year, month, day)) = birth_day.map(civil_from_days) {
-        let birthday = |age: u32| days_from_civil(year + age as i64, month, day);
+    if let Some((birth_year, month, day)) = birthdate {
+        let birthday_at = |age: u32| (birth_year + age as i64, month, day);
         let (min_age, max_age) = age_query(query).bounds();
-        if (min_age != 0 && today < birthday(min_age)) || (max_age != 0 && today >= birthday(max_age + 1)) {
+        if (min_age != 0 && today < birthday_at(min_age)) || (max_age != 0 && today >= birthday_at(max_age + 1)) {
             return Some("compare_age");
         }
     }
-    for (field, id_day, circuit) in
-        [("birthdate", birth_day, "compare_birthdate"), ("expiry_date", expiry_day, "compare_expiry")]
+    for (field, date, circuit) in
+        [("birthdate", birthdate, "compare_birthdate"), ("expiry_date", expiry_date, "compare_expiry")]
     {
-        let (Some(id_day), Some(bounds)) = (id_day, resolve_date_bounds(query, field)) else { continue };
-        let is_too_early = bounds.min.is_some_and(|min| id_day < min.div_euclid(DAY));
-        let is_too_late = bounds.max.is_some_and(|max| id_day > max.div_euclid(DAY));
+        let (Some(date), Some(bounds)) = (date, resolve_date_bounds(query, field)) else { continue };
+        let is_too_early = bounds.min.is_some_and(|min| date < date_of_unix(min));
+        let is_too_late = bounds.max.is_some_and(|max| date > date_of_unix(max));
         if is_too_early || is_too_late {
             return Some(circuit);
         }
@@ -320,8 +319,6 @@ fn age_query(query: &Value) -> AgeQuery {
     }
 }
 
-const DAY: i64 = 86400;
-
 /// Resolve a date field's min/max bounds (gt/gte/lt/lte/range/eq), applying
 /// the ±1 day for exclusive gt/lt. Returns None when the query compares nothing: a bare
 /// `disclose` is proven by the disclose proof alone, as in the app.
@@ -330,6 +327,7 @@ fn resolve_date_bounds(query: &Value, field: &str) -> Option<DateBounds> {
     if !f.is_object() || f.as_object()?.is_empty() {
         return None;
     }
+    const DAY: i64 = 86400;
     let mut min = None;
     let mut max = None;
     if let Some(gt) = date_secs(query, field, "gt") {
@@ -377,9 +375,14 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (if month <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, month, day)
 }
 
+/// Year, month and day of a unix timestamp.
+fn date_of_unix(secs: i64) -> (i64, i64, i64) {
+    civil_from_days(secs.div_euclid(86400))
+}
+
 /// Year of a unix timestamp (for parseDate's current-year century rule).
 fn year_of_unix(secs: i64) -> i64 {
-    civil_from_days(secs.div_euclid(86400)).0
+    date_of_unix(secs).0
 }
 
 /// Same limit as the circuits: an ID's expiry year is at most this many years after the current year.
@@ -430,67 +433,73 @@ mod date_disclose_tests {
 mod failing_check_tests {
     use super::*;
 
-    const NOON: u64 = 43_200;
-
-    fn unix(year: i64, month: i64, day: i64) -> u64 {
-        (days_from_civil(year, month, day) * DAY) as u64 + NOON
+    fn noon_of(year: i64, month: i64, day: i64) -> u64 {
+        (days_from_civil(year, month, day) * 86400 + 43200) as u64
     }
 
-    /// The check that a German passport of a holder born on `birthdate` fails.
-    fn failing(query: Value, birthdate: &str, expiry: &str, today: u64) -> Option<&'static str> {
-        let name = format!("{:<<39}", "MUSTERMANN<<ERIKA");
-        failing_check(&query, &format!("P<D<<{name}C01X00T478D<<{birthdate}0F{expiry}0<<<<<<<<<<<<<<00"), today)
+    fn german_passport(birthdate: &str, expiry_date: &str) -> String {
+        format!("P<D<<{:<<39}C01X00T478D<<{birthdate}0F{expiry_date}0<<<<<<<<<<<<<<00", "MUSTERMANN<<ERIKA")
     }
 
     #[test]
     fn an_age_counts_from_the_birthday() {
-        let failing_on = |query: Value, birthdate: &str, today| failing(query, birthdate, "350101", today);
         let adult = json!({ "age": { "gte": 18 } });
-        let up_to_17 = json!({ "age": { "lte": 17 } });
+        let minor = json!({ "age": { "lte": 17 } });
+        let born_31_december = german_passport("081231", "350101");
+        let born_29_february = german_passport("080229", "350101");
 
-        assert_eq!(failing_on(adult.clone(), "081231", unix(2026, 12, 30)), Some("compare_age"));
-        assert_eq!(failing_on(adult.clone(), "081231", unix(2026, 12, 31)), None);
-        assert_eq!(failing_on(up_to_17.clone(), "081231", unix(2026, 12, 30)), None);
-        assert_eq!(failing_on(up_to_17, "081231", unix(2026, 12, 31)), Some("compare_age"));
-        // Born on 29 February: the circuits count the birthday on 1 March in other years
-        assert_eq!(failing_on(adult.clone(), "080229", unix(2026, 2, 28)), Some("compare_age"));
-        assert_eq!(failing_on(adult, "080229", unix(2026, 3, 1)), None);
+        assert_eq!(failing_check(&adult, &born_31_december, noon_of(2026, 12, 30)), Some("compare_age"));
+        assert_eq!(failing_check(&adult, &born_31_december, noon_of(2026, 12, 31)), None);
+        assert_eq!(failing_check(&minor, &born_31_december, noon_of(2026, 12, 30)), None);
+        assert_eq!(failing_check(&minor, &born_31_december, noon_of(2026, 12, 31)), Some("compare_age"));
+        assert_eq!(failing_check(&adult, &born_29_february, noon_of(2026, 2, 28)), Some("compare_age"));
+        assert_eq!(failing_check(&adult, &born_29_february, noon_of(2026, 3, 1)), None);
     }
 
     #[test]
     fn an_id_is_expired_from_its_expiry_date_on() {
-        assert_eq!(failing(json!({}), "640812", "270101", unix(2026, 12, 31)), None);
-        assert_eq!(failing(json!({}), "640812", "270101", unix(2027, 1, 1)), Some(NOT_EXPIRED));
+        let passport = german_passport("640812", "270101");
+
+        assert_eq!(failing_check(&json!({}), &passport, noon_of(2026, 12, 31)), None);
+        assert_eq!(failing_check(&json!({}), &passport, noon_of(2027, 1, 1)), Some(NOT_EXPIRED));
     }
 
     #[test]
     fn date_bounds_include_their_own_day() {
-        let failing_check = |query: Value| failing(query, "640812", "350101", unix(2026, 12, 30));
+        let failing_check_of =
+            |query: Value| failing_check(&query, &german_passport("640812", "350101"), noon_of(2026, 12, 30));
 
-        let born_by = |date: &str| json!({ "birthdate": { "lte": format!("{date}T00:00:00.000Z") } });
-        assert_eq!(failing_check(born_by("1964-08-12")), None);
-        assert_eq!(failing_check(born_by("1964-08-11")), Some("compare_birthdate"));
-        let valid_until = |date: &str| json!({ "expiry_date": { "gte": format!("{date}T00:00:00.000Z") } });
-        assert_eq!(failing_check(valid_until("2035-01-01")), None);
-        assert_eq!(failing_check(valid_until("2035-01-02")), Some("compare_expiry"));
+        assert_eq!(failing_check_of(json!({ "birthdate": { "lte": "1964-08-12T00:00:00.000Z" } })), None);
+        assert_eq!(
+            failing_check_of(json!({ "birthdate": { "lte": "1964-08-11T00:00:00.000Z" } })),
+            Some("compare_birthdate")
+        );
+        assert_eq!(failing_check_of(json!({ "expiry_date": { "gte": "2035-01-01T00:00:00.000Z" } })), None);
+        assert_eq!(
+            failing_check_of(json!({ "expiry_date": { "gte": "2035-01-02T00:00:00.000Z" } })),
+            Some("compare_expiry")
+        );
     }
 
     #[test]
     fn a_country_must_be_on_the_accepted_list_and_not_on_the_blocked_one() {
-        let failing_check = |query: Value| failing(query, "640812", "350101", unix(2026, 12, 30));
+        let failing_check_of =
+            |query: Value| failing_check(&query, &german_passport("640812", "350101"), noon_of(2026, 12, 30));
 
-        assert_eq!(failing_check(json!({ "nationality": { "in": ["FRA", "DEU"], "out": ["PRK"] } })), None);
-        assert_eq!(failing_check(json!({ "nationality": { "in": ["FRA"] } })), Some("inclusion_check_nationality"));
-        assert_eq!(failing_check(json!({ "nationality": { "out": ["DEU"] } })), Some("exclusion_check_nationality"));
+        assert_eq!(failing_check_of(json!({ "nationality": { "in": ["FRA", "DEU"], "out": ["PRK"] } })), None);
+        assert_eq!(failing_check_of(json!({ "nationality": { "in": ["FRA"] } })), Some("inclusion_check_nationality"));
+        assert_eq!(failing_check_of(json!({ "nationality": { "out": ["DEU"] } })), Some("exclusion_check_nationality"));
         assert_eq!(
-            failing_check(json!({ "issuing_country": { "out": ["DEU"] } })),
+            failing_check_of(json!({ "issuing_country": { "out": ["DEU"] } })),
             Some("exclusion_check_issuing_country")
         );
     }
 
     #[test]
     fn a_birth_date_that_cannot_be_read_is_left_to_the_proof() {
-        assert_eq!(failing(json!({ "age": { "gte": 18 } }), "64<<<<", "350101", unix(2026, 12, 30)), None);
+        let passport = german_passport("64<<<<", "350101");
+
+        assert_eq!(failing_check(&json!({ "age": { "gte": 18 } }), &passport, noon_of(2026, 12, 30)), None);
     }
 }
 
