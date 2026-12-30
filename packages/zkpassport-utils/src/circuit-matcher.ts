@@ -582,6 +582,7 @@ function toCircuitRevocationProof({
   }
 }
 
+/** Get the inputs of the circuit that verifies a passport's DSC. Throws if the DSC is revoked. */
 export async function getDSCCircuitInputs(
   passport: PassportViewModel,
   salt: bigint,
