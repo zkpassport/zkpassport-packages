@@ -10,7 +10,7 @@ export type Lane = "r" | "c"
 export type LaneRequest = Pick<
   PopupRequestConfig,
   "allowedVerificationMethods" | "uniqueIdentifierType"
->
+> & { asksAddress?: boolean }
 
 export const STALLED_ATTEMPTS_BEFORE_APP_LANE = 1
 
@@ -34,8 +34,9 @@ export function codeReplaced(attempts: Attempts, explained = false): Attempts {
 /**
  * A `/c` link opens the App Clip on an iPhone without the app. The clip reads chips and sends
  * any other ID to the full app, so a request keeps `/r` only when the clip could never finish
- * it: the policy accepts no chip read, the identifier is salted (the clip does not call the OPRF
- * nodes), or the phone is Android, which has no clip.
+ * it: the policy accepts no chip read, the request asks for an address (the clip proves none), the
+ * identifier is salted (the clip does not call the OPRF nodes), or the phone is Android, which has
+ * no clip.
  */
 export function laneFor(request: LaneRequest, os: PhoneOs, stalledAttempts = 0): Lane {
   const acceptsChipRead = isVerificationMethodAllowed(
@@ -45,6 +46,7 @@ export function laneFor(request: LaneRequest, os: PhoneOs, stalledAttempts = 0):
   const clipMakesIdentifier = request.uniqueIdentifierType !== NullifierType.SALTED
   return os !== "android" &&
     acceptsChipRead &&
+    !request.asksAddress &&
     clipMakesIdentifier &&
     stalledAttempts < STALLED_ATTEMPTS_BEFORE_APP_LANE
     ? "c"

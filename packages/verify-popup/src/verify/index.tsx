@@ -246,7 +246,11 @@ export function VerifyRequest({
   // phone has joined it also throws away work in progress
   useConfirmClose(!verified && !failure)
 
-  const link = useRequestUrl(req.url, request, attempts.stalledAttempts)
+  const link = useRequestUrl(
+    req.url,
+    { ...request, asksAddress: !!req.query?.address },
+    attempts.stalledAttempts,
+  )
   const appClip = useContinueToAppClip(link.url, () => setConsented(true))
 
   const askedQuery = req.query ?? (hasQuery ? query : null)

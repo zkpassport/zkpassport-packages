@@ -7,7 +7,7 @@ import { laneFor, withLane, type LaneRequest } from "./lane"
 /** The request URL on the lane the request and phone pick, and its QR code */
 export function useRequestUrl(
   requestUrl: string | null,
-  { allowedVerificationMethods, uniqueIdentifierType }: LaneRequest,
+  { allowedVerificationMethods, uniqueIdentifierType, asksAddress }: LaneRequest,
   stalledAttempts = 0,
 ) {
   const [os] = useState(detectMobileOs)
@@ -16,10 +16,21 @@ export function useRequestUrl(
       requestUrl
         ? withLane(
             requestUrl,
-            laneFor({ allowedVerificationMethods, uniqueIdentifierType }, os, stalledAttempts),
+            laneFor(
+              { allowedVerificationMethods, uniqueIdentifierType, asksAddress },
+              os,
+              stalledAttempts,
+            ),
           )
         : null,
-    [requestUrl, allowedVerificationMethods, uniqueIdentifierType, os, stalledAttempts],
+    [
+      requestUrl,
+      allowedVerificationMethods,
+      uniqueIdentifierType,
+      asksAddress,
+      os,
+      stalledAttempts,
+    ],
   )
   const qrSvg = useMemo(() => {
     if (!url) return null

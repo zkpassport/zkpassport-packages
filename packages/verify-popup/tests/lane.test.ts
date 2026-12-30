@@ -33,6 +33,8 @@ describe("laneFor", () => {
     expect(laneFor({ allowedVerificationMethods: cameraOnly }, "ios")).toBe("r")
     expect(laneFor({ allowedVerificationMethods: aadhaarOnly }, "ios")).toBe("r")
     expect(laneFor({ uniqueIdentifierType: NullifierType.SALTED }, "ios")).toBe("r")
+    expect(laneFor({ asksAddress: true }, "ios")).toBe("r")
+    expect(laneFor({ asksAddress: true }, "unknown")).toBe("r")
   })
 
   it("leaves the App Clip once enough attempts have stalled", () => {
