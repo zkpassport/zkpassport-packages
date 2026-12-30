@@ -294,6 +294,12 @@ private fun VerificationFlow(
     }
 
     fun continueWith(document: Document) {
+        try {
+            request.checkRequirements(document.id)
+        } catch (error: ZkPassportException) {
+            step = Step.Failed(error)
+            return
+        }
         val faceMode = request.facematchMode(document.id)
         if (faceMode != null) step = Step.ScanFace(document, faceMode) else prove(document, faceScan = null)
     }
@@ -388,7 +394,10 @@ private fun VerificationFlow(
                 }
                 is Step.Proving -> Message(title = "Making your proof", text = current.status, busy = true)
                 is Step.Failed -> Message(
-                    title = "Something went wrong",
+                    title = when (current.error) {
+                        is ZkPassportException.RequirementsNotMet -> "Requirements not met"
+                        else -> "Something went wrong"
+                    },
                     text = (current.error as? ZkPassportException)?.message() ?: current.error.message.orEmpty(),
                 ) {
                     PrimaryButton("Try again") { if (current.scannedId != null) continueWith(current.scannedId) else scanId() }
