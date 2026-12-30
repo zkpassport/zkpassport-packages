@@ -328,9 +328,10 @@ describe("an address proof", () => {
 describe("an outer proof with an address", () => {
   // outer_attested_id_count_3: [certificate registry root, circuit registry root, current date,
   // scope, subscope, 3 parameter commitments, nullifier type, nullifier, OPRF key hash, scheme]
-  function outer(evm: boolean, commitments: bigint[]): ProofResult {
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  function outer(evm: boolean, commitments: bigint[], address = documentAddress): ProofResult {
     const publicInputs = [
       1n,
       2n,
@@ -350,7 +351,7 @@ describe("an outer proof with an address", () => {
       committedInputs: {
         attested_id_ios: ATTESTED_COMMITTED,
         [evm ? "address_evm" : "address"]: {
-          bytes: Array.from(encodeAddressCommittedInputs(documentAddress)),
+          bytes: Array.from(encodeAddressCommittedInputs(address)),
         },
       },
     } as ProofResult
@@ -373,5 +374,58 @@ describe("an outer proof with an address", () => {
     expect(checked.queryResultErrors.address?.commitment?.message).toContain(
       "does not verify the address",
     )
+  })
+
+  test("refuses an address that only another committed key hides", async () => {
+    const proof = outer(true, [0n, 1n, 0n])
+    const hidden = {
+      ...proof,
+      committedInputs: { ...proof.committedInputs, address: false },
+    } as unknown as ProofResult
+    const checked = await check([hidden], documentQuery, documentResult)
+    expect(checked.queryResultErrors.address?.commitment?.message).toContain(
+      "does not verify the address",
+    )
+  })
+
+  test("checks an Aadhaar certificate as of the proof's date and a device's list as of now", async () => {
+    const androidAttestationRevocationRoot = 0x5e1fn
+    const checkedAt: Record<string, number | undefined> = {}
+    const registry = {
+      isCertificateRootValid: async (root: string, timestamp?: number) => {
+        checkedAt[root] = timestamp
+        return true
+      },
+      isAttestationRevocationRootValid: async (root: string, timestamp?: number) => {
+        checkedAt[BigInt(root).toString(16)] = timestamp
+        return true
+      },
+      isCircuitRootValid: async () => true,
+    } as unknown as RegistryClient
+    const addresses: AddressParameters[] = [
+      {
+        ...documentAddress,
+        verificationMethod: VerificationMethod.UIDAI_AADHAAR,
+        anchors: { kind: "aadhaar", certificateRegistryRoot: 0xaadn },
+      },
+      {
+        ...documentAddress,
+        verificationMethod: VerificationMethod.ATTESTED_CAPTURE_ANDROID,
+        anchors: {
+          ...iosAnchors,
+          attestationRootKeyLeaf: BigInt(GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH),
+          androidAttestationRevocationRoot,
+        },
+      },
+    ]
+    for (const address of addresses) {
+      const commitment = await getAddressParameterCommitment(address)
+      const proof = outer(false, [0n, commitment, 0n], address)
+      await check([proof], documentQuery, documentResult, undefined, registry)
+    }
+
+    expect(checkedAt).toMatchObject({ aad: today.getTime() / 1000 })
+    expect(Object.keys(checkedAt)).toContain("5e1f")
+    expect(checkedAt["5e1f"]).toBeUndefined()
   })
 })

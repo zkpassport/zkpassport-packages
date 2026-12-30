@@ -2993,6 +2993,10 @@ export class PublicInputChecker {
               committedInputs,
               paramCommitments[0],
               isForEVM,
+              devMode,
+              rootTimestamp,
+              originalQuery,
+              registryClient,
               attestationRoots,
             )
           isCorrect = isCorrect && isCorrectAttestation
@@ -3441,7 +3445,7 @@ export class PublicInputChecker {
             ...queryResultErrorsFacematch,
           }
         }
-        const outerAddress = committedInputs?.address ?? committedInputs?.address_evm
+        const outerAddress = committedInputs?.address || committedInputs?.address_evm
         if (outerAddress) {
           const address = await this.getAddressCommitment(
             outerAddress as AddressCommittedInputs,
@@ -3468,7 +3472,9 @@ export class PublicInputChecker {
               queryResult,
               address.parameters,
               devMode,
-              bundleRootTimestamp,
+              // The contracts check an Aadhaar certificate as of the proof's date, and a device
+              // attestation as of now
+              address.parameters.anchors.kind === "aadhaar" ? rootTimestamp : bundleRootTimestamp,
               registryClient,
               attestationRoots,
             )
@@ -4683,13 +4689,18 @@ export class PublicInputChecker {
   /**
    * A Tier 2 outer proof's first parameter commitment is its base proof's device attestation, which
    * the circuit cannot judge: it must match the committed attestation, and that attestation must
-   * be a genuine one for the scheme's platform.
+   * be a genuine one for the scheme's platform, on Android with a revocation root the registry
+   * holds.
    */
   public static async checkOuterDeviceAttestation(
     verificationMethod: VerificationMethod,
     committedInputs: ProofResult["committedInputs"],
     attestationParamCommitment: bigint | undefined,
     isForEVM: boolean,
+    devMode?: boolean,
+    timestamp?: number,
+    originalQuery: Query = {},
+    registryClient?: RegistryClient,
     attestationRoots: AttestationRoots = GENUINE_ATTESTATION_ROOTS,
   ) {
     let isCorrect = true
@@ -4734,10 +4745,21 @@ export class PublicInputChecker {
       )
     }
     const parameters = this.checkAttestedIdParameters(committed, android, attestationRoots)
-    return {
-      isCorrect: isCorrect && parameters.isCorrect,
-      queryResultErrors: { ...queryResultErrors, ...parameters.queryResultErrors },
+    isCorrect = isCorrect && parameters.isCorrect
+    const errors = { ...queryResultErrors, ...parameters.queryResultErrors }
+    if (android) {
+      const revocationRoot = await this.checkAttestationRevocationRoot(
+        committed.revocationRoot ?? "0x0",
+        errors,
+        "attested_id",
+        devMode,
+        timestamp,
+        originalQuery,
+        registryClient,
+      )
+      isCorrect = isCorrect && revocationRoot.isCorrect
     }
+    return { isCorrect, queryResultErrors: errors }
   }
 
   /**

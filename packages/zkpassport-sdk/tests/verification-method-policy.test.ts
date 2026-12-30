@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { createRegistryClient } from "@zkpassport/registry"
 import {
+  EMPTY_ATTESTATION_REVOCATION_ROOT,
   VerificationMethod,
   VerificationTier,
   getAgeParameterCommitment,
@@ -27,6 +29,13 @@ const ATTESTED_COMMITTED = {
   environment: "production",
   appIdHash: "0x1fa73686cf510f8f85757b0602de0dd72a13e68ae2092462be8b72662e7f179b",
   integrityPubkeyHash: "0x0",
+  mode: "strict",
+}
+const ANDROID_COMMITTED: AttestedIdCommittedInputs = {
+  rootKeyLeaf: "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
+  environment: "production",
+  appIdHash: "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
+  integrityPubkeyHash: `0x${GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH.toString(16)}`,
   mode: "strict",
 }
 const DISCLOSED_BYTES = [
@@ -130,29 +139,27 @@ describe("credential policy on an attested ID proof", () => {
 })
 
 describe("android attested ID parameters", () => {
-  const android = {
-    rootKeyLeaf: "0x0e1889bec6c1d686abcf08360ff404f803ab345881ea8cba6aad33b7f7f7ffe0",
-    environment: "production" as const,
-    appIdHash: "0x24d9929b248be7eeecaa98e105c034a50539610f3fdd4cb9c8983ef4100d615d",
-    integrityPubkeyHash: `0x${GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH.toString(16)}`,
-    mode: "strict" as const,
-  }
-
   test("accepts Google's root, the Android app and the Play Integrity key", () => {
-    expect(PublicInputChecker.checkAttestedIdParameters(android, true).isCorrect).toBe(true)
+    expect(PublicInputChecker.checkAttestedIdParameters(ANDROID_COMMITTED, true).isCorrect).toBe(
+      true,
+    )
   })
 
   test("refuses iOS and Android values mixed", () => {
-    expect(PublicInputChecker.checkAttestedIdParameters(android, false).isCorrect).toBe(false)
+    expect(PublicInputChecker.checkAttestedIdParameters(ANDROID_COMMITTED, false).isCorrect).toBe(
+      false,
+    )
     expect(
       PublicInputChecker.checkAttestedIdParameters(
-        { ...android, appIdHash: ATTESTED_COMMITTED.appIdHash },
+        { ...ANDROID_COMMITTED, appIdHash: ATTESTED_COMMITTED.appIdHash },
         true,
       ).isCorrect,
     ).toBe(false)
     expect(
-      PublicInputChecker.checkAttestedIdParameters({ ...android, integrityPubkeyHash: "0x1" }, true)
-        .isCorrect,
+      PublicInputChecker.checkAttestedIdParameters(
+        { ...ANDROID_COMMITTED, integrityPubkeyHash: "0x1" },
+        true,
+      ).isCorrect,
     ).toBe(false)
   })
 
@@ -178,6 +185,8 @@ describe("a Tier 2 outer proof's device attestation", () => {
       1n,
       BigInt(committed.appIdHash),
       2n,
+      BigInt(committed.integrityPubkeyHash),
+      BigInt(committed.revocationRoot ?? 0),
     )
 
   test("accepts a genuine attestation matching the first commitment, standard or EVM", async () => {
@@ -227,5 +236,48 @@ describe("a Tier 2 outer proof's device attestation", () => {
       // A method in the attested range that no circuit proves
       (await check(202 as VerificationMethod, { attested_id_ios: ios }, first)).isCorrect,
     ).toBe(false)
+  })
+
+  describe("from an Android phone", () => {
+    const LISTED_ROOT = `0x${"0a".repeat(32)}`
+    const PROOF_DATE = 1_790_000_000
+    // A registry that has published one list, valid at the proof's date
+    const registry = Object.assign(createRegistryClient("ethereum_sepolia"), {
+      getLatestAttestationRevocationRoot: async () => LISTED_ROOT,
+      isAttestationRevocationRootValid: async (root: string, timestamp?: number) =>
+        root === LISTED_ROOT && timestamp === PROOF_DATE,
+    })
+    const check = async (revocationRoot: string | undefined, evm: boolean) => {
+      const committed = { ...ANDROID_COMMITTED, revocationRoot }
+      return PublicInputChecker.checkOuterDeviceAttestation(
+        VerificationMethod.ATTESTED_CAPTURE_ANDROID,
+        { attested_id_android: committed },
+        await commitment(committed, evm),
+        evm,
+        true,
+        PROOF_DATE,
+        {},
+        registry,
+      )
+    }
+
+    test("is accepted when the registry held its revocation root at the proof's date", async () => {
+      for (const evm of [false, true]) {
+        const { isCorrect, queryResultErrors } = await check(LISTED_ROOT, evm)
+        expect(queryResultErrors).toEqual({})
+        expect(isCorrect).toBe(true)
+      }
+    })
+
+    test("is refused with a revocation root the registry does not hold", async () => {
+      const unknownRoot = `0x${"0b".repeat(32)}`
+      for (const root of [unknownRoot, EMPTY_ATTESTATION_REVOCATION_ROOT, undefined]) {
+        for (const evm of [false, true]) {
+          const { isCorrect, queryResultErrors } = await check(root, evm)
+          expect(isCorrect).toBe(false)
+          expect(queryResultErrors.attested_id?.revocation?.message).toContain("revocation list")
+        }
+      }
+    })
   })
 })
