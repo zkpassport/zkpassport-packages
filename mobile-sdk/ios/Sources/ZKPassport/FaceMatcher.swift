@@ -38,7 +38,7 @@ actor FaceMatcher {
         ("Data/com.apple.CoreML/weights/weight.bin", "de9b900084dc912bf2d008fcb1031a602b511a4255432898fea1f0a9a80a1294"),
         ("Manifest.json", "336613cb1e711580dbb46c826b6a07263c7f692392f4d79583969ad21559136e"),
     ]
-    static let threshold: Float = 0.5
+    static let threshold = faceMatchThreshold()
 
     // Reference landmarks at 112×112 that SFace was trained with: L-eye, R-eye, nose, L-mouth, R-mouth.
     private static let ref5: [[Double]] = [
@@ -83,12 +83,6 @@ actor FaceMatcher {
         var v = [Float](repeating: 0, count: arr.count)
         for i in 0..<arr.count { v[i] = arr[i].floatValue }
         return l2(v)
-    }
-
-    func match(dg2: Data, live: Data) async throws -> (score: Float, passed: Bool) {
-        async let a = embed(dg2); async let b = embed(live)
-        let s = cosine(try await a, try await b)
-        return (s, s >= Self.threshold)
     }
 
     // 5-point Vision landmarks (top-left px, REF order) → umeyama similarity warp to side×side.
@@ -223,7 +217,6 @@ actor FaceMatcher {
     }
 
     private func l2(_ v: [Float]) -> [Float] { let n = sqrt(v.reduce(0) { $0 + $1 * $1 }); return n > 0 ? v.map { $0 / n } : v }
-    private func cosine(_ a: [Float], _ b: [Float]) -> Float { a.count == b.count ? zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } : 0 }
 }
 
 /// The compiled model in the app's caches. When the flow's early start and a face scan ask for it at the same

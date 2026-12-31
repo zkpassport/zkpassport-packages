@@ -27,6 +27,7 @@ use zkpassport_core::outer::{build_attested_outer_request, build_outer_request, 
 use zkpassport_core::plan::{
     certificates_url, manifest_url_by_root, manifest_url_by_version, packaged_circuit_url, CircuitManifest,
 };
+use zkpassport_core::query::failing_check;
 use zkpassport_core::registry::{PackagedCertificate, Revocation};
 use zkpassport_core::sanctions::HOLDER_IS_LISTED;
 
@@ -141,6 +142,14 @@ impl Proof {
     }
 }
 
+pub(crate) fn check_requirements(request: &Request, id: &IdData) -> Result<(), ZkPassportError> {
+    let document = Document::resolve(&id.source()).map_err(ZkPassportError::unsupported_id)?;
+    match failing_check(&request.wire_query, &document.mrz, phone_time()) {
+        Some(circuit) => Err(ZkPassportError::RequirementsNotMet { circuit: circuit.into() }),
+        None => Ok(()),
+    }
+}
+
 pub(crate) async fn prove(
     request: &Request,
     id: &IdData,
@@ -156,6 +165,7 @@ pub(crate) async fn prove(
     if matches!(id, IdData::CameraRead { mrz, .. } if !names_accepted_countries(mrz)) {
         return Err(ZkPassportError::unsupported_id("an ID read by camera must name a listed issuer and nationality"));
     }
+    check_requirements(request, id)?;
     let face_scan = match (request.needed_facematch(id), face_scan) {
         (Some(_), None) => return Err(ZkPassportError::invalid_request("this request needs a face scan for this ID")),
         (Some(_), face_scan) => face_scan,

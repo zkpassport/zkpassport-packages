@@ -1,0 +1,313 @@
+{
+ "certificate": {
+  "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+  "serial": "0x02"
+ },
+ "cases": [
+  {
+   "name": "empty",
+   "revocations": [],
+   "expected": {
+    "root": "0x0197f2171ef99c2d053ee1fb5ff5ab288d56b9b41b4716c9214a4d97facc4c4a",
+    "proof": {
+     "left": {
+      "leaf": "0x00",
+      "leaf_index": "0x00",
+      "sibling_path": [
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00"
+      ]
+     },
+     "right": {
+      "leaf": "0x00",
+      "leaf_index": "0x00",
+      "sibling_path": [
+       "0x00",
+       "0x0b63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+       "0x0e34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290",
+       "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+       "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+       "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+       "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+       "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+       "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+       "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+       "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+       "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+       "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "before_the_first",
+   "revocations": [
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1002"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1003"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1004"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1005"
+    }
+   ],
+   "expected": {
+    "root": "0x083903d4a3f5b833f65165961377ddaf1c0aceb742e1d97086633fa667296a71",
+    "proof": {
+     "left": {
+      "leaf": "0x00",
+      "leaf_index": "0x00",
+      "sibling_path": [
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00",
+       "0x00"
+      ]
+     },
+     "right": {
+      "leaf": "0x1dfa99354d50f8c8a11ff28480e418ab8388cba75191bdef45ea8c03cfdd8eba",
+      "leaf_index": "0x00",
+      "sibling_path": [
+       "0x2117036fa9d902b2ae5efdfae2191e19e415ba4bcf7e85a5c5bffe028534466e",
+       "0x0edb87dbc2c960738eabdc139e69af1c4493a2a193e01ce4bbd7c2362df738d3",
+       "0x0e34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290",
+       "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+       "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+       "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+       "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+       "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+       "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+       "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+       "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+       "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+       "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "between_two",
+   "revocations": [
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1000"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1001"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1006"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1007"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1002"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1003"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1004"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1005"
+    }
+   ],
+   "expected": {
+    "root": "0x2a67cd0bc35617135e882707b98ae772c5bc5f93855d8777aafce64fbf8f5fe4",
+    "proof": {
+     "left": {
+      "leaf": "0x1712423dffabdb04ed81afb7e4f0fe6b0e834b3d2c9b58f183bffdb44b7b111e",
+      "leaf_index": "0x03",
+      "sibling_path": [
+       "0x0d588967bcd4cecd90d4a6bb5842c477fc072c90be35dd7570a0df16222cec6f",
+       "0x259a66814fa9ca9e5a6ad5f04d47fbc2428b368c8c1461544bd37fe6656db958",
+       "0x0c3c7cc62b8d822d6049882bcc746e8201bc1704cb6e8eb9e78ae5a58c7f3242",
+       "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+       "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+       "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+       "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+       "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+       "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+       "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+       "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+       "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+       "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1"
+      ]
+     },
+     "right": {
+      "leaf": "0x1dfa99354d50f8c8a11ff28480e418ab8388cba75191bdef45ea8c03cfdd8eba",
+      "leaf_index": "0x04",
+      "sibling_path": [
+       "0x2117036fa9d902b2ae5efdfae2191e19e415ba4bcf7e85a5c5bffe028534466e",
+       "0x0edb87dbc2c960738eabdc139e69af1c4493a2a193e01ce4bbd7c2362df738d3",
+       "0x0110b129d7801b3c07c1b03bedac25c8d8c38e97603f238749a91b4c79c17879",
+       "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+       "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+       "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+       "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+       "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+       "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+       "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+       "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+       "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+       "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "after_the_last",
+   "revocations": [
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1000"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1001"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1006"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1007"
+    }
+   ],
+   "expected": {
+    "root": "0x0b5e936d1fddef1af3738893f1cd86e5eb13de1ec350a08d248e5945510af933",
+    "proof": {
+     "left": {
+      "leaf": "0x1712423dffabdb04ed81afb7e4f0fe6b0e834b3d2c9b58f183bffdb44b7b111e",
+      "leaf_index": "0x03",
+      "sibling_path": [
+       "0x0d588967bcd4cecd90d4a6bb5842c477fc072c90be35dd7570a0df16222cec6f",
+       "0x259a66814fa9ca9e5a6ad5f04d47fbc2428b368c8c1461544bd37fe6656db958",
+       "0x0e34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290",
+       "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+       "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+       "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+       "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+       "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+       "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+       "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+       "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+       "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+       "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1"
+      ]
+     },
+     "right": {
+      "leaf": "0x00",
+      "leaf_index": "0x04",
+      "sibling_path": [
+       "0x00",
+       "0x0b63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+       "0x0110b129d7801b3c07c1b03bedac25c8d8c38e97603f238749a91b4c79c17879",
+       "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+       "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+       "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+       "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+       "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+       "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+       "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+       "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+       "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+       "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+       "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "revoked",
+   "revocations": [
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1000"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1001"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1006"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1007"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x02"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1002"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1003"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1004"
+    },
+    {
+     "fingerprint": "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
+     "serial": "0x1005"
+    }
+   ],
+   "expected": null
+  }
+ ]
+}

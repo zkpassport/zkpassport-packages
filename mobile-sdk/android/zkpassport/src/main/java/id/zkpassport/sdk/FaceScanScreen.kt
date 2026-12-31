@@ -1,5 +1,6 @@
 package id.zkpassport.sdk
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import id.zkpassport.sdk.core.FaceScan
 import id.zkpassport.sdk.core.FacematchMode
 import id.zkpassport.sdk.core.FacematchResult
+import id.zkpassport.sdk.core.addFaceScan
 import id.zkpassport.sdk.core.facematchClientData
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -44,6 +46,7 @@ internal fun FaceScanScreen(mode: FacematchMode, document: Document, onScan: (Re
     val context = LocalContext.current
     var faceCheck by remember { mutableStateOf<FaceCheck>(FaceCheck.Preparing) }
     val capture = remember { CompletableDeferred<Float>() }
+    val savedScans = remember { SavedFaceScans(context) }
 
     LaunchedEffect(Unit) {
         try {
@@ -55,8 +58,10 @@ internal fun FaceScanScreen(mode: FacematchMode, document: Document, onScan: (Re
             val matcher = FaceMatcher.open(context)
             val idPhotoFaceprint = matcher.faceprint(idPhoto)
                 ?: throw FlowException("We couldn't find a face in the photo on your ID.")
+            if (!savedScans.addNow()) throw FlowException("Too many face scans. Please try again in a few minutes.")
             faceCheck = FaceCheck.Capturing(matcher, idPhotoFaceprint)
             val similarity = capture.await()
+            savedScans.clear()
             faceCheck = FaceCheck.Signing
             val appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
             val signedData = withContext(Dispatchers.Default) {
@@ -84,6 +89,25 @@ internal fun FaceScanScreen(mode: FacematchMode, document: Document, onScan: (Re
             }
         }
         FaceCheck.Signing -> Busy("Got it. Confirming the face check…")
+    }
+}
+
+/** When the latest face scans started. They outlast a restart of the app, and a face that matches clears them. */
+private class SavedFaceScans(context: Context) {
+    private val storage = context.getSharedPreferences("id.zkpassport.sdk", Context.MODE_PRIVATE)
+
+    /** False when there were too many scans lately. */
+    fun addNow(): Boolean {
+        val earlier = storage.getString(KEY, null)?.split(",")?.map { it.toULong() }.orEmpty()
+        val scans = addFaceScan(earlier, now = (System.currentTimeMillis() / 1000).toULong()) ?: return false
+        storage.edit().putString(KEY, scans.joinToString(",")).apply()
+        return true
+    }
+
+    fun clear() = storage.edit().remove(KEY).apply()
+
+    private companion object {
+        const val KEY = "face_scans"
     }
 }
 

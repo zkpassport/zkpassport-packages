@@ -4,6 +4,7 @@ import { sha256 } from "@noble/hashes/sha2.js"
 import {
   calculateAttestedDigest,
   calculateTier2PrivateNullifier,
+  type CircuitRevocationProof,
   getPortraitHash,
   isChiplessPassport,
 } from "./circuits/attested-id"
@@ -50,6 +51,7 @@ import { type AddressEvidence, type CanonicalAddress } from "./proof-of-address/
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
 import { countryCodeAlpha2ToAlpha3, normalizeCountryCode } from "./country/country"
 import { computeMerkleProof } from "./merkle-tree"
+import type { IMTMerkleProof } from "./merkle-tree/async-imt"
 import {
   extractTBS,
   getDSCSignatureHashAlgorithm,
@@ -57,13 +59,15 @@ import {
 } from "./passport/passport-reader"
 import {
   buildMerkleTreeFromMasterlists,
-  buildMerkleTreeFromRevocations,
   CERT_TYPE_CSCA,
   CERTIFICATE_MERKLE_TREE_HEIGHT,
   getCertificateLeafHash,
   getCertificateLeafHashes,
   getCertificateMerkleProofFromFile,
+  getRevocationExclusionProofFromFile,
   isCscaCertificate,
+  type OrderedMerkleExclusionProof,
+  REVOCATION_MERKLE_TREE_HEIGHT,
   tagsArrayToBitsFlag,
 } from "./registry"
 import type {
@@ -92,6 +96,7 @@ import {
   getHashAlgorithmLength,
   getUnixTimestamp,
   leftPadArrayWithZeros,
+  normaliseHex,
   rightPadArrayWithZeros,
 } from "./utils"
 import { DSC } from "./passport/dsc"
@@ -563,6 +568,28 @@ export function getDSCSignatureAlgorithmHashAlgorithm(passport: PassportViewMode
   }
 }
 
+function toCircuitRevocationProof({
+  lowerProof,
+  upperProof,
+}: OrderedMerkleExclusionProof): CircuitRevocationProof {
+  const toPlace = ({ leaf, leafIndex, siblings }: IMTMerkleProof) => ({
+    leaf: normaliseHex(BigInt(leaf)),
+    leaf_index: normaliseHex(BigInt(leafIndex)),
+    sibling_path: siblings.flat().map((node) => normaliseHex(BigInt(node))),
+  })
+  // The circuit ignores the left place when the right one is the first of the tree
+  const unusedPlace = {
+    leaf: normaliseHex(0n),
+    leaf_index: normaliseHex(0n),
+    sibling_path: Array<string>(REVOCATION_MERKLE_TREE_HEIGHT).fill(normaliseHex(0n)),
+  }
+  return {
+    left: lowerProof ? toPlace(lowerProof) : unusedPlace,
+    right: toPlace(upperProof),
+  }
+}
+
+/** Get the inputs of the circuit that verifies a passport's DSC. Throws if the DSC is revoked. */
 export async function getDSCCircuitInputs(
   passport: PassportViewModel,
   salt: bigint,
@@ -583,8 +610,16 @@ export async function getDSCCircuitInputs(
   // Get the CSCA for this passport's DSC using the async version with signature verification fallback
   const csca = await getCscaForPassportAsync(passport.sod.certificate, packagedCerts.certificates)
   if (!csca) throw new Error("Could not find CSCA for DSC")
-  const revocationTree = await buildMerkleTreeFromRevocations(packagedCerts.revocations ?? [])
   const masterlistTree = await buildMerkleTreeFromMasterlists(packagedCerts.masterlists ?? [])
+  const exclusionProof = await getRevocationExclusionProofFromFile(
+    packagedCerts,
+    {
+      fingerprint: csca.fingerprint!,
+      serial: passport.sod.certificate.tbs.serialNumber.toHex(),
+    },
+    masterlistTree.root,
+  )
+  if (!exclusionProof) throw new Error("The DSC is revoked")
   // Generate the certificate tree merkle proof
   const cscaLeaf = await getCertificateLeafHash(csca, { version: schemaVersion })
   const tags = tagsArrayToBitsFlag(csca.tags ?? [])
@@ -593,7 +628,7 @@ export async function getDSCCircuitInputs(
     (await getCertificateMerkleProofFromFile(
       packagedCerts,
       cscaLeaf,
-      revocationTree.root,
+      exclusionProof.root,
       masterlistTree.root,
     ))
   // Rebuilding the tree hashes every certificate, which takes seconds on a phone,
@@ -617,7 +652,8 @@ export async function getDSCCircuitInputs(
     country: csca.country,
     csc_expiry: csca.validity.not_after,
     csc_fingerprint: csca.fingerprint!,
-    revocation_tree_root: revocationTree.root,
+    revocation_tree_root: exclusionProof.root,
+    revocation_proof: toCircuitRevocationProof(exclusionProof),
     masterlist_tree_root: masterlistTree.root,
     salt: `0x${salt.toString(16)}`,
   }

@@ -61,17 +61,24 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
     private let segmentCount = Int(headCirclePartCount())
     private var headCircle: HeadCircle?
     private var nextSegment = 0
+    private var shownProgress: HeadCircleProgress?
     private var ringLayers: [CAShapeLayer] = []
     private let arrow = CAShapeLayer()
     private var ringGeometry = (center: CGPoint.zero, rx: CGFloat(0), ry: CGFloat(0))
     private let litColor = UIColor(red: 0.96, green: 0.80, blue: 0.36, alpha: 1)   // gold
     private let unlitColor = UIColor.white.withAlphaComponent(0.18)
 
+    private static let savedScansKey = "id.zkpassport.sdk.faceScans"
+    private let maxScanTime: CFTimeInterval = 60
+    private var startedAt: CFTimeInterval = 0
+
     // Real-time matching state.
     private let matcher = FaceMatcher()
     private var embedding = false
     private var framesSinceEmbed = 6      // the first comparison starts at once
-    private var matched = false
+    private let comparisons = PhotoComparisons()
+    private var matched: Bool { comparisons.enoughMatch() }
+    // The last faceprint that matched the passport
     private var matchCosine: Float = 0
     private var liveFaceprint: [Float] = []
     private var lastFaceSeenAt: CFTimeInterval = 0
@@ -153,8 +160,19 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.alwaysDiscardsLateVideoFrames = true
         if session.canAddOutput(output) { session.addOutput(output) }
-        session.commitConfiguration(); session.startRunning()
+        session.commitConfiguration()
+        guard !needsMatch || saveScanStart() else {
+            finish(.failure(err("Too many face scans. Please try again in a few minutes."))); return
+        }
+        session.startRunning()
+        startedAt = CACurrentMediaTime()
         DispatchQueue.main.async { self.attachPreview(); self.prompt("Position your face in the oval") }
+    }
+    private func saveScanStart() -> Bool {
+        let earlier = UserDefaults.standard.array(forKey: Self.savedScansKey) as? [UInt64] ?? []
+        guard let scans = addFaceScan(earlierScans: earlier, now: UInt64(Date().timeIntervalSince1970)) else { return false }
+        UserDefaults.standard.set(scans, forKey: Self.savedScansKey)
+        return true
     }
     private func attachPreview() {
         let l = AVCaptureVideoPreviewLayer(session: session); l.videoGravity = .resizeAspectFill
@@ -224,8 +242,9 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
     }
 
     private func show(_ progress: HeadCircleProgress) {
+        shownProgress = progress
         // The ring's arrow shows where to move next: a text that changed with it could not be read while moving
-        prompt("Move your head slowly to complete the circle")
+        prompt("Move your head slowly in a circle and follow the arrow")
         nextSegment = Int(progress.nextPart)
         let next = nextSegment
         DispatchQueue.main.async {
@@ -255,6 +274,12 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
 
     func captureOutput(_ o: AVCaptureOutput, didOutput sb: CMSampleBuffer, from c: AVCaptureConnection) {
         guard !finished, stage != .done, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        if needsMatch, CACurrentMediaTime() - startedAt > maxScanTime {
+            finished = true
+            let neverMatched = liveFaceprint.isEmpty
+            finish(.failure(neverMatched ? ZkPassportError.FaceDoesNotMatch : err("The face scan took too long. Please try again.")))
+            return
+        }
         let req = VNDetectFaceRectanglesRequest()
         // This revision reports the up/down tilt and gives all angles as smooth values; the ring needs both
         req.revision = VNDetectFaceRectanglesRequestRevision3
@@ -265,7 +290,7 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
               faceIsCloseEnough(face: face.inFrame) else {
             setOval(.systemRed.withAlphaComponent(0.8))
             if stage == .positioning {
-                heldFrames = 0; matched = false
+                heldFrames = 0; comparisons.clear()
                 prompt("Center your face in the oval")
             } else if CACurrentMediaTime() - lastFaceSeenAt > maxFaceGap {
                 restartFaceCheck()
@@ -275,7 +300,7 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
         lastFaceSeenAt = CACurrentMediaTime()
         let centered = faceIsCentered(face: face.inFrame)
         if expectsFrontalFace && !centered {
-            heldFrames = 0; matched = false
+            heldFrames = 0; comparisons.clear()
             setOval(.systemRed.withAlphaComponent(0.8))
             prompt("Center your face in the oval")
             return
@@ -311,9 +336,12 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
             }
         case .liveness:
             setOval(.systemGreen)
+            guard let headCircle else { return }
             // As the head sweeps a circle it points at every ring segment in turn
-            if let segment = headCircle?.unlitPartPointedAt(pose: headPose(face)), !embedding, let jpeg = jpeg(pb) {
-                confirmSegment(segment, jpeg)
+            if let segment = headCircle.follow(pose: headPose(face)) {
+                if !embedding, let jpeg = jpeg(pb) { confirmSegment(segment, jpeg) }
+            } else if headCircle.progress() != shownProgress {
+                show(headCircle.progress())
             }
         case .finalMatch:
             setOval(.systemYellow)
@@ -328,7 +356,7 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
             guard self.similarity(faceprint, frontalFaceprint) >= FaceMatcher.threshold,
                   let progress = self.headCircle?.light(part: segment) else { return }
             if progress.isComplete {
-                self.lightSegment(Int(segment))
+                for (i, isLit) in progress.litParts.enumerated() where isLit { self.lightSegment(i) }
                 self.startFinalMatch()
             } else {
                 self.show(progress)
@@ -338,7 +366,7 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
 
     private func startFinalMatch() {
         stage = .finalMatch
-        framesSinceEmbed = 6
+        comparisons.clear(); framesSinceEmbed = 6
         DispatchQueue.main.async {
             self.arrow.isHidden = true
             self.ringLayers.forEach { $0.removeAnimation(forKey: "pulse") }
@@ -347,7 +375,7 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
 
     private func restartFaceCheck() {
         stage = .positioning
-        matched = false; framesSinceEmbed = 6
+        comparisons.clear(); framesSinceEmbed = 6
         headCircle = nil
         DispatchQueue.main.async {
             self.ringLayers.forEach {
@@ -371,9 +399,10 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
     private func matchPassport(_ jpeg: Data) {
         guard let passportFaceprint = referenceFaceprint else { return }
         embedInBackground(jpeg) { faceprint in
+            let cosine = self.similarity(faceprint, passportFaceprint)
+            guard self.comparisons.add(similarity: cosine) else { return }
             self.liveFaceprint = faceprint
-            self.matchCosine = self.similarity(faceprint, passportFaceprint)
-            self.matched = self.matchCosine >= FaceMatcher.threshold
+            self.matchCosine = cosine
             if self.matched && self.stage == .finalMatch {
                 self.bestFrontalJPEG = jpeg
                 self.capture()
@@ -407,6 +436,7 @@ final class FaceCaptureController: UIViewController, AVCaptureVideoDataOutputSam
 
     private func capture() {
         stage = .done; finished = true
+        UserDefaults.standard.removeObject(forKey: Self.savedScansKey)
         setOval(.systemGreen); prompt("Got it")
         if shouldAttest { attest() } else {
             guard let jpeg = bestFrontalJPEG ?? bestJPEG else { finish(.failure(err("No frame"))); return }

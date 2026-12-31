@@ -60,6 +60,7 @@ import id.zkpassport.sdk.core.FacematchMode
 import id.zkpassport.sdk.core.HeadCircle
 import id.zkpassport.sdk.core.HeadCircleProgress
 import id.zkpassport.sdk.core.HeadPose
+import id.zkpassport.sdk.core.PhotoComparisons
 import id.zkpassport.sdk.core.ZkPassportException
 import id.zkpassport.sdk.core.faceIsCentered
 import id.zkpassport.sdk.core.faceIsCloseEnough
@@ -72,7 +73,7 @@ import kotlinx.coroutines.delay
 
 /**
  * The front camera with an oval for the user's face, with the look and the rules of the iOS SDK's face screen.
- * Gives how similar the live face is to the ID's photo once the two match. Fails when they did not match for a
+ * Gives how similar the live face is to the ID's photo once the two match. Fails when that takes longer than a
  * minute.
  */
 @Composable
@@ -118,12 +119,14 @@ internal fun FaceCaptureScreen(
     }
 
     LaunchedEffect(Unit) {
-        while (true) {
-            val timeLeft = TIMEOUT_MILLISECONDS - (SystemClock.elapsedRealtime() - faceCheck.lastMatchAt)
-            if (timeLeft <= 0) break
-            delay(timeLeft)
-        }
-        onCapture(Result.failure(ZkPassportException.FaceDoesNotMatch()))
+        delay(TIMEOUT_MILLISECONDS)
+        val neverMatched = faceCheck.similarity == 0f
+        onCapture(
+            Result.failure(
+                if (neverMatched) ZkPassportException.FaceDoesNotMatch()
+                else FlowException("The face scan took too long. Please try again."),
+            ),
+        )
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -139,7 +142,7 @@ private const val SNAPSHOT_JPEG_QUALITY = 40
 private const val FRAMES_BETWEEN_FACEPRINTS = 1
 private const val TIMEOUT_MILLISECONDS = 60_000L
 
-/** Regular mode ends at the third frame in a row with a matched face, which brings a second faceprint that matches. */
+/** Regular mode ends at the third frame in a row with a matched face. */
 private const val HELD_FRAMES_TO_CAPTURE = 3
 
 /** How long the face may be missing during the head circle: the detector loses it for a moment at strong head tilts. */
@@ -160,7 +163,7 @@ private val centerFacePrompt = Prompt("Center your face in the oval")
 private val matchingPrompt = Prompt("Hold still, matching your photo…", isMatching = true)
 private val lookAtCameraPrompt = Prompt("Now look at the camera", isMatching = true)
 // The ring's arrow shows where to move next: a text that changed with it could not be read while moving
-private val headCirclePrompt = Prompt("Move your head slowly to complete the circle")
+private val headCirclePrompt = Prompt("Move your head slowly in a circle and follow the arrow")
 
 /** What the camera screen shows after a frame. The ring of the head circle shows once the circle has started. */
 private data class FaceCaptureStatus(val oval: Oval, val prompt: Prompt, val headCircle: HeadCircleProgress? = null)
@@ -170,16 +173,16 @@ private val statusBeforeFirstFrame = FaceCaptureStatus(Oval.NoFrameYet, Prompt("
 /**
  * Checks the camera's frames by the rules of the iOS SDK's face screen. The face has to be in the oval and match
  * the ID's photo. Regular mode then ends once the face still matches a moment later. Strict mode asks for the
- * head circle, where the frame of each part has to show the matched face, and then for one more match with the
+ * head circle, where the frame of each part has to show the matched face, and then for another match with the
  * ID's photo. It runs on the face library's thread.
  */
 private class LiveFaceCheck(private val matcher: FaceMatcher, idPhotoFaceprint: FloatArray, private val mode: FacematchMode) {
     private val idPhotoFaceprint = idPhotoFaceprint.normalized()
     private var framesSinceFaceprint = FRAMES_BETWEEN_FACEPRINTS
-    private var isMatched = false
+    private val comparisons = PhotoComparisons()
     private var heldFrames = 0
 
-    /** The last faceprint of the live face while it looked at the camera. */
+    /** The last faceprint that matched the ID's photo. */
     private var frontalFaceprint = FloatArray(0)
 
     /** Null until the face matches in strict mode. */
@@ -190,13 +193,9 @@ private class LiveFaceCheck(private val matcher: FaceMatcher, idPhotoFaceprint: 
     var isDone = false
         private set
 
-    /** How similar the live face was to the ID's photo when the two were last compared. */
-    var similarity = 0f
-        private set
-
-    /** When the live face last matched the ID's photo. The head circle has no time limit, as on iPhone. */
+    /** How similar the live face was to the ID's photo at the last match, or 0 before the first one. */
     @Volatile
-    var lastMatchAt = SystemClock.elapsedRealtime()
+    var similarity = 0f
         private set
 
     fun onFrame(snapshot: Snapshot): FaceCaptureStatus = statusAfter(snapshot).also { shownStatus = it }
@@ -211,13 +210,10 @@ private class LiveFaceCheck(private val matcher: FaceMatcher, idPhotoFaceprint: 
             return if (isShortGap) shownStatus.copy(oval = Oval.FaceNotInPlace) else restart()
         }
         lastFaceSeenAt = now
-        if (circle != null && !circle.progress().isComplete) {
-            lastMatchAt = now
-            return statusAfterHeadCircleFrame(circle, snapshot, face)
-        }
+        if (circle != null && !circle.progress().isComplete) return statusAfterHeadCircleFrame(circle, snapshot, face)
 
         if (!faceIsCentered(place)) {
-            isMatched = false
+            comparisons.clear()
             heldFrames = 0
             return status(Oval.FaceNotInPlace, centerFacePrompt)
         }
@@ -225,18 +221,20 @@ private class LiveFaceCheck(private val matcher: FaceMatcher, idPhotoFaceprint: 
         if (framesSinceFaceprint >= FRAMES_BETWEEN_FACEPRINTS) {
             framesSinceFaceprint = 0
             matcher.faceprint(snapshot.jpeg, face)?.normalized()?.let { live ->
-                frontalFaceprint = live
-                similarity = similarityOf(live, idPhotoFaceprint)
-                isMatched = similarity >= FaceMatcher.THRESHOLD
-                isNewMatch = isMatched
+                val liveSimilarity = similarityOf(live, idPhotoFaceprint)
+                isNewMatch = comparisons.add(liveSimilarity)
+                if (isNewMatch) {
+                    frontalFaceprint = live
+                    similarity = liveSimilarity
+                }
             }
         } else {
             framesSinceFaceprint += 1
         }
-        if (isNewMatch) lastMatchAt = now
+        val isMatched = comparisons.enoughMatch()
 
         return when {
-            circle != null -> if (isNewMatch) done() else status(Oval.Matching, lookAtCameraPrompt)
+            circle != null -> if (isNewMatch && isMatched) done() else status(Oval.Matching, lookAtCameraPrompt)
             !isMatched -> {
                 heldFrames = 0
                 status(Oval.Matching, matchingPrompt)
@@ -252,20 +250,21 @@ private class LiveFaceCheck(private val matcher: FaceMatcher, idPhotoFaceprint: 
     }
 
     private fun statusAfterHeadCircleFrame(circle: HeadCircle, snapshot: Snapshot, face: DetectedFace): FaceCaptureStatus {
-        val part = circle.unlitPartPointedAt(face.headPose) ?: return headCircleStatus(circle.progress())
+        val part = circle.follow(face.headPose) ?: return headCircleStatus(circle.progress())
         val turnedFaceprint = matcher.faceprint(snapshot.jpeg, face)?.normalized()
         if (turnedFaceprint == null || similarityOf(turnedFaceprint, frontalFaceprint) < FaceMatcher.THRESHOLD) {
             return headCircleStatus(circle.progress())
         }
         val progress = circle.light(part)
         if (!progress.isComplete) return headCircleStatus(progress)
+        comparisons.clear()
         framesSinceFaceprint = FRAMES_BETWEEN_FACEPRINTS
         return status(Oval.Matching, lookAtCameraPrompt)
     }
 
     private fun restart(): FaceCaptureStatus {
         headCircle = null
-        isMatched = false
+        comparisons.clear()
         heldFrames = 0
         framesSinceFaceprint = FRAMES_BETWEEN_FACEPRINTS
         return status(Oval.FaceNotInPlace, centerFacePrompt)

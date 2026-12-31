@@ -594,9 +594,9 @@ extension PassportReader : NFCTagReaderSessionDelegate {
     }
     
     public func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
-        Log.debug( "tagReaderSession:didDetect - \(tags[0])" )
+        Log.debug( "tagReaderSession:didDetect" )
         if tags.count > 1 {
-            Log.debug( "tagReaderSession:more than 1 tag detected! - \(tags)" )
+            Log.debug( "tagReaderSession:more than 1 tag detected!" )
 
             let errorMessage = NFCViewDisplayMessage.error(.MoreThanOneTagFound)
             self.invalidateSession(errorMessage: errorMessage, error: PassportReaderError.MoreThanOneTagFound)
