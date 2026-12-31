@@ -79,8 +79,12 @@ extension DocumentReaderResults {
             reasons.append(.sidesMismatch)
         }
         if portraitField == nil { reasons.append(.portraitMissing) }
-        if optical.imageQA == .error { reasons.append(.imageQuality) }
-        if isOccluded { reasons.append(.occluded) }
+        // A covered page also fails Regula's image quality verdict: one cause, one text
+        if isOccluded {
+            reasons.append(.occluded)
+        } else if optical.imageQA == .error {
+            reasons.append(.imageQuality)
+        }
         // Regula's verdict also weighs the printed date, and a misread one made a valid passport expired
         if !mrz.isEmpty, mrzExpired(mrz) ?? (optical.expiry == .error) { reasons.append(.expired) }
         if status.captureProcessIntegrity == .error { reasons.append(.deviceIntegrity) }
