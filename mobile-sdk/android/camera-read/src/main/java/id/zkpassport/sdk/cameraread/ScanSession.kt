@@ -233,7 +233,7 @@ internal class ScanSession(private val activity: Activity, private val twoSided:
         unseenSinceMs = null
         val position = positions.first()
         val start = tiltStartPosition ?: position.also { tiltStartPosition = it }
-        // Regula's angle sometimes jumps by 90 degrees while the ID stays in place
+        // Regula sometimes adds 90 degrees to the angle while the ID stays in place
         val turn = abs(position.angle - start.angle) % 90
         val jumped = minOf(turn, 90 - turn) > MAX_TURN_DEGREES || position.width < start.width * MIN_WIDTH_SHARE
         awaySinceMs = if (jumped) awaySinceMs ?: now else null

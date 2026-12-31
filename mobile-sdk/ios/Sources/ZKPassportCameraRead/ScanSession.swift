@@ -194,7 +194,7 @@ final class ScanSession {
         unseenSince = nil
         let start = tiltStartPosition ?? position
         tiltStartPosition = start
-        // Regula's angle sometimes jumps by 90 degrees while the ID stays in place
+        // Regula sometimes adds 90 degrees to the angle while the ID stays in place
         let turn = abs(position.angle - start.angle).truncatingRemainder(dividingBy: 90)
         let jumped = min(turn, 90 - turn) > maxTurnDegrees || position.size.width < start.size.width * minWidthShare
         awaySince = jumped ? awaySince ?? .now : nil
