@@ -1,11 +1,14 @@
 import type { AllowedVerificationMethod, VerificationMethod } from "./verification-method"
 export * from "./verification-method"
+export * from "./attestation-type"
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import type { SOD } from "../passport"
 import type { CountryCode, CountryName } from "./countries"
 import type { CountryAlpha2Code } from "../country/country"
 import type { DigestAlgorithm, SignatureAlgorithm } from "../cms/types"
+import type { AddressLocation } from "../proof-of-address/attestation"
+import type { DocumentAddress } from "../proof-of-address/types"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import { packBeBytesIntoFields } from "@/utils"
 export type { DigestAlgorithm, SignatureAlgorithm }
@@ -61,6 +64,8 @@ export type PassportViewModel = {
   sod: SOD
   appVersion: string
   aadhaar?: AadhaarCredential
+  /** The address the document carries, once the user confirmed it at scan; absent when it has none */
+  address?: DocumentAddress
 }
 
 export type AadhaarCredential = {
@@ -159,6 +164,9 @@ export type DisclosableIDCredential =
   | "document_type"
   | "issuing_country"
   | "gender"
+
+/** A key a request can disclose: an ID credential, or the holder's address */
+export type DisclosableCredential = DisclosableIDCredential | "address"
 
 export type NumericalIDCredential = "age" | "birthdate" | "expiry_date"
 
@@ -283,13 +291,30 @@ export type FacematchResult = {
   passed: boolean
 }
 
+type AddressConfig = {
+  disclose?: boolean
+}
+
 export type Query = {
   [key in IDCredential]?: IDCredentialConfig
 } & {
   bind?: BoundData
   sanctions?: SanctionsConfig
   facematch?: FacematchConfig
+  /** What a request asks of the holder's address */
+  address?: AddressConfig
   policy?: string
+}
+
+type AddressResult = {
+  disclose?: { result: string }
+  verificationMethod: VerificationMethod
+  /** Read from a document, or declared by the user (tier 3) */
+  source: "document" | "self_declared"
+  /** Whether the ID that proves identity supplied the address, or a second document matched to its face */
+  holderLink: "same_document" | "face_match"
+  /** The reading a self-declared address always carries; no other address has one */
+  location?: AddressLocation
 }
 
 export type QueryResult = {
@@ -298,6 +323,8 @@ export type QueryResult = {
   bind?: BoundData
   sanctions?: SanctionsResult
   facematch?: FacematchResult
+  /** What a proof reports about the holder's address */
+  address?: AddressResult
 }
 
 export type AgeCommittedInputs = {
@@ -355,6 +382,11 @@ export type SanctionsCommittedInputs = {
   isStrict: boolean
 }
 
+/** An address proof's committed inputs, the bytes of encodeAddressCommittedInputs */
+export type AddressCommittedInputs = {
+  bytes: number[]
+}
+
 export type CommittedInputs =
   | AgeCommittedInputs
   | CountryCommittedInputs
@@ -363,6 +395,7 @@ export type CommittedInputs =
   | BindCommittedInputs
   | SanctionsCommittedInputs
   | FacematchCommittedInputs
+  | AddressCommittedInputs
 
 /** The base circuit of a Tier 2 verification, an ID read by camera attested by the device */
 export type AttestedIdCircuitName = "attested_id_ios" | `attested_id_android_${string}`
@@ -396,6 +429,8 @@ export type DisclosureCircuitName =
   | "bind_evm"
   | "facematch"
   | "facematch_evm"
+  | "address"
+  | "address_evm"
 
 export type ProofResult = {
   proof?: string
@@ -442,6 +477,8 @@ export type QRCodeData = {
   bridgeEnvelopeVersion?: 1 | 2
   // The credentials the service accepts; null means the default policy
   allowedVerificationMethods: AllowedVerificationMethod[] | null
+  // The credentials the service accepts for an address; null or absent means the ones it accepts for the ID
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[] | null
   // What the user said on the hosted page about the document they will add, if asked
   issuingCountry?: string | null
   documentType?: string | null

@@ -1,5 +1,4 @@
-import type { VerificationTier } from "@zkpassport/utils"
-import type { SupportedDocument } from "./tierCoverage"
+import type { IdTier, SupportedDocument } from "./tierCoverage"
 
 export type MapColorBy = "tier" | "certificates"
 
@@ -30,7 +29,7 @@ export interface CountryData {
       certificatesWithoutPeriods: number
     }
     hasRecentUpdate?: boolean
-    tier?: VerificationTier | null
+    tier?: IdTier | null
     documents?: SupportedDocument[]
   }
 }

@@ -14,6 +14,7 @@ export async function verifyWithVerifierApi({
   devMode,
   oprfKeyId,
   allowedVerificationMethods,
+  allowedAddressVerificationMethods,
 }: {
   proofs: Array<ProofResult>
   originalQuery: Query
@@ -24,6 +25,7 @@ export async function verifyWithVerifierApi({
   devMode?: boolean
   oprfKeyId?: string
   allowedVerificationMethods?: AllowedVerificationMethod[]
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[]
 }): Promise<VerificationResult | null> {
   try {
     const response = await fetch(`${VERIFIER_API_BASE_URL}/verify`, {
@@ -36,6 +38,7 @@ export async function verifyWithVerifierApi({
         serviceConfig: { domain, scope, validityPeriodInSeconds: validity, devMode },
         oprfKeyId,
         allowedVerificationMethods,
+        allowedAddressVerificationMethods,
       }),
       signal: AbortSignal.timeout(60000),
     })
@@ -63,6 +66,7 @@ export async function verifyWithVerifierApi({
       uniqueIdentifierType: body.uniqueIdentifierType,
       verified: true,
       verificationMethod: body.verificationMethod,
+      addressVerificationMethod: body.addressVerificationMethod,
     }
   } catch (e) {
     console.warn("Verifier API call failed:", e)

@@ -107,6 +107,7 @@ contract Tier2VerificationTest is Test {
         assertTrue(VerificationMethods.isVerifiable(201));
         assertFalse(VerificationMethods.isVerifiable(0));
         assertFalse(VerificationMethods.isVerifiable(300));
+        assertFalse(VerificationMethods.isVerifiable(301));
         // In a tier's range but proven by no circuit yet
         assertFalse(VerificationMethods.isVerifiable(102));
         assertFalse(VerificationMethods.isVerifiable(199));
@@ -121,7 +122,9 @@ contract Tier2VerificationTest is Test {
         assertEq(VerificationMethods.tierOf(200), 2);
         assertEq(VerificationMethods.tierOf(299), 2);
         assertEq(VerificationMethods.tierOf(300), 0);
+        assertEq(VerificationMethods.tierOf(301), 0);
         assertFalse(VerificationMethods.isAllowed(300, _entries(3)));
+        assertFalse(VerificationMethods.isAllowed(301, _entries(3)));
         assertFalse(VerificationMethods.isAllowed(5, _entries(0)));
         assertTrue(VerificationMethods.isAllowed(201, _entries(2)));
     }

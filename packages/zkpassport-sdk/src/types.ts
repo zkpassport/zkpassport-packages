@@ -7,7 +7,7 @@ import {
   QueryResult,
   SanctionsCountries,
   SanctionsLists,
-  DisclosableIDCredential,
+  DisclosableCredential,
   FacematchMode,
   ProofResult,
   SupportedChain,
@@ -37,6 +37,7 @@ export type QueryResultErrors = {
       | "bind"
       | "facematch"
       | "sanctions"
+      | "address"
   ]: {
     disclose?: QueryResultError<string | number | Date>
     gte?: QueryResultError<number | Date>
@@ -101,6 +102,8 @@ export type VerificationResult = {
    * signature, so it is not proof against fabricated documents.
    */
   verificationMethod?: VerificationMethod
+  /** The scheme the address was verified with, when the request asked about the address */
+  addressVerificationMethod?: VerificationMethod
   queryResultErrors?: Partial<QueryResultErrors>
 }
 
@@ -319,10 +322,10 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
     value: IDCredentialValue<T>[],
   ) => QueryBuilder
   /**
-   * Requires this attribute to be disclosed.
+   * Requires this attribute to be disclosed. `"address"` discloses the holder's whole address.
    * @param key The attribute to disclose.
    */
-  disclose: (key: DisclosableIDCredential) => QueryBuilder
+  disclose: (key: DisclosableCredential) => QueryBuilder
   /**
    * Binds a value to the request.
    * @param key The key of the value to bind.
@@ -363,6 +366,12 @@ export type QueryBuilder<T extends "online" | "offline" = "online"> = {
    * Best for lower security requirements that requires fast verification such as age verification.
    */
   facematch: (mode?: FacematchMode) => QueryBuilder
+  /**
+   * Requires a proof of the ID holder's address, by the verification methods the service's
+   * `allowedAddressVerificationMethods` accepts, without disclosing it. `.disclose("address")`
+   * also asks for the address itself.
+   */
+  address: () => QueryBuilder
   // @internal Seed from an already-built (serialized) Query, replacing anything
   // set so far. Used by the hosted popup.
   raw: (query: Query) => QueryBuilder<T>

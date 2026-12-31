@@ -94,6 +94,17 @@ describe("createMockPassport", () => {
     expect(Array.from(hash)).toEqual(dg1.hash)
   })
 
+  test("carries a DG11 the SOD hashes, when given one, and none by default", async () => {
+    const dg11 = Uint8Array.from([0x6b, 0x05, 0x5f, 0x42, 0x02, 0x41, 0x42])
+    const passport = createMockPassport({ dg11 })
+    const group = passport.dataGroups.find((group) => group.groupNumber === 11)!
+
+    expect(group.value).toEqual(Array.from(dg11))
+    expect(group.hash).toEqual(Array.from(sha256(dg11)))
+    expect(await verifySodSignature(passport)).toBe(true)
+    expect(createMockPassport().dataGroups.map((group) => group.groupNumber)).toEqual([1, 2])
+  })
+
   test.each(SIGNATURES)(
     "with %s, signs with a %s DSC that a ZKR CSCA signed",
     async (signature, key) => {

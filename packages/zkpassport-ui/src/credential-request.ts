@@ -1,4 +1,4 @@
-import { NullifierType } from "@zkpassport/sdk"
+import { NullifierType, VerificationTier } from "@zkpassport/sdk"
 import type {
   AllowedVerificationMethod,
   QueryBuilder,
@@ -37,6 +37,11 @@ export type CredentialProofRequest = {
    * will take; undefined leaves the default, tier 1 only
    */
   allowedVerificationMethods?: AllowedVerificationMethod[]
+  /**
+   * The verification methods the policy accepts for the address it requires, passed on to the app
+   * so it proves an address issue() will take; undefined when the policy requires no address
+   */
+  allowedAddressVerificationMethods?: AllowedVerificationMethod[]
   query: (qb: QueryBuilder) => QueryBuilderResult
 }
 
@@ -92,6 +97,12 @@ export async function buildCredentialProofRequest(
     allowedVerificationMethods: requirements.allowedVerificationMethods?.length
       ? (requirements.allowedVerificationMethods as AllowedVerificationMethod[])
       : undefined,
+    // The contract reads an empty list as tier 1 only; the SDK accepts nothing from one
+    allowedAddressVerificationMethods: requirements.address
+      ? requirements.address.allowedVerificationMethods?.length
+        ? (requirements.address.allowedVerificationMethods as AllowedVerificationMethod[])
+        : [VerificationTier.GOVERNMENT_SIGNED]
+      : undefined,
     query: (qb) => {
       let q = qb
       if (requirements.minAge > 0) q = q.gte("age", requirements.minAge)
@@ -113,6 +124,7 @@ export async function buildCredentialProofRequest(
       const facematchMode =
         uniqueIdentifierType === NullifierType.SALTED ? "strict" : requirements.facematchMode
       if (facematchMode) q = q.facematch(facematchMode)
+      if (requirements.address) q = q.address()
       return q.bind("user_address", wallet).bind("chain", chain).done()
     },
   }

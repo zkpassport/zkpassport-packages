@@ -261,6 +261,7 @@ function VerifyStep({
         uniqueIdentifierType: options.uniqueIdentifierType,
         oprfKeyId: options.oprfKeyId,
         allowedVerificationMethods: options.allowedVerificationMethods,
+        allowedAddressVerificationMethods: options.allowedAddressVerificationMethods,
         verifierMode: options.verifierMode,
       },
       query: options.query,
@@ -307,7 +308,11 @@ function VerifyStep({
     if (req.url) onAttempts(codeShown(attempts))
   }, [req.url])
 
-  const link = useRequestUrl(req.url, options, attempts.stalledAttempts)
+  const link = useRequestUrl(
+    req.url,
+    { ...options, asksAddress: !!req.query?.address },
+    attempts.stalledAttempts,
+  )
   const appClip = useContinueToAppClip(link.url, () => setConsented(true))
 
   const tryAgain = () => {

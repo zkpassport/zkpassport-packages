@@ -12,6 +12,7 @@ const CARRIED_FIELDS: ReadonlySet<string> = new Set<keyof Query>([
   "nationality",
   "sanctions",
   "facematch",
+  "address",
 ])
 
 /**
@@ -52,6 +53,13 @@ export function credentialRequirementsFromQuery(
     } else {
       unsupported.push({ field: "facematch", method: "mode" })
     }
+  }
+
+  // issue() publishes the proof's inputs, so a policy never asks for the address itself
+  if (query.address?.disclose) {
+    unsupported.push({ field: "address", method: "disclose" })
+  } else if (query.address) {
+    requirements.address = {}
   }
 
   for (const [field, config] of Object.entries(query)) {
@@ -98,6 +106,10 @@ export function credentialQueryFromRequirements(requirements: CredentialPolicyRe
 
   if (requirements.facematchMode) {
     query.facematch = { mode: requirements.facematchMode }
+  }
+
+  if (requirements.address) {
+    query.address = {}
   }
 
   return query

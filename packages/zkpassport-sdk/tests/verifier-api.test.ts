@@ -145,6 +145,30 @@ describe("verify() modes and the verifier API", () => {
     expect(accepted.verificationMethod).toBe(200)
   })
 
+  test("sends the address policy to the API and applies it to the API's verdict", async () => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      fetchedBodies.push(init?.body as string)
+      return Response.json({
+        verified: true,
+        uniqueIdentifier: "uid-1",
+        uniqueIdentifierType: 0,
+        addressVerificationMethod: 300,
+      })
+    }) as unknown as typeof globalThis.fetch
+    const zk = new ZKPassport("example.com")
+
+    const result = await zk.verify({
+      proofs,
+      originalQuery: { address: { disclose: true } } as any,
+      queryResult: { address: { disclose: { result: "1 MAIN ST" } } } as any,
+      verifierMode: "api",
+      allowedAddressVerificationMethods: [3],
+    })
+    expect(JSON.parse(fetchedBodies[0]).allowedAddressVerificationMethods).toEqual([3])
+    expect(result.verified).toBe(true)
+    expect(result.addressVerificationMethod).toBe(300)
+  })
+
   test("local never calls the API", async () => {
     localSpy.mockResolvedValue(notVerified)
     const zk = new ZKPassport("example.com")

@@ -5,7 +5,7 @@ import {NullifierType} from "@registry/lib/Types.sol";
 import {IRootVerifier} from "@registry/IRootVerifier.sol";
 import {ZKPassportCredentialsTestBase} from "./ZKPassportCredentialsTestBase.sol";
 import {ZKPassportCredentials} from "../src/ZKPassportCredentials.sol";
-import {PolicyEvaluatorV2} from "../src/PolicyEvaluatorV2.sol";
+import {PolicyEvaluatorV3} from "../src/PolicyEvaluatorV3.sol";
 import {MockEvaluatorV1_2} from "./mocks/MockEvaluatorV1_2.sol";
 import {MockResultEvaluator} from "./mocks/MockResultEvaluator.sol";
 import {MockRootVerifier, MockVerifierHelper} from "./mocks/MockVerifier.sol";
@@ -26,8 +26,8 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testEvaluatorRejectsZeroRootVerifier() public {
-        vm.expectRevert(PolicyEvaluatorV2.PolicyEvaluator__ZeroAddress.selector);
-        new PolicyEvaluatorV2(IRootVerifier(address(0)), true, NullifierType.SALTED_NULLIFIER);
+        vm.expectRevert(PolicyEvaluatorV3.PolicyEvaluator__ZeroAddress.selector);
+        new PolicyEvaluatorV3(IRootVerifier(address(0)), true, NullifierType.SALTED_NULLIFIER);
     }
 
     function testNoneEvaluatorIssuesNonUniquePolicies() public {
@@ -43,7 +43,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
         vm.prank(creator);
         uint256 policyId = zkPassportCredentials.createPolicy(
             bytes32(uint256(54)),
-            _requirements(0, PolicyEvaluatorV2.SanctionsMode.NONE, noCountries),
+            _requirements(0, PolicyEvaluatorV3.SanctionsMode.NONE, noCountries),
             30 days,
             "x",
             true,
@@ -52,7 +52,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
             false
         );
 
-        vm.expectRevert(PolicyEvaluatorV2.PolicyEvaluator__WrongNullifierType.selector);
+        vm.expectRevert(PolicyEvaluatorV3.PolicyEvaluator__WrongNullifierType.selector);
         zkPassportCredentials.issue(policyId, _paramsWithNullifierType(NullifierType.SALTED_NULLIFIER));
 
         // A NONE proof carries a zero nullifier, which the ledger cannot bind.
@@ -74,7 +74,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testCreatePolicyValidatesUnderTheCurrentEvaluator() public {
-        // V1_2-shaped bytes are a single word; V2's struct decode reverts on them.
+        // V1_2-shaped bytes are a single word; V3's struct decode reverts on them.
         vm.prank(creator);
         vm.expectRevert();
         zkPassportCredentials.createPolicy(
@@ -99,7 +99,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
         vm.prank(creator);
         uint256 v2PolicyId = zkPassportCredentials.createPolicy(
             bytes32(uint256(53)),
-            _requirements(0, PolicyEvaluatorV2.SanctionsMode.NONE, noCountries),
+            _requirements(0, PolicyEvaluatorV3.SanctionsMode.NONE, noCountries),
             30 days,
             "x",
             true,
@@ -110,7 +110,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
         _swapToV1_2();
         uint256 v1_2PolicyId = _createV1_2Policy();
 
-        // The V2 policy is still judged by V2 and enforces uniqueness: the nullifier is consumed.
+        // The V3 policy is still judged by V3 and enforces uniqueness: the nullifier is consumed.
         zkPassportCredentials.issue(v2PolicyId, _paramsWithNullifierType(NullifierType.SALTED_NULLIFIER));
         assertEq(zkPassportCredentials.nullifierWallet(v2PolicyId, mockVerifier.nullifier()), wallet);
 
@@ -131,7 +131,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
 
     function testPoliciesVerifyUnderTheirOwnRootVerifier() public {
         // Each evaluator pins its root verifier, so a swap also swaps verifiers for future
-        // policies only: breaking V1_2's verifier kills the V1_2 policy but not the V2 one, and
+        // policies only: breaking V1_2's verifier kills the V1_2 policy but not the V3 one, and
         // vice versa.
         uint256 v2PolicyId = _createDefaultPolicy();
         _swapToV1_2();
@@ -147,15 +147,15 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
         mockVerifier.setValid(false);
         zkPassportCredentials.issue(v1_2PolicyId, _params());
         assertEq(zkPassportCredentials.balanceOf(wallet, v1_2PolicyId), 1);
-        vm.expectRevert(PolicyEvaluatorV2.PolicyEvaluator__InvalidProof.selector);
+        vm.expectRevert(PolicyEvaluatorV3.PolicyEvaluator__InvalidProof.selector);
         zkPassportCredentials.issue(v2PolicyId, _params());
     }
 
-    function _createEditableV2Policy(bool enforceUniqueness) internal returns (uint256) {
+    function _createEditableV3Policy(bool enforceUniqueness) internal returns (uint256) {
         vm.prank(creator);
         return zkPassportCredentials.createPolicy(
             bytes32(uint256(55)),
-            _requirements(0, PolicyEvaluatorV2.SanctionsMode.NONE, noCountries),
+            _requirements(0, PolicyEvaluatorV3.SanctionsMode.NONE, noCountries),
             30 days,
             "x",
             enforceUniqueness,
@@ -166,7 +166,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testMigrateEvaluatorMovesPolicyToTheCurrentEvaluator() public {
-        uint256 policyId = _createEditableV2Policy(false);
+        uint256 policyId = _createEditableV3Policy(false);
         _swapToV1_2();
 
         vm.expectEmit(true, true, true, false);
@@ -182,7 +182,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testMigratedPolicyIssuesUnderTheNewEvaluator() public {
-        uint256 policyId = _createEditableV2Policy(false);
+        uint256 policyId = _createEditableV3Policy(false);
         _swapToV1_2();
         vm.prank(creator);
         zkPassportCredentials.migrateEvaluator(policyId, v1_2Requirements);
@@ -198,7 +198,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testMigrateEvaluatorValidatesUnderTheCurrentEvaluator() public {
-        uint256 policyId = _createEditableV2Policy(false);
+        uint256 policyId = _createEditableV3Policy(false);
         _swapToV1_2();
 
         vm.prank(creator);
@@ -207,7 +207,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testMigrateEvaluatorKeepsCredentialsAndBindings() public {
-        uint256 policyId = _createEditableV2Policy(true);
+        uint256 policyId = _createEditableV3Policy(true);
         zkPassportCredentials.issue(policyId, _params());
         bytes32 boundNullifier = mockVerifier.nullifier();
         _swapToV1_2();
@@ -229,7 +229,7 @@ contract ZKPassportCredentialsEvaluatorSwapTest is ZKPassportCredentialsTestBase
     }
 
     function testOnlyPolicyOwnerCanMigrateEvaluator() public {
-        uint256 policyId = _createEditableV2Policy(false);
+        uint256 policyId = _createEditableV3Policy(false);
         _swapToV1_2();
 
         vm.prank(wallet);

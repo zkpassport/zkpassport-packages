@@ -72,6 +72,7 @@ export type {
   Query,
   IDCredential,
   DisclosableIDCredential,
+  DisclosableCredential,
   IDCredentialValue,
   NumericalIDCredential,
   CountryName,

@@ -78,6 +78,7 @@ export async function buildCredentialCardOptions(
     verifierMode: "auto",
     uniqueIdentifierType: request.uniqueIdentifierType,
     allowedVerificationMethods: request.allowedVerificationMethods,
+    allowedAddressVerificationMethods: request.allowedAddressVerificationMethods,
     query: request.query,
     onReady: options.onReady,
     onRetryClicked: options.onRetryClicked,
