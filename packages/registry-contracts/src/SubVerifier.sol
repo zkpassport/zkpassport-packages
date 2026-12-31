@@ -190,14 +190,16 @@ contract SubVerifier {
     /**
      * @notice A device attested credential must open with an attested ID entry pinned to the
      *         expected attestation roots and app; any other credential must not carry one
+     * @param scopeHash The proof's scope, which decides the client apps accepted next to the ZKPassport app
      * @param verificationMethod The verification method from the proof's public inputs
      * @param committedInputs The committed inputs, already checked against the param commitments
      */
-    function _verifyDeviceAttestation(uint256 verificationMethod, bytes calldata committedInputs)
-        internal
-        pure
-        virtual
-    {
+    function _verifyDeviceAttestation(
+        RootRegistry _rootRegistry,
+        bytes32 scopeHash,
+        uint256 verificationMethod,
+        bytes calldata committedInputs
+    ) internal view virtual {
         if (VerificationMethods.tierOf(verificationMethod) == VerificationTier.DEVICE_ATTESTED) {
             (
                 bytes32 rootKeyHash,
@@ -208,7 +210,14 @@ contract SubVerifier {
             ) = InputsExtractor.getAttestedIdProofInputs(committedInputs);
             require(
                 AttestedId.isValid(
-                    verificationMethod, rootKeyHash, environment, appIdHash, integrityPublicKeyHash, mode
+                    _rootRegistry,
+                    scopeHash,
+                    verificationMethod,
+                    rootKeyHash,
+                    environment,
+                    appIdHash,
+                    integrityPublicKeyHash,
+                    mode
                 ),
                 "Invalid device attestation"
             );
@@ -221,11 +230,14 @@ contract SubVerifier {
     }
 
     /// @notice Anyone with a copy of an Aadhaar QR code could prove with it, so it needs a genuine face match
-    function _verifyAadhaarFaceMatch(bytes calldata committedInputs) internal pure {
+    function _verifyAadhaarFaceMatch(RootRegistry _rootRegistry, bytes32 scopeHash, bytes calldata committedInputs)
+        internal
+        view
+    {
         (bytes32 rootKeyHash, Environment environment, bytes32 appIdHash, bytes32 integrityPublicKeyHash,,) =
             InputsExtractor.readFacematchProofInputs(committedInputs);
         require(
-            FaceMatch.isGenuine(rootKeyHash, environment, appIdHash, integrityPublicKeyHash),
+            FaceMatch.isGenuine(_rootRegistry, scopeHash, rootKeyHash, environment, appIdHash, integrityPublicKeyHash),
             "Invalid Aadhaar face match"
         );
     }
@@ -353,17 +365,25 @@ contract SubVerifier {
         );
 
         // Issuer-signed and device-attested credentials both verify; a device attestation must be the
-        // ZKPassport app's. The app only proves tier 2 for services allowed to request it, and a
-        // service narrows what it accepts with `helper.enforceVerificationMethod(allowed, publicInputs)`
+        // ZKPassport app's or that of an app allowed for the proof's domain. The app only proves tier 2
+        // for services allowed to request it, and a service narrows what it accepts with
+        // `helper.enforceVerificationMethod(allowed, publicInputs)`
         uint256 verificationMethod = uint256(
             params.proofVerificationData
             .publicInputs[params.proofVerificationData.publicInputs.length
                     - PublicInput.VERIFICATION_METHOD_OFFSET_FROM_END]
         );
         require(VerificationMethods.isVerifiable(verificationMethod), "Verification method not supported");
-        _verifyDeviceAttestation(verificationMethod, params.committedInputs);
+        _verifyDeviceAttestation(
+            rootRegistry,
+            params.proofVerificationData.publicInputs[PublicInput.SCOPE_INDEX],
+            verificationMethod,
+            params.committedInputs
+        );
         if (verificationMethod == VerificationMethod.UIDAI_AADHAAR) {
-            _verifyAadhaarFaceMatch(params.committedInputs);
+            _verifyAadhaarFaceMatch(
+                rootRegistry, params.proofVerificationData.publicInputs[PublicInput.SCOPE_INDEX], params.committedInputs
+            );
         }
         _verifyAttestationRevocation(rootRegistry, verificationMethod, params.committedInputs, currentTimestamp);
 

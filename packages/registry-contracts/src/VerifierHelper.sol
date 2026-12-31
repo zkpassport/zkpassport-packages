@@ -15,7 +15,7 @@ import {StringUtils} from "./lib/StringUtils.sol";
 import {InputsExtractor} from "./lib/InputsExtractor.sol";
 import {SECONDS_BETWEEN_1900_AND_1970, PublicInput, AppAttest, RegistryID} from "./lib/Constants.sol";
 import {VerificationMethods} from "./lib/VerificationMethods.sol";
-import {AttestationRevocation} from "./lib/AttestedId.sol";
+import {AttestationRevocation, ClientApp} from "./lib/AttestedId.sol";
 import {ProofType, DisclosedData, BoundData, FaceMatchMode, Environment, OS, NullifierType} from "./lib/Types.sol";
 
 contract VerifierHelper {
@@ -436,6 +436,33 @@ contract VerifierHelper {
         view
         returns (bool)
     {
+        return _isFaceMatchVerified(faceMatchMode, os, committedInputs, bytes32(0));
+    }
+
+    /**
+     * @notice Checks if the proof is tied to a FaceMatch verification, from a ZKPassport app or from
+     *         an app that ZKPassport allowed for the proof's domain
+     * @param faceMatchMode The FaceMatch mode expected to be used in the verification
+     * @param os The operating system on which the proof should have been generated (Any (0), iOS (1), Android (2))
+     * @param committedInputs The committed inputs
+     * @param publicInputs The public inputs of the proof
+     * @return True if the proof is tied to a valid FaceMatch verification, false otherwise
+     */
+    function isFaceMatchVerified(
+        FaceMatchMode faceMatchMode,
+        OS os,
+        bytes calldata committedInputs,
+        bytes32[] calldata publicInputs
+    ) external view returns (bool) {
+        return _isFaceMatchVerified(faceMatchMode, os, committedInputs, publicInputs[PublicInput.SCOPE_INDEX]);
+    }
+
+    /// @param scopeHash The proof's scope, or zero to accept the ZKPassport apps only
+    function _isFaceMatchVerified(FaceMatchMode faceMatchMode, OS os, bytes calldata committedInputs, bytes32 scopeHash)
+        private
+        view
+        returns (bool)
+    {
         (
             bytes32 rootKeyHash,
             Environment environment,
@@ -449,13 +476,15 @@ contract VerifierHelper {
             : InputsExtractor.getFacematchProofInputs(committedInputs);
         if (environment != Environment.PRODUCTION || retrievedFaceMatchMode != faceMatchMode) return false;
         bool isIosAppIdHash = appIdHash == AppAttest.IOS_APP_ID_HASH || appIdHash == AppAttest.IOS_APP_CLIP_APP_ID_HASH;
-        bool isIos = rootKeyHash == AppAttest.APPLE_ROOT_KEY_HASH && isIosAppIdHash
-            && integrityPublicKeyHash == bytes32(0) && revocationRoot == bytes32(0);
+        bool isIos = rootKeyHash == AppAttest.APPLE_ROOT_KEY_HASH && integrityPublicKeyHash == bytes32(0)
+            && revocationRoot == bytes32(0)
+            && (isIosAppIdHash || ClientApp.isAllowed(rootRegistry, scopeHash, appIdHash));
         if (isIos) return os == OS.IOS || os == OS.ANY;
         bool isAndroid =
             (rootKeyHash == AppAttest.GOOGLE_RSA_ROOT_KEY_HASH || rootKeyHash == AppAttest.GOOGLE_ECDSA_ROOT_KEY_HASH)
-                && appIdHash == AppAttest.ANDROID_APP_ID_HASH
-                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH;
+                && integrityPublicKeyHash == AppAttest.ANDROID_INTEGRITY_PUBLIC_KEY_HASH
+                && (appIdHash == AppAttest.ANDROID_APP_ID_HASH
+                    || ClientApp.isAllowed(rootRegistry, scopeHash, appIdHash));
         if (!isAndroid || (os != OS.ANDROID && os != OS.ANY)) return false;
         return AttestationRevocation.isRootAccepted(rootRegistry, revocationRoot, block.timestamp);
     }

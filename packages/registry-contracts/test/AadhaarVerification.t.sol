@@ -2,6 +2,7 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
+import {RootRegistry} from "../src/RootRegistry.sol";
 import {RootVerifier} from "../src/RootVerifier.sol";
 import {SubVerifier} from "../src/SubVerifier.sol";
 import {VerificationMethods} from "../src/lib/VerificationMethods.sol";
@@ -63,15 +64,25 @@ contract AadhaarVerificationTest is Test {
         );
     }
 
-    function test_RefusesAnotherPlatformsApp() public pure {
+    function test_RefusesAnotherPlatformsApp() public view {
         assertFalse(
             FaceMatch.isGenuine(
-                AppAttest.APPLE_ROOT_KEY_HASH, Environment.PRODUCTION, AppAttest.ANDROID_APP_ID_HASH, bytes32(0)
+                RootRegistry(address(0)),
+                bytes32(0),
+                AppAttest.APPLE_ROOT_KEY_HASH,
+                Environment.PRODUCTION,
+                AppAttest.ANDROID_APP_ID_HASH,
+                bytes32(0)
             )
         );
         assertFalse(
             FaceMatch.isGenuine(
-                AppAttest.GOOGLE_RSA_ROOT_KEY_HASH, Environment.PRODUCTION, AppAttest.ANDROID_APP_ID_HASH, bytes32(0)
+                RootRegistry(address(0)),
+                bytes32(0),
+                AppAttest.GOOGLE_RSA_ROOT_KEY_HASH,
+                Environment.PRODUCTION,
+                AppAttest.ANDROID_APP_ID_HASH,
+                bytes32(0)
             )
         );
     }
@@ -80,7 +91,7 @@ contract AadhaarVerificationTest is Test {
 contract FaceMatchHarness is SubVerifier {
     constructor() SubVerifier(msg.sender, RootVerifier(address(1)), bytes32(0)) {}
 
-    function verify(bytes calldata committedInputs) external pure {
-        _verifyAadhaarFaceMatch(committedInputs);
+    function verify(bytes calldata committedInputs) external view {
+        _verifyAadhaarFaceMatch(RootRegistry(address(0)), bytes32(0), committedInputs);
     }
 }

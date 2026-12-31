@@ -153,13 +153,14 @@ contract Tier2VerificationTest is Test {
 contract FixtureAttestationSubVerifier is SubVerifier {
     constructor(address admin, RootVerifier root) SubVerifier(admin, root, bytes32(0)) {}
 
-    function _verifyDeviceAttestation(uint256 verificationMethod, bytes calldata committedInputs)
-        internal
-        pure
-        override
-    {
+    function _verifyDeviceAttestation(
+        RootRegistry _rootRegistry,
+        bytes32 scopeHash,
+        uint256 verificationMethod,
+        bytes calldata committedInputs
+    ) internal view override {
         if (verificationMethod != 200) {
-            return super._verifyDeviceAttestation(verificationMethod, committedInputs);
+            return super._verifyDeviceAttestation(_rootRegistry, scopeHash, verificationMethod, committedInputs);
         }
         (
             bytes32 rootKeyHash,
