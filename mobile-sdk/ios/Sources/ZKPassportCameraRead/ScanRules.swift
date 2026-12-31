@@ -98,6 +98,13 @@ extension DocumentReaderResults {
             NSLog("%@", "Regula security check \(check.typeName) page \(check.pageIndex): \(check.status.name) "
                 + "[\(elements.joined(separator: ", "))]")
         }
+        for group in imageQualityGroup ?? [] {
+            let checks = group.imageQualityList.map {
+                "\(ImageQualityCheckType(rawValue: $0.type as String).stringValue)=\($0.result.name)"
+            }
+            NSLog("%@", "Regula image quality page \(group.pageIndex): \(group.result.name) "
+                + "[\(checks.joined(separator: ", "))]")
+        }
     }
 
     // Regula compared a printed value of one of these fields with the MRZ and found them equal

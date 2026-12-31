@@ -131,6 +131,12 @@ internal fun DocumentReaderResults.logRefusal(context: Context, rejections: List
             "Regula security check ${check.getTypeName(context)} page ${check.pageIndex}: ${checkResultName(check.status)} [$elements]",
         )
     }
+    for (group in imageQuality.orEmpty()) {
+        val checks = group.imageQualityList.orEmpty().joinToString {
+            "${eImageQualityCheckType.getTranslation(context, it.type)}=${checkResultName(it.result)}"
+        }
+        Log.i(LOG_TAG, "Regula image quality page ${group.pageIndex}: ${checkResultName(group.result)} [$checks]")
+    }
 }
 
 // Regula compared a printed value of one of these fields with the MRZ and found them equal
