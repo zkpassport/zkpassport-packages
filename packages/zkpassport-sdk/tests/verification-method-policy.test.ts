@@ -15,7 +15,7 @@ import {
   type Query,
   type QueryResult,
 } from "@zkpassport/utils"
-import { PublicInputChecker } from "../src/public-input-checker"
+import { PublicInputChecker, getAppIdHash } from "../src/public-input-checker"
 
 // The public inputs of an attested ID proof made on a real device, with its parameter commitment
 // recomputed under the attested ID proof type in the six-field form, followed by the disclosure proofs' public inputs
@@ -227,5 +227,20 @@ describe("a Tier 2 outer proof's device attestation", () => {
       // A method in the attested range that no circuit proves
       (await check(202 as VerificationMethod, { attested_id_ios: ios }, first)).isCorrect,
     ).toBe(false)
+  })
+
+  test("accepts a client app's attestation only when the service allows the app", async () => {
+    const clientAppIdHash = await getAppIdHash("ABCDE12345.com.example.app")
+    const client = { ...ios, appIdHash: clientAppIdHash }
+    const check = async (allowedAppIdHashes?: string[]) =>
+      PublicInputChecker.checkOuterDeviceAttestation(
+        VerificationMethod.ATTESTED_CAPTURE_IOS,
+        { attested_id_ios: client },
+        await commitment(client),
+        false,
+        allowedAppIdHashes,
+      )
+    expect((await check()).isCorrect).toBe(false)
+    expect((await check([clientAppIdHash])).isCorrect).toBe(true)
   })
 })

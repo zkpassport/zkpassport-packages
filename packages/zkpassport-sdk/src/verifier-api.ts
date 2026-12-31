@@ -14,6 +14,7 @@ export async function verifyWithVerifierApi({
   devMode,
   oprfKeyId,
   allowedVerificationMethods,
+  allowedAppIds,
 }: {
   proofs: Array<ProofResult>
   originalQuery: Query
@@ -24,6 +25,7 @@ export async function verifyWithVerifierApi({
   devMode?: boolean
   oprfKeyId?: string
   allowedVerificationMethods?: AllowedVerificationMethod[]
+  allowedAppIds?: string[]
 }): Promise<VerificationResult | null> {
   try {
     const response = await fetch(`${VERIFIER_API_BASE_URL}/verify`, {
@@ -36,6 +38,7 @@ export async function verifyWithVerifierApi({
         serviceConfig: { domain, scope, validityPeriodInSeconds: validity, devMode },
         oprfKeyId,
         allowedVerificationMethods,
+        allowedAppIds,
       }),
       signal: AbortSignal.timeout(60000),
     })
