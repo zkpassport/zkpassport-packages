@@ -1,9 +1,22 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { sha256 } from "@noble/hashes/sha2.js"
+import {
+  calculateAttestedDigest,
+  calculateTier2PrivateNullifier,
+  type CircuitRevocationProof,
+  getPortraitHash,
+  isChiplessPassport,
+} from "./circuits/attested-id"
+import {
+  aadhaarToDg1,
+  calculateAadhaarPrivateNullifier,
+  getAadhaarDataFromPassport,
+  getAadhaarPhotoHash,
+  isAadhaarPassport,
+} from "./circuits/aadhaar"
 import { AsnParser } from "@peculiar/asn1-schema"
 import { AuthorityKeyIdentifier } from "@peculiar/asn1-x509"
-import { Alpha3Code } from "i18n-iso-countries"
 import { redcLimbsFromBytes } from "./barrett-reduction"
 import { Binary, HexString } from "./binary"
 import {
@@ -16,7 +29,12 @@ import {
   normalizeDg2Hash,
   SECONDS_BETWEEN_1900_AND_1970,
 } from "./circuits"
-import { DisclosedData, getDisclosedBytesFromMrzAndMask, parseDate } from "./circuits/disclose"
+import {
+  DisclosedData,
+  getDisclosedBytesFromMrzAndMask,
+  parseBirthDate,
+  parseExpiryDate,
+} from "./circuits/disclose"
 import type { DigestAlgorithm } from "./cms/types"
 import {
   getBitSizeFromCurve,
@@ -28,6 +46,7 @@ import {
 import { DG1_INPUT_SIZE, E_CONTENT_INPUT_SIZE, SIGNED_ATTR_INPUT_SIZE } from "./constants"
 import { countryCodeAlpha2ToAlpha3, normalizeCountryCode } from "./country/country"
 import { computeMerkleProof } from "./merkle-tree"
+import type { IMTMerkleProof } from "./merkle-tree/async-imt"
 import {
   extractTBS,
   getDSCSignatureHashAlgorithm,
@@ -35,11 +54,15 @@ import {
 } from "./passport/passport-reader"
 import {
   buildMerkleTreeFromMasterlists,
-  buildMerkleTreeFromRevocations,
   CERT_TYPE_CSCA,
   CERTIFICATE_MERKLE_TREE_HEIGHT,
   getCertificateLeafHash,
   getCertificateLeafHashes,
+  getCertificateMerkleProofFromFile,
+  getRevocationExclusionProofFromFile,
+  isCscaCertificate,
+  type OrderedMerkleExclusionProof,
+  REVOCATION_MERKLE_TREE_HEIGHT,
   tagsArrayToBitsFlag,
 } from "./registry"
 import type {
@@ -49,6 +72,7 @@ import type {
   PackagedCertificatesFile,
 } from "./types"
 import {
+  CountryCode,
   ECDSADSCDataInputs,
   IDCredential,
   IDDataInputs,
@@ -66,6 +90,7 @@ import {
   getHashAlgorithmLength,
   getUnixTimestamp,
   leftPadArrayWithZeros,
+  normaliseHex,
   rightPadArrayWithZeros,
 } from "./utils"
 import { DSC } from "./passport/dsc"
@@ -80,8 +105,12 @@ import {
   getNationalityRange,
 } from "./passport/getters"
 import { type OPRFProof, OPRF_ZERO_PROOF } from "./oprf"
-import { SanctionsBuilder } from "./circuits/sanctions"
-export { SanctionsBuilder }
+import {
+  SanctionsBuilder,
+  getSanctionsEvmParameterCommitment,
+  getSanctionsParameterCommitment,
+} from "./circuits/sanctions"
+export { SanctionsBuilder, getSanctionsEvmParameterCommitment, getSanctionsParameterCommitment }
 
 // @deprecated This list will be removed in a future version
 const SUPPORTED_HASH_ALGORITHMS: DigestAlgorithm[] = ["SHA1", "SHA256", "SHA384", "SHA512"]
@@ -142,6 +171,8 @@ export function isDSCSupported(dsc: DSC): boolean {
 }
 
 export function isIDSupported(passport: PassportViewModel): boolean {
+  // Read by camera: no chip signatures to support, the attested_id circuit is its base instead
+  if (isChiplessPassport(passport) || isAadhaarPassport(passport)) return false
   const sodSignatureAlgorithm = getSodSignatureAlgorithmType(passport)
   return (
     isSignatureAlgorithmSupported(passport, sodSignatureAlgorithm) &&
@@ -211,7 +242,7 @@ function getCscaCandidates(
 
   // Get all certificates from the same country
   const countryCerts = certificates.filter((cert) => {
-    return cert.country.toLowerCase() === formattedCountry.toLowerCase()
+    return isCscaCertificate(cert) && cert.country.toLowerCase() === formattedCountry.toLowerCase()
   })
 
   // First try to find the CSC by looking at the authority key identifier
@@ -358,19 +389,52 @@ function getDSCDataInputs(
 async function getIDDataInputs(passport: PassportViewModel): Promise<IDDataInputs> {
   const dg1 = passport?.dataGroups.find((dg) => dg.groupNumber === 1)
   const dg2 = passport?.dataGroups.find((dg) => dg.groupNumber === 2)
-  const eContent = passport?.sod.encapContentInfo.eContent.bytes.toNumberArray()
-  const signedAttributes = passport.sod.signerInfo.signedAttrs.bytes.toNumberArray()
+  // A passport read by camera has no SOD, and the attested digest stands in for its DG2 hash
+  const eContent = passport?.sod?.encapContentInfo.eContent.bytes.toNumberArray() ?? []
+  const signedAttributes = passport?.sod?.signerInfo.signedAttrs.bytes.toNumberArray() ?? []
+  const dg2Hash = isAadhaarPassport(passport)
+    ? Array.from(getAadhaarPhotoHash(getAadhaarDataFromPassport(passport)))
+    : isChiplessPassport(passport)
+      ? Array.from(
+          calculateAttestedDigest(new Uint8Array(dg1?.value ?? []), getPortraitHash(passport)),
+        )
+      : (dg2?.hash ?? [])
   const id_data = {
     // Padded with 0s to make it 700 bytes
-    e_content: rightPadArrayWithZeros(eContent ?? [], E_CONTENT_INPUT_SIZE),
+    e_content: rightPadArrayWithZeros(eContent, E_CONTENT_INPUT_SIZE),
     // Padded to 200 bytes with 0s
-    signed_attributes: rightPadArrayWithZeros(signedAttributes ?? [], SIGNED_ATTR_INPUT_SIZE),
+    signed_attributes: rightPadArrayWithZeros(signedAttributes, SIGNED_ATTR_INPUT_SIZE),
     // Padded to 95 bytes with 0s
     dg1: rightPadArrayWithZeros(dg1?.value ?? [], DG1_INPUT_SIZE),
-    dg2_hash_normalized: await normalizeDg2Hash(dg2?.hash ?? []),
-    dg2_hash_type: getHashAlgorithmIdentifierFromLength(dg2?.hash.length ?? 0),
+    dg2_hash_normalized: await normalizeDg2Hash(dg2Hash),
+    dg2_hash_type: getHashAlgorithmIdentifierFromLength(dg2Hash.length),
   }
   return id_data
+}
+
+/**
+ * The private nullifier the base proofs commit to: from the chip's signature for an ePassport,
+ * from the check-digit MRZ fields for a passport read by camera (see the attested_id circuit).
+ */
+async function getPrivateNullifier(
+  passport: PassportViewModel,
+  idData: IDDataInputs,
+): Promise<Binary> {
+  if (isAadhaarPassport(passport)) {
+    return Binary.from(
+      await calculateAadhaarPrivateNullifier(aadhaarToDg1(getAadhaarDataFromPassport(passport))),
+    )
+  }
+  if (isChiplessPassport(passport)) {
+    return Binary.from(await calculateTier2PrivateNullifier(new Uint8Array(idData.dg1)))
+  }
+  return calculatePrivateNullifier(
+    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
+    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
+    Binary.from(
+      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
+    ),
+  )
 }
 
 function ensureLowSValue(
@@ -497,6 +561,28 @@ export function getDSCSignatureAlgorithmHashAlgorithm(passport: PassportViewMode
   }
 }
 
+function toCircuitRevocationProof({
+  lowerProof,
+  upperProof,
+}: OrderedMerkleExclusionProof): CircuitRevocationProof {
+  const toPlace = ({ leaf, leafIndex, siblings }: IMTMerkleProof) => ({
+    leaf: normaliseHex(BigInt(leaf)),
+    leaf_index: normaliseHex(BigInt(leafIndex)),
+    sibling_path: siblings.flat().map((node) => normaliseHex(BigInt(node))),
+  })
+  // The circuit ignores the left place when the right one is the first of the tree
+  const unusedPlace = {
+    leaf: normaliseHex(0n),
+    leaf_index: normaliseHex(0n),
+    sibling_path: Array<string>(REVOCATION_MERKLE_TREE_HEIGHT).fill(normaliseHex(0n)),
+  }
+  return {
+    left: lowerProof ? toPlace(lowerProof) : unusedPlace,
+    right: toPlace(upperProof),
+  }
+}
+
+/** Get the inputs of the circuit that verifies a passport's DSC. Throws if the DSC is revoked. */
 export async function getDSCCircuitInputs(
   passport: PassportViewModel,
   salt: bigint,
@@ -517,18 +603,36 @@ export async function getDSCCircuitInputs(
   // Get the CSCA for this passport's DSC using the async version with signature verification fallback
   const csca = await getCscaForPassportAsync(passport.sod.certificate, packagedCerts.certificates)
   if (!csca) throw new Error("Could not find CSCA for DSC")
+  const masterlistTree = await buildMerkleTreeFromMasterlists(packagedCerts.masterlists ?? [])
+  const exclusionProof = await getRevocationExclusionProofFromFile(
+    packagedCerts,
+    {
+      fingerprint: csca.fingerprint!,
+      serial: passport.sod.certificate.tbs.serialNumber.toHex(),
+    },
+    masterlistTree.root,
+  )
+  if (!exclusionProof) throw new Error("The DSC is revoked")
   // Generate the certificate tree merkle proof
   const cscaLeaf = await getCertificateLeafHash(csca, { version: schemaVersion })
-  const leaves =
-    overrideCertLeaves ??
-    (await getCertificateLeafHashes(packagedCerts.certificates, schemaVersion))
-  const index = leaves.findIndex((leaf) => leaf === cscaLeaf)
   const tags = tagsArrayToBitsFlag(csca.tags ?? [])
-  const merkleProof =
-    overrideMerkleProof ?? (await computeMerkleProof(leaves, index, CERTIFICATE_MERKLE_TREE_HEIGHT))
-
-  const revocationTree = await buildMerkleTreeFromRevocations(packagedCerts.revocations ?? [])
-  const masterlistTree = await buildMerkleTreeFromMasterlists(packagedCerts.masterlists ?? [])
+  let merkleProof =
+    overrideMerkleProof ??
+    (await getCertificateMerkleProofFromFile(
+      packagedCerts,
+      cscaLeaf,
+      exclusionProof.root,
+      masterlistTree.root,
+    ))
+  // Rebuilding the tree hashes every certificate, which takes seconds on a phone,
+  // so it is only done when the file's stored tree cannot be used
+  if (!merkleProof) {
+    const leaves =
+      overrideCertLeaves ??
+      (await getCertificateLeafHashes(packagedCerts.certificates, schemaVersion))
+    const index = leaves.findIndex((leaf) => leaf === cscaLeaf)
+    merkleProof = await computeMerkleProof(leaves, index, CERTIFICATE_MERKLE_TREE_HEIGHT)
+  }
 
   const inputs = {
     certificate_registry_root: packagedCerts.root,
@@ -541,7 +645,8 @@ export async function getDSCCircuitInputs(
     country: csca.country,
     csc_expiry: csca.validity.not_after,
     csc_fingerprint: csca.fingerprint!,
-    revocation_tree_root: revocationTree.root,
+    revocation_tree_root: exclusionProof.root,
+    revocation_proof: toCircuitRevocationProof(exclusionProof),
     masterlist_tree_root: masterlistTree.root,
     salt: `0x${salt.toString(16)}`,
   }
@@ -712,13 +817,7 @@ export async function getIntegrityCheckCircuitInputs(
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
 
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const signedAttributes = passport?.sod.signerInfo.signedAttrs.bytes.toNumberArray()
   const comm_in = await hashSaltCountrySignedAttrDg1EContentPrivateNullifier(
     saltIn,
@@ -754,6 +853,7 @@ export async function getSaltedValuesForDisclosureCircuit(
   privateNullifier: Binary,
   salts: IntegrityToDisclosureSalts,
   hideSensitiveInputs: boolean = false,
+  hideNullifier: boolean = false,
 ) {
   const saltedDg1 = SaltedValue.fromValue(salts.dg1Salt, idData.dg1)
   const saltedPrivateNullifier = SaltedValue.fromValue(
@@ -773,9 +873,10 @@ export async function getSaltedValuesForDisclosureCircuit(
           Array.from({ length: 95 }, () => 0),
         ).formatForInput()
       : saltedDg1.formatForInput(),
-    salted_private_nullifier: hideSensitiveInputs
-      ? SaltedValue.fromHash(await saltedPrivateNullifier.getHash(), 0n).formatForInput()
-      : saltedPrivateNullifier.formatForInput(),
+    salted_private_nullifier:
+      hideSensitiveInputs || hideNullifier
+        ? SaltedValue.fromHash(await saltedPrivateNullifier.getHash(), 0n).formatForInput()
+        : saltedPrivateNullifier.formatForInput(),
     salted_expiry_date: saltedExpiryDate.formatForInput(),
     salted_dg2_hash: saltedDg2Hash.formatForInput(),
     salted_dg2_hash_type: saltedDg2HashType.formatForInput(),
@@ -791,6 +892,7 @@ export async function getDiscloseCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ) {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -798,13 +900,7 @@ export async function getDiscloseCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -817,7 +913,14 @@ export async function getDiscloseCircuitInputs(
   const discloseMask = getDiscloseMask(passport, query)
   return {
     current_date: currentDateTimestamp,
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     disclose_mask: discloseMask,
     comm_in: commIn.toHex(),
     service_scope: `0x${service_scope.toString(16)}`,
@@ -918,7 +1021,7 @@ export function getMrzDisclosedNames(
 export function calculateAge(passport: PassportViewModel, now?: Date): number {
   const birthdate = passport.dateOfBirth
   if (!birthdate) return 0
-  const birthdateDate = parseDate(new TextEncoder().encode(birthdate))
+  const birthdateDate = parseBirthDate(new TextEncoder().encode(birthdate))
   const currentDate = now ?? new Date()
 
   let age = currentDate.getFullYear() - birthdateDate.getFullYear()
@@ -938,6 +1041,7 @@ export async function getAgeCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -945,13 +1049,7 @@ export async function getAgeCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -991,7 +1089,14 @@ export async function getAgeCircuitInputs(
   }
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
     service_scope: `0x${service_scope.toString(16)}`,
@@ -1020,6 +1125,7 @@ export async function getNationalityInclusionCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -1027,13 +1133,7 @@ export async function getNationalityInclusionCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1044,7 +1144,14 @@ export async function getNationalityInclusionCircuitInputs(
   )
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     country_list: padCountryList(query.nationality?.in ?? []),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
@@ -1064,6 +1171,7 @@ export async function getIssuingCountryInclusionCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -1071,13 +1179,7 @@ export async function getIssuingCountryInclusionCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1088,7 +1190,14 @@ export async function getIssuingCountryInclusionCircuitInputs(
   )
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     country_list: padCountryList(query.issuing_country?.in ?? []),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
@@ -1108,6 +1217,7 @@ export async function getNationalityExclusionCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -1115,13 +1225,7 @@ export async function getNationalityExclusionCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1134,11 +1238,18 @@ export async function getNationalityExclusionCircuitInputs(
   const countryList: number[] = []
   for (let i = 0; i < (query.nationality?.out ?? []).length; i++) {
     const country: string = (query.nationality?.out ?? [])[i]
-    countryList.push(getCountryWeightedSum(country as Alpha3Code))
+    countryList.push(getCountryWeightedSum(country as CountryCode))
   }
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     current_date: currentDateTimestamp,
     // Sort the country list in ascending order
     country_list: rightPadArrayWithZeros(
@@ -1162,16 +1273,11 @@ export async function getIssuingCountryExclusionCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1184,11 +1290,18 @@ export async function getIssuingCountryExclusionCircuitInputs(
   const countryList: number[] = []
   for (let i = 0; i < (query.issuing_country?.out ?? []).length; i++) {
     const country: string = (query.issuing_country?.out ?? [])[i]
-    countryList.push(getCountryWeightedSum(country as Alpha3Code))
+    countryList.push(getCountryWeightedSum(country as CountryCode))
   }
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     current_date: currentDateTimestamp,
     // Sort the country list in ascending order
     country_list: rightPadArrayWithZeros(
@@ -1213,6 +1326,7 @@ export async function getSanctionsExclusionCheckCircuitInputs(
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
   sanctions?: SanctionsBuilder, // Optional sanctions builder so it can be reused if already instantiated
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -1220,13 +1334,7 @@ export async function getSanctionsExclusionCheckCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1241,7 +1349,14 @@ export async function getSanctionsExclusionCheckCircuitInputs(
   const { proofs, root } = await sanctions.getSanctionsMerkleProofs(passport, isStrict)
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
     proofs,
@@ -1263,6 +1378,7 @@ export async function getBirthdateCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -1270,13 +1386,7 @@ export async function getBirthdateCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1302,8 +1412,8 @@ export async function getBirthdateCircuitInputs(
       minDate = query.birthdate.eq as Date
       maxDate = query.birthdate.eq as Date
     } else if (query.birthdate.disclose) {
-      minDate = parseDate(new TextEncoder().encode(passport.dateOfBirth))
-      maxDate = parseDate(new TextEncoder().encode(passport.dateOfBirth))
+      minDate = parseBirthDate(new TextEncoder().encode(passport.dateOfBirth))
+      maxDate = parseBirthDate(new TextEncoder().encode(passport.dateOfBirth))
     }
 
     if (query.birthdate.lt) {
@@ -1316,7 +1426,14 @@ export async function getBirthdateCircuitInputs(
   }
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
     service_scope: `0x${service_scope.toString(16)}`,
@@ -1340,6 +1457,7 @@ export async function getExpiryDateCircuitInputs(
   service_subscope: bigint = 0n,
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   if (nullifierSecret !== 0n && !oprfProof) {
     throw new Error("OPRF proof is required when nullifier secret is not 0")
@@ -1347,13 +1465,7 @@ export async function getExpiryDateCircuitInputs(
 
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1379,8 +1491,8 @@ export async function getExpiryDateCircuitInputs(
       minDate = query.expiry_date.eq as Date
       maxDate = query.expiry_date.eq as Date
     } else if (query.expiry_date.disclose) {
-      minDate = parseDate(new TextEncoder().encode(passport.passportExpiry))
-      maxDate = parseDate(new TextEncoder().encode(passport.passportExpiry))
+      minDate = parseExpiryDate(new TextEncoder().encode(passport.passportExpiry))
+      maxDate = parseExpiryDate(new TextEncoder().encode(passport.passportExpiry))
     }
 
     if (query.expiry_date.lt) {
@@ -1393,7 +1505,14 @@ export async function getExpiryDateCircuitInputs(
   }
 
   return {
-    ...(await getSaltedValuesForDisclosureCircuit(passport, idData, privateNullifier, salts)),
+    ...(await getSaltedValuesForDisclosureCircuit(
+      passport,
+      idData,
+      privateNullifier,
+      salts,
+      false,
+      hideNullifier,
+    )),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
     service_scope: `0x${service_scope.toString(16)}`,
@@ -1415,16 +1534,11 @@ export async function getBindCircuitInputs(
   currentDateTimestamp: number,
   oprfProof: OPRFProof = OPRF_ZERO_PROOF,
   hideSensitiveInputs: boolean = false,
+  hideNullifier: boolean = false,
 ): Promise<any> {
   const idData = await getIDDataInputs(passport)
   if (!idData) return null
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1443,6 +1557,7 @@ export async function getBindCircuitInputs(
       privateNullifier,
       salts,
       hideSensitiveInputs,
+      hideNullifier,
     )),
     current_date: currentDateTimestamp,
     comm_in: commIn.toHex(),
@@ -1466,13 +1581,7 @@ export async function getFacematchCircuitInputs(
 ): Promise<any> {
   const idData = await getIDDataInputs(passport)
   if (!idData) throw new Error("Error getting ID data inputs")
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
@@ -1516,13 +1625,7 @@ export async function getOprfAuthCircuitInputs(
 ): Promise<any> {
   const idData = await getIDDataInputs(passport)
   if (!idData) throw new Error("Error getting ID data inputs")
-  const privateNullifier = await calculatePrivateNullifier(
-    Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),
-    Binary.from(idData.e_content).padEnd(E_CONTENT_INPUT_SIZE),
-    Binary.from(
-      processSodSignature(passport?.sod.signerInfo.signature.toNumberArray() ?? [], passport),
-    ),
-  )
+  const privateNullifier = await getPrivateNullifier(passport, idData)
   const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
     salts,
     Binary.from(idData.dg1).padEnd(DG1_INPUT_SIZE),

@@ -1,25 +1,45 @@
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import { PublicInputChecker } from "../src/public-input-checker"
 import type {
   Query,
   QueryResult,
   ProofResult,
   DiscloseCommittedInputs,
-  SanctionsBuilder,
   FacematchCommittedInputs,
+  SupportedChain,
 } from "@zkpassport/utils"
 import {
   SECONDS_BETWEEN_1900_AND_1970,
+  getIdFromChain,
   getServiceScopeHash,
   getScopeHash,
   getAgeParameterCommitment,
+  getDiscloseParameterCommitment,
   getDisclosedBytesFromMrzAndMask,
+  getSanctionsParameterCommitment,
+  hashOprfPublicKey,
+  NullifierType,
+  EMPTY_ATTESTATION_REVOCATION_ROOT,
+  DEFAULT_OPRF_PUB_KEY,
+  DisclosedData,
 } from "@zkpassport/utils"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
   GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH,
   ZKPASSPORT_IOS_APP_ID_HASH,
+  ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH,
   ZKPASSPORT_ANDROID_APP_ID_HASH,
 } from "../src/constants"
+import { RegistryClient } from "@zkpassport/registry"
+
+// A sanctions root the mocked registry reports as valid
+const VALID_SANCTIONS_ROOT = "0x" + "ab".repeat(32)
+
+function mockSanctionsRootValidity() {
+  return spyOn(RegistryClient.prototype, "isSanctionsRootValid").mockImplementation(
+    async (root: string) => root === VALID_SANCTIONS_ROOT,
+  )
+}
 
 // Helper to build a minimal disclose proof with committed inputs
 function makeDiscloseProof(disclosedBytes: number[]): ProofResult {
@@ -319,6 +339,37 @@ describe("PublicInputChecker - originalQuery validation", () => {
         )
         expect(queryResultErrors.firstname?.disclose).toBeUndefined()
         expect(queryResultErrors.lastname?.disclose).toBeUndefined()
+      })
+    })
+
+    describe("dates sourced from MRZ", () => {
+      // ID card of someone born in 1930, valid until 2041; reveal both dates.
+      const idCardMRZ =
+        "I<ZKRZID222222<<<<<<<<<<<<<<<<3001019F4101019ZKR<<<<<<<<<<<6DOE<<JANE<<<<<<<<<<<<<<<<<<<<<"
+      const dateMask = new Array(90).fill(0)
+      dateMask.fill(1, 30, 36)
+      dateMask.fill(1, 38, 44)
+      const proof = makeDiscloseProof(getDisclosedBytesFromMrzAndMask(idCardMRZ, dateMask))
+      const originalQuery: Query = {
+        birthdate: { disclose: true },
+        expiry_date: { disclose: true },
+      }
+
+      beforeEach(() => setSystemTime(new Date("2026-12-22T00:00:00Z")))
+      afterEach(() => setSystemTime())
+
+      test("passes when the birth date is in 1930 and the expiry date in 2041", () => {
+        const queryResult: QueryResult = {
+          birthdate: { disclose: { result: new Date("1930-01-01T00:00:00.000Z") } },
+          expiry_date: { disclose: { result: new Date("2041-01-01T00:00:00.000Z") } },
+        }
+        const { queryResultErrors } = PublicInputChecker.checkDiscloseBytesPublicInputs(
+          proof,
+          originalQuery,
+          queryResult,
+        )
+        expect(queryResultErrors.birthdate?.disclose).toBeUndefined()
+        expect(queryResultErrors.expiry_date?.disclose).toBeUndefined()
       })
     })
   })
@@ -706,6 +757,15 @@ describe("PublicInputChecker - originalQuery validation", () => {
       )
       expect(hasOriginalQueryError(queryResultErrors.nationality, "in")).toBe(true)
     })
+
+    test("fails when the proof's country list is larger than the requested one", () => {
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        { nationality: { in: ["FRA"] } },
+        { nationality: { in: { expected: ["FRA"], result: true } } },
+        ["FRA", "ZKR"],
+      )
+      expect(isCorrect).toBe(false)
+    })
   })
 
   describe("checkIssuingCountryExclusionPublicInputs", () => {
@@ -765,6 +825,28 @@ describe("PublicInputChecker - originalQuery validation", () => {
         originalQuery,
         queryResult,
         { user_address: "0xdeadbeef", chain: "ethereum" },
+      )
+      expect(hasOriginalQueryError(queryResultErrors.bind, "eq")).toBe(true)
+    })
+
+    test("no originalQuery error when the proof is bound to the query's Aztec network", () => {
+      const bind = { user_address: `0x${"ab".repeat(32)}`, chain: "aztec_testnet" as const }
+      const { queryResultErrors } = PublicInputChecker.checkBindPublicInputs(
+        { bind },
+        { bind },
+        bind,
+      )
+      expect(hasOriginalQueryError(queryResultErrors.bind, "eq")).toBe(false)
+    })
+
+    test("fails when the proof is bound to another Aztec network", () => {
+      const userAddress = `0x${"ab".repeat(32)}`
+      const originalQuery: Query = { bind: { user_address: userAddress, chain: "aztec_testnet" } }
+      const queryResult: QueryResult = { bind: { user_address: userAddress, chain: "aztec" } }
+      const { queryResultErrors } = PublicInputChecker.checkBindPublicInputs(
+        originalQuery,
+        queryResult,
+        { user_address: userAddress, chain: "aztec" },
       )
       expect(hasOriginalQueryError(queryResultErrors.bind, "eq")).toBe(true)
     })
@@ -874,6 +956,26 @@ describe("PublicInputChecker - originalQuery validation", () => {
       if (modeMessage) {
         expect(modeMessage).not.toContain("facematch mode")
       }
+    })
+
+    test("asks no revocation root of an Android face match from circuits before 0.23.0", async () => {
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkFacematchPublicInputs(
+        { facematch: { mode: "strict" } },
+        { facematch: { mode: "strict", passed: true } },
+        {
+          rootKeyLeaf: GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH,
+          environment: "production" as const,
+          appIdHash: ZKPASSPORT_ANDROID_APP_ID_HASH,
+          integrityPubkeyHash: "0x0",
+          mode: "strict" as const,
+        },
+        false,
+        undefined,
+        undefined,
+        false,
+      )
+      expect(queryResultErrors.facematch?.revocation).toBeUndefined()
+      expect(isCorrect).toBe(true)
     })
   })
 })
@@ -1357,6 +1459,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
   describe("checkNationalityExclusionPublicInputs", () => {
     const originalQuery: Query = { nationality: { out: ["GBR", "USA"] } }
 
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        nationality: { out: { expected: ["USA", "USA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkNationalityExclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["USA"],
+      )
+      expect(isCorrect).toBe(false)
+    })
+
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
         nationality: { out: { expected: ["GBR", "USA"], result: true } },
@@ -1415,6 +1529,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
   describe("checkNationalityInclusionPublicInputs", () => {
     const originalQuery: Query = { nationality: { in: ["DEU", "FRA"] } }
 
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        nationality: { in: { expected: ["FRA", "FRA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkNationalityInclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["FRA", "RUS"],
+      )
+      expect(isCorrect).toBe(false)
+    })
+
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
         nationality: { in: { expected: ["DEU", "FRA"], result: true } },
@@ -1456,6 +1582,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkIssuingCountryExclusionPublicInputs", () => {
     const originalQuery: Query = { issuing_country: { out: ["GBR", "USA"] } }
+
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        issuing_country: { out: { expected: ["USA", "USA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkIssuingCountryExclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["USA"],
+      )
+      expect(isCorrect).toBe(false)
+    })
 
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
@@ -1499,6 +1637,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkIssuingCountryInclusionPublicInputs", () => {
     const originalQuery: Query = { issuing_country: { in: ["DEU", "FRA"] } }
+
+    test("fails when the result repeats a country to hide a different proven list", () => {
+      const queryResult: QueryResult = {
+        issuing_country: { in: { expected: ["FRA", "FRA"], result: true } },
+      }
+      const { isCorrect } = PublicInputChecker.checkIssuingCountryInclusionPublicInputs(
+        originalQuery,
+        queryResult,
+        ["FRA", "RUS"],
+      )
+      expect(isCorrect).toBe(false)
+    })
 
     test("passes when country list matches queryResult expected", () => {
       const queryResult: QueryResult = {
@@ -1564,7 +1714,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
         bind: { user_address: "0xabcdef", chain: "ethereum" },
       }
       const queryResult: QueryResult = {
-        bind: { user_address: "0xabcdef", chain: "optimism" },
+        bind: { user_address: "0xabcdef", chain: "base" },
       }
       const { isCorrect, queryResultErrors } = PublicInputChecker.checkBindPublicInputs(
         oq,
@@ -1594,7 +1744,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
     test("captures all mismatches in a single error when multiple fields differ", () => {
       // originalQuery matches the committed boundData so the originalQuery check doesn't overwrite
       const oq: Query = {
-        bind: { user_address: "0xccc", chain: "arbitrum", custom_data: "baz" },
+        bind: { user_address: "0xccc", chain: "base", custom_data: "baz" },
       }
       const queryResult: QueryResult = {
         bind: { user_address: "0xbbb", chain: "ethereum", custom_data: "bar" },
@@ -1603,7 +1753,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       const { isCorrect, queryResultErrors } = PublicInputChecker.checkBindPublicInputs(
         oq,
         queryResult,
-        { user_address: "0xccc", chain: "arbitrum", custom_data: "baz" },
+        { user_address: "0xccc", chain: "base", custom_data: "baz" },
       )
       expect(isCorrect).toBe(false)
       expect(queryResultErrors.bind?.eq).toBeDefined()
@@ -1618,33 +1768,53 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
     const originalQuery: Query = {
       sanctions: { countries: "all", lists: "all", strict: false },
     }
+    let isSanctionsRootValid: ReturnType<typeof mockSanctionsRootValidity>
 
-    test("passes when root hash and strict match", async () => {
+    beforeEach(() => {
+      isSanctionsRootValid = mockSanctionsRootValidity()
+    })
+
+    afterEach(() => {
+      isSanctionsRootValid.mockRestore()
+    })
+
+    test("passes when the root is valid in the registry and strict matches", async () => {
       const queryResult: QueryResult = {
         sanctions: { passed: true, isStrict: false },
       }
-      const sanctionsBuilder = { getRoot: async () => "abc123" } as unknown as SanctionsBuilder
       const { isCorrect } = await PublicInputChecker.checkSanctionsExclusionPublicInputs(
         originalQuery,
         queryResult,
-        { rootHash: "abc123", isStrict: false },
-        sanctionsBuilder,
+        { rootHash: VALID_SANCTIONS_ROOT, isStrict: false },
       )
       expect(isCorrect).toBe(true)
     })
 
-    test("fails when root hash does not match", async () => {
+    test("fails when the root is not valid in the registry", async () => {
       const queryResult: QueryResult = {
         sanctions: { passed: true, isStrict: false },
       }
-      const sanctionsBuilder = { getRoot: async () => "abc123" } as unknown as SanctionsBuilder
       const { isCorrect, queryResultErrors } =
-        await PublicInputChecker.checkSanctionsExclusionPublicInputs(
-          originalQuery,
-          queryResult,
-          { rootHash: "wrong_root", isStrict: false },
-          sanctionsBuilder,
-        )
+        await PublicInputChecker.checkSanctionsExclusionPublicInputs(originalQuery, queryResult, {
+          rootHash: "0x" + "cd".repeat(32),
+          isStrict: false,
+        })
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.sanctions?.eq?.message).toContain("sanctions registry root")
+    })
+
+    test("fails when the registry lookup throws", async () => {
+      isSanctionsRootValid.mockImplementation(async () => {
+        throw new Error("RPC unavailable")
+      })
+      const queryResult: QueryResult = {
+        sanctions: { passed: true, isStrict: false },
+      }
+      const { isCorrect, queryResultErrors } =
+        await PublicInputChecker.checkSanctionsExclusionPublicInputs(originalQuery, queryResult, {
+          rootHash: VALID_SANCTIONS_ROOT,
+          isStrict: false,
+        })
       expect(isCorrect).toBe(false)
       expect(queryResultErrors.sanctions?.eq?.message).toContain("sanctions registry root")
     })
@@ -1656,13 +1826,11 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       const queryResult: QueryResult = {
         sanctions: { passed: true, isStrict: true },
       }
-      const sanctionsBuilder = { getRoot: async () => "abc123" } as unknown as SanctionsBuilder
       const { isCorrect, queryResultErrors } =
         await PublicInputChecker.checkSanctionsExclusionPublicInputs(
           oq,
           queryResult,
-          { rootHash: "abc123", isStrict: false }, // committed says non-strict
-          sanctionsBuilder,
+          { rootHash: VALID_SANCTIONS_ROOT, isStrict: false }, // committed says non-strict
         )
       expect(isCorrect).toBe(false)
       expect(queryResultErrors.sanctions?.eq?.message).toContain("strict mode")
@@ -1671,6 +1839,78 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
 
   describe("checkFacematchPublicInputs", () => {
     const originalQuery: Query = { facematch: { mode: "regular" } }
+    const PUBLISHED_REVOCATION_ROOT = "0x" + "cd".repeat(32)
+    let latestRevocationRoot = "0x" + "00".repeat(32)
+    const mocks: { mockRestore: () => void }[] = []
+
+    beforeEach(() => {
+      latestRevocationRoot = "0x" + "00".repeat(32)
+      mocks.push(
+        spyOn(RegistryClient.prototype, "getLatestAttestationRevocationRoot").mockImplementation(
+          async () => latestRevocationRoot,
+        ),
+        spyOn(RegistryClient.prototype, "isAttestationRevocationRootValid").mockImplementation(
+          async (root: string) => root === latestRevocationRoot,
+        ),
+      )
+    })
+
+    afterEach(() => {
+      mocks.splice(0).forEach((mock) => mock.mockRestore())
+    })
+
+    const androidInputs = (revocationRoot?: string) =>
+      makeFacematchInputs({
+        rootKeyLeaf: GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH,
+        appIdHash: ZKPASSPORT_ANDROID_APP_ID_HASH,
+        revocationRoot,
+      })
+    const regular: QueryResult = { facematch: { mode: "regular", passed: true } }
+
+    test("accepts an Android empty revocation root while the registry has none", async () => {
+      const { isCorrect } = await PublicInputChecker.checkFacematchPublicInputs(
+        originalQuery,
+        regular,
+        androidInputs(EMPTY_ATTESTATION_REVOCATION_ROOT),
+      )
+      expect(isCorrect).toBe(true)
+    })
+
+    test("rejects the empty revocation root once the registry publishes a root", async () => {
+      latestRevocationRoot = PUBLISHED_REVOCATION_ROOT
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkFacematchPublicInputs(
+        originalQuery,
+        regular,
+        androidInputs(EMPTY_ATTESTATION_REVOCATION_ROOT),
+      )
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.facematch?.revocation?.message).toContain("revocation")
+      const published = await PublicInputChecker.checkFacematchPublicInputs(
+        originalQuery,
+        regular,
+        androidInputs(PUBLISHED_REVOCATION_ROOT),
+      )
+      expect(published.isCorrect).toBe(true)
+    })
+
+    test("rejects an Android revocation root the registry does not hold", async () => {
+      const { isCorrect } = await PublicInputChecker.checkFacematchPublicInputs(
+        originalQuery,
+        regular,
+        androidInputs("0x" + "ef".repeat(32)),
+      )
+      expect(isCorrect).toBe(false)
+    })
+
+    test("rejects an iOS face match with a revocation root", async () => {
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkFacematchPublicInputs(
+        originalQuery,
+        regular,
+        makeFacematchInputs({ revocationRoot: PUBLISHED_REVOCATION_ROOT }),
+      )
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.facematch?.revocation?.message).toContain("iOS")
+    })
 
     function makeFacematchInputs(
       overrides: Partial<FacematchCommittedInputs> = {},
@@ -1697,6 +1937,18 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       expect(isCorrect).toBe(true)
     })
 
+    test("passes with the iOS App Clip app id", async () => {
+      const queryResult: QueryResult = {
+        facematch: { mode: "regular", passed: true },
+      }
+      const { isCorrect } = await PublicInputChecker.checkFacematchPublicInputs(
+        originalQuery,
+        queryResult,
+        makeFacematchInputs({ appIdHash: ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH }),
+      )
+      expect(isCorrect).toBe(true)
+    })
+
     test("passes with valid Google RSA root key and Android app id", async () => {
       const queryResult: QueryResult = {
         facematch: { mode: "regular", passed: true },
@@ -1704,10 +1956,7 @@ describe("PublicInputChecker - committed inputs vs queryResult", () => {
       const { isCorrect } = await PublicInputChecker.checkFacematchPublicInputs(
         originalQuery,
         queryResult,
-        makeFacematchInputs({
-          rootKeyLeaf: GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH,
-          appIdHash: ZKPASSPORT_ANDROID_APP_ID_HASH,
-        }),
+        androidInputs(EMPTY_ATTESTATION_REVOCATION_ROOT),
       )
       expect(isCorrect).toBe(true)
     })
@@ -2012,6 +2261,51 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       expect(queryResultErrors.sig_check_id_data?.commitment).toBeUndefined()
       expect(queryResultErrors.data_check_integrity?.commitment).toBeUndefined()
     })
+
+    test("reads each proof's committed inputs from its own entry", async () => {
+      const ageProof = await makeAgeDisclosureProof(commitment3)
+      ageProof.committedInputs = {
+        ...ageProof.committedInputs,
+        exclusion_check_sanctions: { rootHash: VALID_SANCTIONS_ROOT, isStrict: true },
+      } as ProofResult["committedInputs"]
+      const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        [
+          makeDSCProof(1n, commitment1),
+          makeIDDataProof(commitment1, commitment2),
+          makeIntegrityProof(commitment2, commitment3),
+          ageProof,
+        ],
+        { age: { gte: 18 }, sanctions: { countries: "all", lists: "all", strict: true } },
+        {
+          age: { gte: { expected: 18, result: true } },
+          sanctions: { passed: true, isStrict: true },
+        },
+        86400 * 365,
+      )
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when the result for a requested condition is false or missing", async () => {
+      const chain = [
+        makeDSCProof(1n, commitment1),
+        makeIDDataProof(commitment1, commitment2),
+        makeIntegrityProof(commitment2, commitment3),
+      ]
+      for (const [proof, age] of [
+        [await makeAgeDisclosureProof(commitment3), { gte: { expected: 60, result: false } }],
+        [await makeAgeDisclosureProof(commitment3, { minAge: 0 }), {}],
+      ] as const) {
+        const { isCorrect } = await PublicInputChecker.checkPublicInputs(
+          domain,
+          [...chain, proof],
+          { age: { gte: 60 } },
+          { age } as QueryResult,
+          86400 * 365,
+        )
+        expect(isCorrect).toBe(false)
+      }
+    })
   })
 
   describe("non-outer proof path - scope validation", () => {
@@ -2092,6 +2386,27 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       )
 
       expect(queryResultErrors.age?.scope).toBeUndefined()
+    })
+
+    test("fails when the proof has a scope but none is passed", async () => {
+      const proofSubscope = getScopeHash("my-scope")
+      const proofs = [makeDisclosureAge(domainScopeHash, proofSubscope)]
+      const originalQuery: Query = { age: { gte: 18 } }
+      const queryResult: QueryResult = {
+        age: { gte: { expected: 18, result: true } },
+      }
+
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        proofs,
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.age?.scope?.message).toContain("none was passed")
+      expect(queryResultErrors.age?.scope?.received).toContain(proofSubscope.toString())
     })
   })
 
@@ -2393,6 +2708,235 @@ describe("PublicInputChecker - checkPublicInputs", () => {
     })
   })
 
+  describe("outer proof path - Tier 2 verification method", () => {
+    const domain = "example.com"
+    // outer_attested_id_count_3: [certRegistryRoot, circuitRegistryRoot, currentDate,
+    // serviceScope, subscope, 3 paramCommitments, nullifierType, nullifier, oprfPkHash, scheme]
+    function makeAttestedOuterProof(scheme: bigint, version?: string): ProofResult {
+      return {
+        name: "outer_attested_id_count_3",
+        version,
+        proof: buildProofHex([
+          1n,
+          2n,
+          BigInt(getTodayTimestamp()),
+          getServiceScopeHash(domain),
+          0n,
+          0n,
+          0n,
+          0n,
+          0n,
+          // Zero, so the layout of a proof without a version still reads a valid nullifier type
+          0n,
+          0n,
+          scheme,
+        ]),
+        total: 1,
+        committedInputs: {},
+      } as ProofResult
+    }
+
+    test("reads the scheme of a Tier 2 outer proof whatever version it states", async () => {
+      for (const version of [undefined, "0.23.0"]) {
+        const { isCorrect, verificationMethod } = await PublicInputChecker.checkPublicInputs(
+          domain,
+          [makeAttestedOuterProof(200n, version)],
+          {},
+          {},
+          86400 * 365,
+          undefined,
+          undefined,
+          true,
+          undefined,
+          [1, 2],
+        )
+        expect(verificationMethod).toBe(200)
+        // No attestation was committed to, so the device attestation check refuses it
+        expect(isCorrect).toBe(false)
+      }
+    })
+
+    test("refuses a Tier 2 outer proof stating a chip scheme", async () => {
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        [makeAttestedOuterProof(100n, "0.23.0")],
+        {},
+        {},
+        86400 * 365,
+      )
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.outer?.certificate?.message).toContain("scheme of another tier")
+    })
+  })
+
+  describe("outer proof path - scope validation", () => {
+    const domain = "example.com"
+    const domainScopeHash = getServiceScopeHash(domain)
+    const nullifier = 42n
+
+    // Outer proof public inputs: [certRegistryRoot, circuitRegistryRoot, currentDate,
+    // serviceScope, subscope, paramCommitment, nullifierType, nullifier]
+    function makeScopedOuterProof(subscope: bigint): ProofResult {
+      return {
+        name: "outer_4",
+        proof: buildProofHex([
+          1n, // certRegistryRoot (mocked)
+          2n, // circuitRegistryRoot (mocked)
+          BigInt(getTodayTimestamp()),
+          domainScopeHash,
+          subscope,
+          0n, // paramCommitment
+          0n, // nullifierType
+          nullifier,
+        ]),
+        total: 1,
+        committedInputs: {},
+      }
+    }
+
+    test("fails when the outer proof has a scope but none is passed", async () => {
+      const proofs = [makeScopedOuterProof(getScopeHash("my-scope"))]
+
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        proofs,
+        {},
+        {},
+        86400 * 365,
+      )
+
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.outer?.scope?.message).toContain("none was passed")
+    })
+  })
+
+  describe("outer proof path - bundle composition", () => {
+    const domain = "example.com"
+    const domainScopeHash = getServiceScopeHash(domain)
+    const todayTs = BigInt(getTodayTimestamp())
+    const nullifierA = 111n
+    const nullifierB = 222n
+    const originalQuery: Query = { age: { gte: 18 } }
+    const queryResult: QueryResult = { age: { gte: { expected: 18, result: true } } }
+
+    // Outer proof public inputs: [certRegistryRoot, circuitRegistryRoot, currentDate,
+    // serviceScope, subscope, paramCommitment, nullifierType, nullifier]
+    async function makeAgeOuterProof(nullifier: bigint): Promise<ProofResult> {
+      return {
+        name: "outer_4",
+        proof: buildProofHex([
+          1n,
+          2n,
+          todayTs,
+          domainScopeHash,
+          0n,
+          await getAgeParameterCommitment(18, 0),
+          0n,
+          nullifier,
+        ]),
+        total: 1,
+        committedInputs: { compare_age: { minAge: 18, maxAge: 0 } },
+      }
+    }
+
+    async function makeEmptyDiscloseOuterProof(nullifier: bigint): Promise<ProofResult> {
+      const empty = new Array(90).fill(0)
+      return {
+        name: "outer_4",
+        proof: buildProofHex([
+          1n,
+          2n,
+          todayTs,
+          domainScopeHash,
+          0n,
+          await getDiscloseParameterCommitment(empty, empty),
+          0n,
+          nullifier,
+        ]),
+        total: 1,
+        committedInputs: {
+          disclose_bytes: { discloseMask: empty, disclosedBytes: empty } as DiscloseCommittedInputs,
+        },
+      }
+    }
+
+    // Another document's subproof chain, ending in an empty disclosure
+    async function makeSubproofChain(nullifier: bigint): Promise<ProofResult[]> {
+      const empty = new Array(90).fill(0)
+      return [
+        { name: "sig_check_dsc_1234", proof: buildProofHex([1n, 10n]), total: 4 },
+        { name: "sig_check_id_data_1234", proof: buildProofHex([10n, 20n]), total: 4 },
+        { name: "data_check_integrity_1234", proof: buildProofHex([20n, 30n]), total: 4 },
+        {
+          name: "disclose_bytes",
+          // [commitmentIn, currentDate, serviceScope, subscope, paramCommitment, nullifierType, nullifier]
+          proof: buildProofHex([
+            30n,
+            todayTs,
+            domainScopeHash,
+            0n,
+            await getDiscloseParameterCommitment(empty, empty),
+            0n,
+            nullifier,
+          ]),
+          total: 4,
+          committedInputs: {
+            disclose_bytes: {
+              discloseMask: empty,
+              disclosedBytes: empty,
+            } as DiscloseCommittedInputs,
+          },
+        },
+      ]
+    }
+
+    test("a lone outer proof passes with its own nullifier", async () => {
+      const { isCorrect, uniqueIdentifier } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        [await makeAgeOuterProof(nullifierA)],
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+
+      expect(isCorrect).toBe(true)
+      expect(uniqueIdentifier).toBe(nullifierA.toString(10))
+    })
+
+    test("fails when an outer proof is bundled with another document's subproof chain", async () => {
+      const proofs = [await makeAgeOuterProof(nullifierA), ...(await makeSubproofChain(nullifierB))]
+
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        proofs,
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.outer?.commitment?.message).toContain("only proof")
+    })
+
+    test("fails when two outer proofs are bundled together", async () => {
+      const proofs = [
+        await makeAgeOuterProof(nullifierA),
+        await makeEmptyDiscloseOuterProof(nullifierB),
+      ]
+
+      const { isCorrect, queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+        domain,
+        proofs,
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+
+      expect(isCorrect).toBe(false)
+      expect(queryResultErrors.outer?.commitment?.message).toContain("only proof")
+    })
+  })
+
   describe("non-outer proof path - nullifier extraction", () => {
     const domain = "example.com"
     const domainScopeHash = getServiceScopeHash(domain)
@@ -2433,6 +2977,264 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       )
 
       expect(uniqueIdentifier).toBe(expectedNullifier.toString(10))
+    })
+  })
+
+  describe("non-outer proof path - unhandled proof names", () => {
+    const domain = "example.com"
+    const domainScopeHash = getServiceScopeHash(domain)
+    const todayTs = BigInt(getTodayTimestamp())
+    const originalQuery: Query = { age: { gte: 18 } }
+    const queryResult: QueryResult = { age: { gte: { expected: 18, result: true } } }
+
+    const chain: ProofResult[] = [
+      { name: "sig_check_dsc_1234", proof: buildProofHex([1n, 10n]), total: 5 },
+      { name: "sig_check_id_data_1234", proof: buildProofHex([10n, 20n]), total: 5 },
+      { name: "data_check_integrity_1234", proof: buildProofHex([20n, 30n]), total: 5 },
+    ]
+
+    async function makeAgeProof(name: string): Promise<ProofResult> {
+      return {
+        name,
+        proof: buildProofHex([
+          30n,
+          todayTs,
+          domainScopeHash,
+          0n,
+          await getAgeParameterCommitment(18, 0),
+          0n,
+          42n,
+        ]),
+        total: 5,
+        committedInputs: { [name]: { minAge: 18, maxAge: 0 } },
+      }
+    }
+
+    async function check(proofs: ProofResult[]) {
+      return PublicInputChecker.checkPublicInputs(
+        domain,
+        proofs,
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+    }
+
+    test("passes a chain with a standard age proof", async () => {
+      const { isCorrect } = await check([...chain, await makeAgeProof("compare_age")])
+
+      expect(isCorrect).toBe(true)
+    })
+
+    test("fails when a lone EVM disclosure proof covers the query", async () => {
+      const { isCorrect } = await check([await makeAgeProof("compare_age_evm")])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when an EVM disclosure proof is bundled with a chain", async () => {
+      const { isCorrect } = await check([...chain, await makeAgeProof("compare_age_evm")])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when a proof has an unknown name", async () => {
+      const { isCorrect } = await check([
+        ...chain,
+        await makeAgeProof("compare_age"),
+        { name: "unknown_circuit", proof: buildProofHex([30n]), total: 5 },
+      ])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when an oprf_auth proof is bundled", async () => {
+      const { isCorrect } = await check([
+        ...chain,
+        await makeAgeProof("compare_age"),
+        { name: "oprf_auth", proof: buildProofHex([30n, 1n, 2n]), total: 5 },
+      ])
+
+      expect(isCorrect).toBe(false)
+    })
+  })
+
+  describe("non-outer proof path - nullifier consistency across disclosure proofs", () => {
+    const domain = "example.com"
+    const domainScopeHash = getServiceScopeHash(domain)
+    const todayTs = BigInt(getTodayTimestamp())
+    const legitOprfKey = DEFAULT_OPRF_PUB_KEY
+    const attackerOprfKey = { x: 3n, y: 4n }
+    const legitNullifier = 111n
+    const attackerNullifier = 222n
+    const originalQuery: Query = { age: { gte: 18 } }
+    const queryResult: QueryResult = { age: { gte: { expected: 18, result: true } } }
+    let fetchSpy: ReturnType<typeof spyOn>
+    let isSanctionsRootValid: ReturnType<typeof mockSanctionsRootValidity>
+
+    beforeEach(() => {
+      fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+        (async () =>
+          new Response(
+            JSON.stringify({
+              key: [legitOprfKey.x.toString(), legitOprfKey.y.toString()],
+              epoch: 0,
+            }),
+          )) as unknown as typeof fetch,
+      )
+      isSanctionsRootValid = mockSanctionsRootValidity()
+    })
+
+    afterEach(() => {
+      fetchSpy.mockRestore()
+      isSanctionsRootValid.mockRestore()
+    })
+
+    const chain: ProofResult[] = [
+      { name: "sig_check_dsc_1234", proof: buildProofHex([1n, 10n]), total: 5 },
+      { name: "sig_check_id_data_1234", proof: buildProofHex([10n, 20n]), total: 5 },
+      { name: "data_check_integrity_1234", proof: buildProofHex([20n, 30n]), total: 5 },
+    ]
+
+    type NullifierFields = { nullifier: bigint; type: NullifierType; oprfKey?: typeof legitOprfKey }
+
+    // Disclosure proof public inputs: [commitmentIn, currentDate, serviceScope, subscope,
+    // paramCommitment, nullifierType, nullifier, oprfPkHash]
+    async function nullifierInputs({ nullifier, type, oprfKey }: NullifierFields) {
+      const oprfPkHash = oprfKey ? await hashOprfPublicKey(oprfKey) : 0n
+      return [BigInt(type), nullifier, oprfPkHash]
+    }
+
+    async function makeAgeProof(fields: NullifierFields): Promise<ProofResult> {
+      return {
+        name: "compare_age",
+        proof: buildProofHex([
+          30n,
+          todayTs,
+          domainScopeHash,
+          0n,
+          await getAgeParameterCommitment(18, 0),
+          ...(await nullifierInputs(fields)),
+        ]),
+        total: 5,
+        committedInputs: { compare_age: { minAge: 18, maxAge: 0 } },
+      }
+    }
+
+    async function makeUnrequestedSanctionsProof(
+      fields: NullifierFields,
+      rootHash = VALID_SANCTIONS_ROOT,
+    ): Promise<ProofResult> {
+      return {
+        name: "exclusion_check_sanctions",
+        proof: buildProofHex([
+          30n,
+          todayTs,
+          domainScopeHash,
+          0n,
+          await getSanctionsParameterCommitment(rootHash, false),
+          ...(await nullifierInputs(fields)),
+        ]),
+        total: 5,
+        committedInputs: {
+          exclusion_check_sanctions: { rootHash, isStrict: false },
+        },
+      }
+    }
+
+    const legit = { nullifier: legitNullifier, type: NullifierType.SALTED, oprfKey: legitOprfKey }
+    const attacker = {
+      nullifier: attackerNullifier,
+      type: NullifierType.SALTED,
+      oprfKey: attackerOprfKey,
+    }
+
+    async function check(disclosureProofs: ProofResult[]) {
+      return PublicInputChecker.checkPublicInputs(
+        domain,
+        [...chain, ...disclosureProofs],
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+    }
+
+    test("passes when every disclosure proof carries the same salted nullifier", async () => {
+      const { isCorrect, uniqueIdentifier, uniqueIdentifierType } = await check([
+        await makeAgeProof(legit),
+        await makeUnrequestedSanctionsProof(legit),
+      ])
+
+      expect(isCorrect).toBe(true)
+      expect(uniqueIdentifier).toBe(legitNullifier.toString(10))
+      expect(uniqueIdentifierType).toBe(NullifierType.SALTED)
+    })
+
+    test("fails when the first OPRF node serves another key", async () => {
+      fetchSpy.mockImplementation((async () =>
+        Response.json({
+          key: [attackerOprfKey.x.toString(), attackerOprfKey.y.toString()],
+          epoch: 0,
+        })) as unknown as typeof fetch)
+      const { isCorrect } = await check([await makeAgeProof(attacker)])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when a second proof of the same type uses another OPRF key", async () => {
+      const { isCorrect } = await check([await makeAgeProof(legit), await makeAgeProof(attacker)])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when an unrequested proof uses another OPRF key", async () => {
+      const { isCorrect } = await check([
+        await makeAgeProof(legit),
+        await makeUnrequestedSanctionsProof(attacker),
+      ])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when every proof uses another OPRF key", async () => {
+      const { isCorrect } = await check([
+        await makeAgeProof(attacker),
+        await makeUnrequestedSanctionsProof(attacker),
+      ])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("fails when salted and non-salted nullifiers are mixed", async () => {
+      const { isCorrect } = await check([
+        await makeAgeProof(legit),
+        await makeUnrequestedSanctionsProof({
+          nullifier: attackerNullifier,
+          type: NullifierType.NON_SALTED,
+        }),
+      ])
+
+      expect(isCorrect).toBe(false)
+    })
+
+    test("returns the shared nullifier when another proof carries none", async () => {
+      const { isCorrect, uniqueIdentifier, uniqueIdentifierType } = await check([
+        await makeAgeProof(legit),
+        await makeAgeProof({ nullifier: 0n, type: NullifierType.NONE }),
+      ])
+
+      expect(isCorrect).toBe(true)
+      expect(uniqueIdentifier).toBe(legitNullifier.toString(10))
+      expect(uniqueIdentifierType).toBe(NullifierType.SALTED)
+    })
+
+    test("fails when an unrequested sanctions proof uses an unknown root", async () => {
+      const { isCorrect } = await check([
+        await makeAgeProof(legit),
+        await makeUnrequestedSanctionsProof(legit, "0x" + "cd".repeat(32)),
+      ])
+
+      expect(isCorrect).toBe(false)
     })
   })
 
@@ -2702,6 +3504,15 @@ describe("PublicInputChecker - checkPublicInputs", () => {
     const todayTs = BigInt(getTodayTimestamp())
     const commitment = 100n
     const nullifier = 42n
+    let isSanctionsRootValid: ReturnType<typeof mockSanctionsRootValidity>
+
+    beforeEach(() => {
+      isSanctionsRootValid = mockSanctionsRootValidity()
+    })
+
+    afterEach(() => {
+      isSanctionsRootValid.mockRestore()
+    })
 
     function makeSanctionsProof(
       commitmentIn: bigint,
@@ -2712,7 +3523,7 @@ describe("PublicInputChecker - checkPublicInputs", () => {
         proof: buildProofHex([commitmentIn, todayTs, scope, 0n, 0n, 0n, nullifier]),
         total: 1,
         committedInputs: {
-          exclusion_check_sanctions: { rootHash: "abc", isStrict: false },
+          exclusion_check_sanctions: { rootHash: VALID_SANCTIONS_ROOT, isStrict: false },
         },
       }
     }
@@ -2771,10 +3582,11 @@ describe("PublicInputChecker - checkPublicInputs", () => {
     function makeFacematchProof(
       commitmentIn: bigint,
       scope: bigint = domainScopeHash,
+      subscope: bigint = 0n,
     ): ProofResult {
       return {
         name: "facematch_1234",
-        proof: buildProofHex([commitmentIn, todayTs, scope, 0n, 0n, 0n, 0n]),
+        proof: buildProofHex([commitmentIn, todayTs, scope, subscope, 0n, 0n, 0n]),
         total: 1,
         committedInputs: {
           facematch: {
@@ -2826,6 +3638,30 @@ describe("PublicInputChecker - checkPublicInputs", () => {
       expect(isCorrect).toBe(false)
       expect(queryResultErrors.facematch?.scope).toBeDefined()
       expect(queryResultErrors.facematch!.scope!.message).toContain("different domain")
+    })
+
+    test("skips the domain and scope check when the domain is *", async () => {
+      const proofs = [
+        makeFacematchProof(
+          commitment,
+          getServiceScopeHash("customer.example"),
+          getScopeHash("age-check"),
+        ),
+      ]
+      const originalQuery: Query = { facematch: { mode: "regular" } }
+      const queryResult: QueryResult = {
+        facematch: { mode: "regular", passed: true },
+      }
+
+      const { queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+        "*",
+        proofs,
+        originalQuery,
+        queryResult,
+        86400 * 365,
+      )
+
+      expect(queryResultErrors.facematch?.scope).toBeUndefined()
     })
   })
 })
@@ -3008,7 +3844,7 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
 
     test("the reported query passes end to end", () => {
       const { isCorrect } = PublicInputChecker.checkDiscloseBytesPublicInputs(
-        makeDiscloseProofFromMrz(germanPassportMRZ, [5, 44], [54, 57], [57, 63]),
+        makeDiscloseProofFromMrz(germanPassportMRZ, [0, 2], [5, 44], [54, 57], [57, 63]),
         {
           firstname: { disclose: true },
           lastname: { disclose: true },
@@ -3024,6 +3860,52 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
       )
       expect(isCorrect).toBe(true)
     })
+  })
+
+  const checkForged = (
+    mask: number[],
+    disclosedBytes: number[],
+    field: "birthdate" | "firstname" | "nationality",
+    layout: "passport" | "id_card",
+  ) => {
+    const parsed = DisclosedData.fromDisclosedBytes(disclosedBytes, layout)
+    const value = {
+      birthdate: parsed.dateOfBirth,
+      firstname: parsed.firstName,
+      nationality: parsed.nationality,
+    }[field]
+    return PublicInputChecker.checkDiscloseBytesPublicInputs(
+      {
+        name: "disclose_bytes",
+        proof: "",
+        total: 1,
+        committedInputs: {
+          disclose_bytes: { discloseMask: mask, disclosedBytes } as DiscloseCommittedInputs,
+        },
+      },
+      { [field]: { disclose: true } },
+      { [field]: { disclose: { result: value } } } as QueryResult,
+    ).isCorrect
+  }
+
+  test("rejects a birthdate with a hidden digit", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 58, 63)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "birthdate", "passport")).toBe(false)
+  })
+
+  test("rejects a name with a hidden letter", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 5, 44)
+    mask[20] = 0
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    expect(checkForged(mask, bytes, "firstname", "passport")).toBe(false)
+  })
+
+  test("rejects a disclosed value that is not a byte", () => {
+    const mask = new Array(90).fill(0).fill(1, 0, 2).fill(1, 45, 48).fill(1, 54, 57)
+    const bytes = getDisclosedBytesFromMrzAndMask(germanPassportMRZ, mask)
+    bytes[0] += 256
+    expect(checkForged(mask, bytes, "nationality", "id_card")).toBe(false)
   })
 
   describe("id cards (TD1)", () => {
@@ -3044,5 +3926,307 @@ describe("PublicInputChecker - German documents (D<< country code)", () => {
       )
       expect(queryResultErrors.issuing_country).toBeUndefined()
     })
+  })
+})
+
+describe("PublicInputChecker - registry chain", () => {
+  const certificateRoot = "0x" + "cd".repeat(32)
+  let certificateRootValidity: ReturnType<typeof spyOn>
+
+  // Makes every certificate root valid on the registries of the given chains only
+  function mockCertificateRootValidOn(...chains: SupportedChain[]) {
+    const chainIds = chains.map(getIdFromChain)
+    certificateRootValidity = spyOn(
+      RegistryClient.prototype,
+      "isCertificateRootValid",
+    ).mockImplementation(async function (this: RegistryClient) {
+      return chainIds.includes((this as unknown as { chainId: number }).chainId)
+    })
+  }
+
+  async function isCertificateRootAccepted(query: Query, devMode: boolean) {
+    const { isCorrect } = await PublicInputChecker.checkCertificateRegistryRoot(
+      certificateRoot,
+      {},
+      false,
+      devMode,
+      undefined,
+      query,
+    )
+    return isCorrect
+  }
+
+  afterEach(() => {
+    certificateRootValidity.mockRestore()
+  })
+
+  test("accepts a root valid on the query's bound chain", async () => {
+    mockCertificateRootValidOn("ethereum_sepolia")
+
+    expect(await isCertificateRootAccepted({ bind: { chain: "ethereum_sepolia" } }, false)).toBe(
+      true,
+    )
+  })
+
+  test("rejects a root valid only on another chain than the query's bound chain", async () => {
+    mockCertificateRootValidOn("ethereum")
+
+    expect(await isCertificateRootAccepted({ bind: { chain: "ethereum_sepolia" } }, false)).toBe(
+      false,
+    )
+  })
+
+  test("rejects a query bound to a chain without a registry", async () => {
+    mockCertificateRootValidOn("ethereum")
+    const arbitrum = "arbitrum" as string as SupportedChain
+
+    expect(await isCertificateRootAccepted({ bind: { chain: arbitrum } }, false)).toBe(false)
+  })
+
+  test("checks an unbound query on Sepolia in dev mode and on Ethereum otherwise", async () => {
+    mockCertificateRootValidOn("ethereum_sepolia")
+
+    expect(await isCertificateRootAccepted({}, true)).toBe(true)
+    expect(await isCertificateRootAccepted({}, false)).toBe(false)
+  })
+})
+
+describe("PublicInputChecker - sanctions registry chain", () => {
+  const sanctionsRoot = "0x" + "ef".repeat(32)
+  let sanctionsRootValidity: ReturnType<typeof spyOn>
+
+  // Makes every sanctions root valid on the registries of the given chains only
+  function mockSanctionsRootValidOn(...chains: SupportedChain[]) {
+    const chainIds = chains.map(getIdFromChain)
+    sanctionsRootValidity = spyOn(
+      RegistryClient.prototype,
+      "isSanctionsRootValid",
+    ).mockImplementation(async function (this: RegistryClient) {
+      return chainIds.includes((this as unknown as { chainId: number }).chainId)
+    })
+  }
+
+  async function isSanctionsRootAccepted(boundChain: SupportedChain) {
+    const { isCorrect } = await PublicInputChecker.checkSanctionsExclusionPublicInputs(
+      { sanctions: { countries: "all", lists: "all", strict: false }, bind: { chain: boundChain } },
+      { sanctions: { passed: true, isStrict: false } },
+      { rootHash: sanctionsRoot, isStrict: false },
+    )
+    return isCorrect
+  }
+
+  afterEach(() => {
+    sanctionsRootValidity.mockRestore()
+  })
+
+  test("accepts a sanctions root valid on the query's bound chain", async () => {
+    mockSanctionsRootValidOn("base")
+
+    expect(await isSanctionsRootAccepted("base")).toBe(true)
+  })
+
+  test("rejects a sanctions root valid only on another chain than the query's bound chain", async () => {
+    mockSanctionsRootValidOn("ethereum")
+
+    expect(await isSanctionsRootAccepted("base")).toBe(false)
+  })
+})
+
+describe("PublicInputChecker - registry root checks with a supplied client", () => {
+  let originalFetch: typeof globalThis.fetch
+  let originalWarn: typeof console.warn
+
+  // Records the roots it is asked about and accepts them all
+  class StubRegistryClient extends RegistryClient {
+    checkedRoots: string[] = []
+
+    constructor() {
+      super({ chainId: 1 })
+    }
+
+    override async isCertificateRootValid(root: string): Promise<boolean> {
+      this.checkedRoots.push(root)
+      return true
+    }
+
+    override async isCircuitRootValid(root: string): Promise<boolean> {
+      this.checkedRoots.push(root)
+      return true
+    }
+
+    override async isSanctionsRootValid(root: string): Promise<boolean> {
+      this.checkedRoots.push(root)
+      return true
+    }
+  }
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    originalWarn = console.warn
+    console.warn = () => {}
+    // Any request reaching a default client fails without touching the network
+    globalThis.fetch = (async () =>
+      Response.json({ error: { message: "unreachable in tests" } })) as unknown as typeof fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    console.warn = originalWarn
+  })
+
+  test("checkCertificateRegistryRoot uses the supplied client", async () => {
+    const client = new StubRegistryClient()
+    const { isCorrect, queryResultErrors } = await PublicInputChecker.checkCertificateRegistryRoot(
+      "abc",
+      {},
+      false,
+      false,
+      undefined,
+      {},
+      client,
+    )
+    expect(isCorrect).toBe(true)
+    expect(queryResultErrors).toEqual({})
+    expect(client.checkedRoots).toEqual(["abc"])
+  })
+
+  test("checkCircuitRegistryRoot uses the supplied client", async () => {
+    const client = new StubRegistryClient()
+    const { isCorrect, queryResultErrors } = await PublicInputChecker.checkCircuitRegistryRoot(
+      "def",
+      {},
+      false,
+      undefined,
+      {},
+      client,
+    )
+    expect(isCorrect).toBe(true)
+    expect(queryResultErrors).toEqual({})
+    expect(client.checkedRoots).toEqual(["def"])
+  })
+
+  test("checkSanctionsExclusionPublicInputs uses the supplied client", async () => {
+    const client = new StubRegistryClient()
+    const { isCorrect } = await PublicInputChecker.checkSanctionsExclusionPublicInputs(
+      { sanctions: { countries: "all", lists: "all", strict: false } },
+      { sanctions: { passed: true, isStrict: false } },
+      { rootHash: "0x" + "ef".repeat(32), isStrict: false },
+      false,
+      undefined,
+      client,
+    )
+    expect(isCorrect).toBe(true)
+    expect(client.checkedRoots).toEqual(["0x" + "ef".repeat(32)])
+  })
+
+  test("falls back to a default client when none is supplied", async () => {
+    const { isCorrect, queryResultErrors } = await PublicInputChecker.checkCertificateRegistryRoot(
+      "abc",
+      {},
+      false,
+      false,
+    )
+    expect(isCorrect).toBe(false)
+    expect(queryResultErrors.sig_check_dsc.certificate.received).toBe(
+      "Got invalid certificate registry root: abc",
+    )
+  })
+
+  test("checkPublicInputs forwards the client to the root checks", async () => {
+    const domain = "example.com"
+    const todayTs = BigInt(getTodayTimestamp())
+    const paramCommitment = await getAgeParameterCommitment(18, 0)
+    const proofs: ProofResult[] = [
+      { name: "sig_check_dsc_1234", proof: buildProofHex([1n, 111n]), total: 5 },
+      { name: "sig_check_id_data_1234", proof: buildProofHex([111n, 222n]), total: 5 },
+      { name: "data_check_integrity_1234", proof: buildProofHex([222n, 333n]), total: 5 },
+      {
+        name: "compare_age",
+        proof: buildProofHex([
+          333n,
+          todayTs,
+          getServiceScopeHash(domain),
+          0n,
+          paramCommitment,
+          0n,
+          999n,
+        ]),
+        total: 5,
+        committedInputs: { compare_age: { minAge: 18, maxAge: 0 } },
+      },
+    ]
+    const originalQuery: Query = { age: { gte: 18 } }
+    const queryResult: QueryResult = { age: { gte: { expected: 18, result: true } } }
+
+    const client = new StubRegistryClient()
+    const withClient = await PublicInputChecker.checkPublicInputs(
+      domain,
+      proofs,
+      originalQuery,
+      queryResult,
+      86400 * 365,
+      undefined,
+      undefined,
+      false,
+      client,
+    )
+    expect(withClient.isCorrect).toBe(true)
+    expect(client.checkedRoots).toEqual(["1"])
+
+    const withoutClient = await PublicInputChecker.checkPublicInputs(
+      domain,
+      proofs,
+      originalQuery,
+      queryResult,
+      86400 * 365,
+    )
+    expect(withoutClient.isCorrect).toBe(false)
+    expect(withoutClient.queryResultErrors.sig_check_dsc?.certificate).toBeDefined()
+  })
+
+  test("checkPublicInputs forwards the client to the root check of a standalone sanctions proof", async () => {
+    const domain = "example.com"
+    const todayTs = BigInt(getTodayTimestamp())
+    const sanctionsRoot = "0x" + "0e".repeat(32)
+    const paramCommitment = await getSanctionsParameterCommitment(sanctionsRoot, true)
+    const proofs: ProofResult[] = [
+      { name: "sig_check_dsc_1234", proof: buildProofHex([1n, 111n]), total: 5 },
+      { name: "sig_check_id_data_1234", proof: buildProofHex([111n, 222n]), total: 5 },
+      { name: "data_check_integrity_1234", proof: buildProofHex([222n, 333n]), total: 5 },
+      {
+        name: "exclusion_check_sanctions",
+        proof: buildProofHex([
+          333n,
+          todayTs,
+          getServiceScopeHash(domain),
+          0n,
+          paramCommitment,
+          0n,
+          999n,
+        ]),
+        total: 5,
+        committedInputs: {
+          exclusion_check_sanctions: { rootHash: sanctionsRoot, isStrict: true },
+        },
+      },
+    ]
+    const originalQuery: Query = { sanctions: { countries: "all", lists: "all", strict: true } }
+    const queryResult: QueryResult = { sanctions: { passed: true, isStrict: true } }
+
+    const client = new StubRegistryClient()
+    const { isCorrect, queryResultErrors } = await PublicInputChecker.checkPublicInputs(
+      domain,
+      proofs,
+      originalQuery,
+      queryResult,
+      86400 * 365,
+      undefined,
+      undefined,
+      false,
+      client,
+    )
+    expect(queryResultErrors).toEqual({})
+    expect(isCorrect).toBe(true)
+    expect(client.checkedRoots).toContain(sanctionsRoot)
   })
 })

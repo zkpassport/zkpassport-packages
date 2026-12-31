@@ -7,11 +7,13 @@ This monorepo contains the components of the ZKPassport project:
  - **Registry Explorer**: Web app for exploring and verifying registry certificates
  - **ZKPassport SDK**: SDK for integrating with ZKPassport
  - **ZKPassport Utils**: Shared utilities used across ZKPassport packages
+ - **Mobile SDK**: iOS, Android and React Native SDKs for apps ([mobile-sdk](mobile-sdk))
 
 ## Project Structure
 
 ```
 zkpassport-packages/
+├── mobile-sdk/                 # Mobile SDK
 ├── packages/
 │   ├── registry-contracts/     # Registry Contracts
 │   ├── registry-sdk/           # Registry SDK

@@ -1,0 +1,12 @@
+# Built by the scripts in scripts/: the Rust libraries, OpenSSL, and the Swift and Kotlin generated from the Rust
+ios/Binaries/
+ios/Sources/ZKPassportMobile/
+android/zkpassport/src/main/jniLibs/
+android/zkpassport/src/main/generated/
+
+ios/Package.resolved
+**/.swiftpm/
+**/xcuserdata/
+android/.gradle/
+android/.kotlin/
+android/local.properties

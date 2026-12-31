@@ -1,3 +1,5 @@
-export { RegistryClient } from "./client"
+export { createRegistryClient, RegistryClient } from "./client"
+export { getNetworkConstants } from "./networks"
+export { RegistryRequestTimeoutError } from "./errors"
 export type { RootDetails } from "./types"
 export type { PackagedCertificatesFile } from "@zkpassport/utils/types"

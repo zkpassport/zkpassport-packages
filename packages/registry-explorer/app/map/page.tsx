@@ -1,14 +1,22 @@
 "use client"
 
 import { WorldMap, Sidebar } from "@/components/Map"
-import { useState, useEffect, Suspense } from "react"
+import { useState, useEffect, useMemo, Suspense } from "react"
 import { useCertificates } from "@/hooks/useCertificates"
 import { useHistoricalCertificateRoots } from "@/hooks/useHistoricalCertificateRoots"
 import type { PackagedCertificate } from "@zkpassport/utils"
-import { CountryData } from "@/lib/types"
+import { CountryData, MapColorBy } from "@/lib/types"
+import { useTierCoverage } from "@/hooks/useTierCoverage"
 import { coverageCache } from "@/lib/coverageCache"
 import CoverageInfoModal from "@/components/CoverageInfoModal"
 import { Info } from "lucide-react"
+
+const mapDisclaimer = (
+  <p className="flex-shrink-0 border-t border-border bg-background px-4 py-2 text-xs text-muted-foreground">
+    Names, designations and boundaries are displayed solely for document identification purposes and
+    do not imply any position on sovereignty, recognition or territorial status.
+  </p>
+)
 
 function MapPageContent() {
   const [selectedCountry, setSelectedCountry] = useState<{ code: string; name: string } | null>(
@@ -21,6 +29,8 @@ function MapPageContent() {
   >({})
   const [isInfoModalOpen, setIsInfoModalOpen] = useState(false)
   const [recentlyUpdatedCountries, setRecentlyUpdatedCountries] = useState<Set<string>>(new Set())
+  const [colorBy, setColorBy] = useState<MapColorBy>("tier")
+  const tiers = useTierCoverage()
 
   // Fetch certificates using the hook
   const { certificates, isLoading, error } = useCertificates()
@@ -95,6 +105,18 @@ function MapPageContent() {
     processCertificates()
   }, [certificates, recentlyUpdatedCountries])
 
+  const mapData = useMemo(() => {
+    const merged: CountryData = {}
+    for (const code of new Set([...Object.keys(countryData), ...Object.keys(tiers)])) {
+      merged[code] = {
+        ...(countryData[code] ?? { support: "none" }),
+        tier: tiers[code]?.tier ?? null,
+        documents: tiers[code]?.documents,
+      }
+    }
+    return merged
+  }, [countryData, tiers])
+
   const handleCountryClick = (countryCode: string, countryName: string) => {
     setSelectedCountry({ code: countryCode, name: countryName })
   }
@@ -106,7 +128,7 @@ function MapPageContent() {
   }
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden">
+    <div className="flex flex-col h-screen lg:h-[calc(100dvh-69px)] overflow-hidden">
       {/* Header */}
       <div className="bg-background border-b border-border px-4 py-2 md:py-3 flex-shrink-0 relative z-40">
         <div className="container mx-auto flex justify-between items-start">
@@ -119,6 +141,14 @@ function MapPageContent() {
             </p>
           </div>
           <div className="flex items-center gap-2 pt-1 md:pt-2 flex-shrink-0">
+            <label className="flex items-center gap-2 text-xs md:text-sm text-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={colorBy === "tier"}
+                onChange={(event) => setColorBy(event.target.checked ? "tier" : "certificates")}
+              />
+              Chip and attested ID coverage
+            </label>
             <button
               onClick={() => setIsInfoModalOpen(true)}
               className="flex items-center gap-1 md:gap-2 px-2 md:px-3 py-1.5 md:py-2 text-xs md:text-sm bg-blue-500 text-white hover:bg-blue-600 dark:bg-blue-600 dark:hover:bg-blue-700 rounded-md transition-colors touch-manipulation"
@@ -145,24 +175,28 @@ function MapPageContent() {
             error={error}
             onCloseCountry={handleCloseCountry}
             onRecentlyUpdatedCountries={setRecentlyUpdatedCountries}
-            countryData={countryData}
+            countryData={mapData}
           />
 
           {/* Map Container */}
-          <div className="flex-1 relative bg-muted/20 dark:bg-muted/10 overflow-hidden">
-            <WorldMap
-              data={isLoading ? {} : countryData}
-              recentlyUpdatedCountries={recentlyUpdatedCountries}
-              registryUpdateDate={
-                historicalRoots.length > 0
-                  ? new Date(
-                      Math.max(...historicalRoots.map((root) => root.validFrom.getTime())),
-                    ).toLocaleDateString()
-                  : "No updates yet"
-              }
-              onCountryClick={handleCountryClick}
-              resetMapView={resetMap}
-            />
+          <div className="flex-1 min-w-0 flex flex-col">
+            <div className="flex-1 min-h-0 relative bg-muted/20 dark:bg-muted/10 overflow-hidden">
+              <WorldMap
+                data={mapData}
+                recentlyUpdatedCountries={recentlyUpdatedCountries}
+                registryUpdateDate={
+                  historicalRoots.length > 0
+                    ? new Date(
+                        Math.max(...historicalRoots.map((root) => root.validFrom.getTime())),
+                      ).toLocaleDateString()
+                    : "No updates yet"
+                }
+                onCountryClick={handleCountryClick}
+                resetMapView={resetMap}
+                colorBy={colorBy}
+              />
+            </div>
+            {mapDisclaimer}
           </div>
         </div>
 
@@ -171,7 +205,7 @@ function MapPageContent() {
           {/* Map Container - Top Half */}
           <div className="flex-1 relative bg-muted/20 dark:bg-muted/10 overflow-hidden min-h-[50vh] h-[50vh] max-h-[60vh]">
             <WorldMap
-              data={isLoading ? {} : countryData}
+              data={mapData}
               recentlyUpdatedCountries={recentlyUpdatedCountries}
               registryUpdateDate={
                 historicalRoots.length > 0
@@ -182,8 +216,10 @@ function MapPageContent() {
               }
               onCountryClick={handleCountryClick}
               resetMapView={resetMap}
+              colorBy={colorBy}
             />
           </div>
+          {mapDisclaimer}
 
           {/* Sidebar - Bottom Half */}
           <div className="flex-1 overflow-y-auto bg-background border-t border-border">
@@ -198,7 +234,7 @@ function MapPageContent() {
               onCloseCountry={handleCloseCountry}
               onRecentlyUpdatedCountries={setRecentlyUpdatedCountries}
               isMobileLayout={true}
-              countryData={countryData}
+              countryData={mapData}
             />
           </div>
         </div>

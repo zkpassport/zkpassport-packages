@@ -1,4 +1,4 @@
-import { Alpha3Code } from "i18n-iso-countries"
+import type { CountryCode } from "../src/types"
 import {
   calculateAge,
   getAgeCircuitInputs,
@@ -20,7 +20,13 @@ import {
   isIDSupported,
 } from "../src/circuit-matcher"
 import { getCountryWeightedSum } from "../src/circuits/country"
-import { PackagedCertificate, PackagedCertificatesFile, Query, SaltedValue } from "../src/types"
+import {
+  IntermediateCertificateRevocation,
+  PackagedCertificate,
+  PackagedCertificatesFile,
+  Query,
+  SaltedValue,
+} from "../src/types"
 import {
   getNowTimestamp,
   getUnixTimestamp,
@@ -28,7 +34,16 @@ import {
   rightPadCountryCodeArray,
 } from "../src/utils"
 import rootCerts from "./fixtures/root-certs-v1.json"
-import { PASSPORTS } from "./fixtures/passports"
+import { createMockPassport } from "../src/mock-passports"
+import {
+  BN254_FIELD_MODULUS,
+  buildMerkleTreeFromRevocations,
+  createPackagedCertificatesFile,
+  getRevocationLeafHash,
+  getRevocationLeafHashes,
+} from "../src/registry"
+import type { CircuitRevocationProof } from "../src/circuits/attested-id"
+import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 import * as fs from "fs"
 import * as path from "path"
 import {
@@ -45,12 +60,84 @@ import {
   OPRF_ZERO_PROOF,
   DisclosedData,
   getDisclosedBytesFromMrzAndMask,
+  type PassportViewModel,
 } from "../src"
 import { DSC } from "../src/passport/dsc"
 import { AsnParser } from "@peculiar/asn1-schema"
 import { AuthorityKeyIdentifier } from "@peculiar/asn1-x509"
 import { ECParameters } from "@peculiar/asn1-ecc"
 import { getFirstNameRange, getFullNameRange, getLastNameRange } from "../src/passport/getters"
+
+const PASSPORTS = {
+  john: createMockPassport(),
+  mary: createMockPassport({
+    firstName: "Mary",
+    gender: "F",
+    dateOfBirth: new Date("1975-03-02"),
+    expiryDate: new Date("2030-01-01"),
+    documentNumber: "ZP2222222",
+    signature: "ecdsa-p256-sha256",
+  }),
+}
+
+const CSCA_FINGERPRINT = "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62"
+const JOHN_DSC = {
+  fingerprint: CSCA_FINGERPRINT,
+  serial: PASSPORTS.john.sod.certificate.tbs.serialNumber.toHex(),
+}
+const OTHER_REVOCATIONS = Array.from({ length: 20 }, (_, i) => ({
+  fingerprint: CSCA_FINGERPRINT,
+  serial: `0x${(0x1000 + i).toString(16)}`,
+}))
+
+function withRevocations(revocations: IntermediateCertificateRevocation[]) {
+  return createPackagedCertificatesFile({
+    timestamp: rootCerts.timestamp,
+    certificates: rootCerts.certificates as PackagedCertificate[],
+    masterlists: rootCerts.masterlists,
+    revocations,
+  })
+}
+
+// Every place of an empty tree is zero, so the siblings are the roots of ever larger empty subtrees
+const EMPTY_TREE_REVOCATION_PROOF: CircuitRevocationProof = {
+  left: { leaf: "0x00", leaf_index: "0x00", sibling_path: Array<string>(14).fill("0x00") },
+  right: {
+    leaf: "0x00",
+    leaf_index: "0x00",
+    sibling_path: [
+      "0x00",
+      "0x0b63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+      "0x0e34ac2c09f45a503d2908bcb12f1cbae5fa4065759c88d501c097506a8b2290",
+      "0x21f9172d72fdcdafc312eee05cf5092980dda821da5b760a9fb8dbdf607c8a20",
+      "0x2373ea368857ec7af97e7b470d705848e2bf93ed7bef142a490f2119bcf82d8e",
+      "0x120157cfaaa49ce3da30f8b47879114977c24b266d58b0ac18b325d878aafddf",
+      "0x01c28fe1059ae0237b72334700697bdf465e03df03986fe05200cadeda66bd76",
+      "0x2d78ed82f93b61ba718b17c2dfe5b52375b4d37cbbed6f1fc98b47614b0cf21b",
+      "0x067243231eddf4222f3911defbba7705aff06ed45960b27f6f91319196ef97e1",
+      "0x1849b85f3c693693e732dfc4577217acc18295193bede09ce8b97ad910310972",
+      "0x2a775ea761d20435b31fa2c33ff07663e24542ffb9e7b293dfce3042eb104686",
+      "0x0f320b0703439a8114f81593de99cd0b8f3b9bf854601abb5b2ea0e8a3dda4a7",
+      "0x0d07f6e7a8a0e9199d6d92801fff867002ff5b4808962f9da2ba5ce1bdd26a73",
+      "0x1c4954081e324939350febc2b918a293ebcdaead01be95ec02fcbe8d2c1635d1",
+    ],
+  },
+}
+
+/** Adds the field modulus to a serialised node, or only to the node that equals `target` */
+function addModulus(node: string, target = BigInt(node)) {
+  return BigInt(node) === target ? `0x${(target + BN254_FIELD_MODULUS).toString(16)}` : node
+}
+
+async function rootFromPath(place: CircuitRevocationProof["left"]) {
+  let node = BigInt(place.leaf)
+  let index = BigInt(place.leaf_index)
+  for (const sibling of place.sibling_path.map(BigInt)) {
+    node = await poseidon2HashAsync(index % 2n === 0n ? [node, sibling] : [sibling, node])
+    index /= 2n
+  }
+  return node
+}
 
 function getDSCs() {
   const dscDir = path.join(__dirname, "fixtures", "dsc")
@@ -65,9 +152,8 @@ function getDSCs() {
     })
 }
 
-const EXPECTED_NULLIFIER = "0x25d736ccb33e663ca64bf23add154cb740c5fa863b518da3c1a584f856b48986"
-const EXPECTED_NULLIFIER_ECDSA =
-  "0x114650503358000aedd93c72f5f7b71018e26110dce3aec53760e59dfd722d5b"
+const EXPECTED_NULLIFIER = "0x188714f640c6c451bf74a33c762ce478b7437135925e38ccae86d7dfbc2058fc"
+const EXPECTED_NULLIFIER_ECDSA = "0xa3b40ef57112618705a04d7192ae8f43fddbcbdb1faf57daf8bb7369e794dcc"
 
 // Global constants
 const SALT = 1n
@@ -216,6 +302,23 @@ describe("Circuit Matcher - RSA", () => {
     )
   })
 
+  it("should get the same DSC circuit inputs when the file has no stored tree", async () => {
+    const withoutTree = { ...rootCerts, certificates_serialised: undefined }
+    expect(
+      await getDSCCircuitInputs(
+        PASSPORTS.john,
+        SALT,
+        withoutTree as unknown as PackagedCertificatesFile,
+      ),
+    ).toEqual(
+      await getDSCCircuitInputs(
+        PASSPORTS.john,
+        SALT,
+        rootCerts as unknown as PackagedCertificatesFile,
+      ),
+    )
+  })
+
   it("should get the correct DSC circuit inputs (v1)", async () => {
     const result = await getDSCCircuitInputs(
       PASSPORTS.john,
@@ -252,6 +355,7 @@ describe("Circuit Matcher - RSA", () => {
       csc_expiry: 2061209141,
       csc_fingerprint: "0x0dd2bf5d3816bb67f72edea08f534c00eb2ce039578a4e012d6892e28187db62",
       revocation_tree_root: "0x0197f2171ef99c2d053ee1fb5ff5ab288d56b9b41b4716c9214a4d97facc4c4a",
+      revocation_proof: EMPTY_TREE_REVOCATION_PROOF,
       masterlist_tree_root: "0x23018223bd4413ac3342f1affbd3efe17b73d247ddc24de02915437b13e02f01",
       salt: EXPECTED_SALT,
       tbs_certificate: rightPadArrayWithZeros(
@@ -294,6 +398,91 @@ describe("Circuit Matcher - RSA", () => {
     })
   })
 
+  it("should refuse a DSC on the revocation list", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    await expect(getDSCCircuitInputs(PASSPORTS.john, SALT, file)).rejects.toThrow(
+      "The DSC is revoked",
+    )
+  })
+
+  it("should refuse a DSC on the revocation list when the file has no stored tree", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    await expect(
+      getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised: undefined }),
+    ).rejects.toThrow("The DSC is revoked")
+  })
+
+  it("should refuse a DSC on the revocation list when the stored tree has only its root", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    const root = file.revocations_serialised![14]
+    const revocations_serialised = [...Array.from({ length: 14 }, () => []), root]
+    await expect(
+      getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised }),
+    ).rejects.toThrow("The DSC is revoked")
+  })
+
+  it("should refuse a DSC on the revocation list when the stored tree has its leaf outside the field", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    const dscLeaf = await getRevocationLeafHash(JOHN_DSC)
+    const [leaves, ...layers] = file.revocations_serialised!
+    const revocations_serialised = [leaves.map((leaf) => addModulus(leaf, dscLeaf)), ...layers]
+    await expect(
+      getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised }),
+    ).rejects.toThrow("The DSC is revoked")
+  })
+
+  it("should refuse a DSC on the revocation list when the stored tree is another list's", async () => {
+    const file = await withRevocations([JOHN_DSC, ...OTHER_REVOCATIONS])
+    for (const otherList of [OTHER_REVOCATIONS, []]) {
+      const { revocations_serialised } = await withRevocations(otherList)
+      await expect(
+        getDSCCircuitInputs(PASSPORTS.john, SALT, { ...file, revocations_serialised }),
+      ).rejects.toThrow("The DSC is revoked")
+    }
+  })
+
+  it("should prove a DSC is not on the revocation list from its two neighbours in the tree", async () => {
+    const file = await withRevocations(OTHER_REVOCATIONS)
+    const leaves = await getRevocationLeafHashes(OTHER_REVOCATIONS)
+    const dscLeaf = await getRevocationLeafHash(JOHN_DSC)
+
+    const inputs = (await getDSCCircuitInputs(PASSPORTS.john, SALT, file))!
+    const { left, right } = inputs.revocation_proof
+    expect(inputs.revocation_tree_root).toEqual(
+      (await buildMerkleTreeFromRevocations(OTHER_REVOCATIONS)).root,
+    )
+    expect(BigInt(left.leaf) < dscLeaf && dscLeaf < BigInt(right.leaf)).toBe(true)
+    expect(BigInt(left.leaf_index)).toEqual(BigInt(leaves.indexOf(BigInt(left.leaf))))
+    expect(BigInt(right.leaf_index)).toEqual(BigInt(left.leaf_index) + 1n)
+    expect(await rootFromPath(left)).toEqual(BigInt(inputs.revocation_tree_root))
+    expect(await rootFromPath(right)).toEqual(BigInt(inputs.revocation_tree_root))
+  })
+
+  it("should rebuild the revocation tree when the stored one is missing or does not lead to the file's root", async () => {
+    const file = await withRevocations(OTHER_REVOCATIONS)
+    const expected = await getDSCCircuitInputs(PASSPORTS.john, SALT, file)
+    const emptyTree = (await withRevocations([])).revocations_serialised
+    const storedTree = file.revocations_serialised!
+    const withoutLastLeaf = [storedTree[0].slice(0, -1), ...storedTree.slice(1)]
+    const withoutLayer = (layer: number) => storedTree.map((nodes, i) => (i === layer ? [] : nodes))
+
+    for (const revocations_serialised of [
+      undefined,
+      emptyTree,
+      [["not a hash"]],
+      withoutLastLeaf,
+      withoutLayer(0),
+      withoutLayer(1),
+      storedTree.map((nodes) => nodes.map((node) => addModulus(node))),
+    ]) {
+      const inputs = await getDSCCircuitInputs(PASSPORTS.john, SALT, {
+        ...file,
+        revocations_serialised,
+      })
+      expect(inputs).toEqual(expected)
+    }
+  })
+
   it("should get the correct ID circuit inputs", async () => {
     const result = await getIDDataCircuitInputs(PASSPORTS.john, SALT, SALT)
     expect(result).toEqual({
@@ -302,40 +491,40 @@ describe("Circuit Matcher - RSA", () => {
         PASSPORTS.john.sod.signerInfo.signedAttrs.bytes.toNumberArray(),
         SIGNED_ATTR_INPUT_SIZE,
       ),
-      comm_in: "0x088cd37187d223eadf75319fbf8ab0c12625c99e664116d894b2421b21a12771",
+      comm_in: "0x2a0c6e4563e17672e7bab5313dc15478423d5a0c63e2bb58fbb0ae7eef78bcd2",
       salt_in: EXPECTED_SALT,
       salt_out: EXPECTED_SALT,
       dsc_pubkey: [
-        183, 242, 238, 143, 100, 36, 214, 7, 217, 1, 216, 190, 216, 130, 126, 226, 178, 25, 248, 13,
-        172, 64, 0, 228, 21, 64, 135, 159, 123, 68, 153, 193, 34, 233, 143, 111, 226, 242, 149, 60,
-        149, 115, 101, 129, 164, 136, 236, 179, 26, 245, 220, 104, 62, 123, 103, 134, 133, 33, 162,
-        169, 119, 237, 225, 110, 188, 102, 83, 165, 240, 102, 99, 233, 148, 236, 63, 219, 119, 152,
-        72, 135, 26, 130, 239, 19, 248, 118, 180, 251, 12, 175, 52, 103, 237, 255, 29, 174, 151, 11,
-        218, 216, 249, 215, 158, 57, 109, 143, 15, 161, 190, 200, 10, 165, 14, 149, 32, 104, 174,
-        24, 44, 163, 132, 207, 248, 234, 172, 206, 25, 200, 169, 31, 21, 135, 84, 166, 168, 198, 42,
-        57, 146, 157, 132, 158, 209, 72, 132, 243, 135, 9, 251, 253, 86, 189, 3, 51, 170, 153, 252,
-        170, 232, 134, 32, 228, 36, 243, 143, 168, 211, 127, 67, 1, 37, 69, 63, 197, 17, 167, 246,
-        188, 214, 20, 80, 53, 21, 129, 84, 0, 108, 139, 231, 27, 249, 22, 35, 27, 227, 37, 112, 219,
-        148, 158, 179, 51, 37, 45, 145, 69, 116, 228, 161, 5, 13, 42, 122, 142, 14, 4, 93, 22, 70,
-        171, 206, 69, 161, 161, 62, 240, 160, 140, 133, 154, 64, 244, 252, 237, 250, 168, 2, 103,
-        197, 251, 154, 172, 189, 117, 93, 167, 237, 51, 217, 74, 225, 178, 212, 188, 219, 231,
+        201, 44, 130, 82, 205, 147, 218, 112, 240, 185, 82, 8, 23, 169, 25, 163, 199, 143, 72, 96,
+        147, 144, 2, 6, 254, 171, 90, 217, 9, 49, 79, 19, 207, 218, 51, 201, 32, 130, 137, 148, 173,
+        142, 123, 96, 240, 228, 61, 252, 172, 186, 37, 39, 190, 209, 19, 103, 201, 120, 114, 50,
+        212, 110, 221, 243, 18, 147, 92, 229, 17, 10, 86, 72, 251, 155, 225, 149, 79, 186, 168, 67,
+        180, 158, 80, 26, 124, 221, 184, 42, 145, 192, 14, 2, 58, 28, 89, 119, 117, 183, 224, 121,
+        208, 71, 159, 21, 81, 10, 249, 173, 182, 86, 242, 101, 234, 81, 43, 226, 4, 54, 23, 47, 118,
+        248, 83, 177, 140, 19, 224, 175, 179, 6, 209, 228, 7, 158, 189, 10, 130, 247, 34, 209, 132,
+        4, 226, 156, 84, 150, 241, 85, 63, 55, 169, 38, 159, 43, 92, 140, 179, 86, 19, 193, 242, 80,
+        213, 184, 28, 52, 40, 178, 16, 79, 87, 147, 89, 68, 117, 176, 231, 81, 90, 214, 219, 236,
+        21, 99, 27, 58, 194, 124, 162, 114, 5, 8, 243, 22, 128, 178, 39, 80, 80, 138, 113, 106, 8,
+        103, 36, 196, 165, 65, 205, 116, 31, 212, 0, 32, 202, 21, 55, 180, 174, 164, 51, 242, 143,
+        62, 193, 160, 31, 96, 168, 205, 12, 67, 117, 212, 198, 145, 144, 35, 179, 228, 71, 0, 235,
+        232, 115, 52, 10, 83, 138, 227, 69, 222, 138, 129, 209, 237,
       ],
       exponent: 65537,
       sod_signature: PASSPORTS.john.sod.signerInfo.signature.toNumberArray(),
       dsc_pubkey_redc_param: [
-        89, 17, 116, 206, 73, 223, 33, 9, 108, 18, 47, 111, 79, 187, 209, 66, 179, 180, 255, 35, 39,
-        254, 61, 126, 20, 87, 27, 187, 230, 252, 176, 83, 13, 242, 8, 195, 105, 92, 100, 142, 83,
-        194, 37, 60, 67, 113, 97, 160, 66, 176, 215, 203, 253, 29, 176, 56, 132, 98, 248, 196, 109,
-        255, 222, 161, 16, 12, 196, 175, 155, 35, 217, 101, 33, 211, 73, 158, 211, 214, 140, 106,
-        150, 234, 246, 110, 202, 165, 18, 165, 65, 239, 115, 127, 88, 116, 242, 183, 171, 134, 158,
-        97, 138, 164, 82, 233, 150, 15, 197, 176, 13, 148, 178, 144, 224, 205, 172, 157, 172, 129,
-        81, 165, 112, 52, 202, 162, 77, 244, 170, 204, 60, 214, 131, 44, 200, 43, 68, 5, 186, 40, 6,
-        195, 136, 75, 73, 42, 238, 115, 134, 169, 27, 42, 169, 129, 47, 107, 63, 129, 107, 145, 185,
-        160, 84, 249, 181, 214, 219, 203, 108, 140, 3, 99, 233, 126, 201, 39, 0, 225, 175, 110, 54,
-        121, 1, 132, 28, 164, 80, 0, 88, 5, 16, 186, 69, 175, 210, 161, 87, 27, 160, 36, 114, 60,
-        134, 242, 142, 238, 142, 161, 60, 237, 214, 189, 31, 162, 20, 108, 235, 18, 249, 240, 187,
-        244, 31, 171, 17, 119, 77, 150, 209, 157, 226, 17, 241, 30, 165, 53, 122, 79, 172, 1, 43,
-        91, 152, 232, 22, 121, 236, 7, 233, 176, 167, 50, 63, 45, 84, 255, 142, 180, 59,
+        81, 113, 38, 83, 144, 152, 145, 188, 111, 28, 124, 53, 118, 210, 153, 73, 1, 21, 75, 192,
+        250, 32, 88, 172, 46, 143, 50, 119, 91, 175, 224, 47, 213, 231, 168, 215, 131, 214, 233, 51,
+        27, 53, 1, 251, 70, 54, 188, 225, 254, 237, 70, 162, 34, 129, 106, 212, 252, 245, 106, 35,
+        191, 12, 36, 26, 58, 112, 5, 229, 153, 247, 37, 75, 224, 200, 227, 31, 223, 172, 125, 134,
+        45, 202, 211, 149, 219, 125, 26, 68, 58, 125, 183, 251, 151, 1, 3, 185, 9, 0, 107, 90, 18,
+        16, 29, 42, 230, 102, 91, 118, 33, 112, 184, 85, 29, 2, 226, 102, 176, 59, 61, 231, 120,
+        253, 129, 191, 166, 209, 91, 123, 171, 73, 54, 68, 171, 45, 97, 255, 190, 2, 141, 7, 170,
+        55, 44, 128, 207, 24, 150, 193, 187, 208, 80, 114, 240, 19, 156, 192, 180, 99, 16, 96, 40,
+        4, 134, 99, 14, 150, 75, 74, 206, 50, 247, 53, 123, 189, 219, 222, 66, 225, 89, 253, 119,
+        123, 177, 221, 78, 12, 154, 123, 92, 40, 203, 249, 65, 117, 120, 32, 49, 159, 86, 104, 193,
+        240, 55, 247, 119, 100, 168, 230, 168, 129, 167, 82, 108, 213, 37, 197, 55, 31, 61, 128,
+        126, 91, 208, 109, 91, 28, 205, 159, 24, 126, 228, 169, 55, 228, 89, 122, 73, 214, 137, 19,
+        206, 70, 58, 71, 34, 34, 68, 139, 239, 226, 153, 116, 60, 139, 16, 165, 249,
       ],
       tbs_certificate: rightPadArrayWithZeros(
         PASSPORTS.john.sod.certificate.tbs.bytes.toNumberArray(),
@@ -374,7 +563,7 @@ describe("Circuit Matcher - RSA", () => {
         PASSPORTS.john.sod.encapContentInfo.eContent.bytes.toNumberArray(),
         700,
       ),
-      comm_in: "0x066c592240d43a8677f7988285781cfcfa1974af37cc0dc4e8f03d8b69932cb4",
+      comm_in: "0x02fa901bd9c613e8a35c0725df7015e218c324bd00a95e3aaa11c6c9c48631f7",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       expiry_date_salt: `0x${SALT.toString(16)}`,
       dg2_hash_salt: `0x${SALT.toString(16)}`,
@@ -396,6 +585,17 @@ describe("Circuit Matcher - RSA", () => {
   it("should get the correct full name range", () => {
     const result = getFullNameRange(PASSPORTS.john)
     expect(result).toEqual([5, 44])
+  })
+
+  it("should keep name ranges within the name field when the name fills it", () => {
+    for (const line1 of [
+      "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFLI",
+      "P<MYSMUHAMMAD<AMIRUL<HAKIM<BIN<MOHD<ZULKIFL<",
+    ]) {
+      const mrz = line1 + "A12345678<3MYS9001011M3001012<<<<<<<<<<<<<02"
+      expect(getFirstNameRange({ mrz } as PassportViewModel)).toEqual([13, 20])
+      expect(getLastNameRange({ mrz } as PassportViewModel)).toEqual([5, 44])
+    }
   })
 
   it("should get the correct disclose circuit inputs", async () => {
@@ -431,11 +631,11 @@ describe("Circuit Matcher - RSA", () => {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       ],
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -504,11 +704,11 @@ describe("Circuit Matcher - RSA", () => {
         PASSPORTS.john.passportExpiry.split("").map((char) => char.charCodeAt(0)),
       ).formatForInput(),
       current_date: timestamp,
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -544,11 +744,11 @@ describe("Circuit Matcher - RSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["ZKR", "FRA", "GBR", "USA"], 200),
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -583,13 +783,13 @@ describe("Circuit Matcher - RSA", () => {
       current_date: CURRENT_DATE,
       // Notice how the country code are sorted compared to above
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -623,11 +823,11 @@ describe("Circuit Matcher - RSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["ZKR", "FRA", "GBR", "USA"], 200),
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -661,13 +861,13 @@ describe("Circuit Matcher - RSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -701,11 +901,11 @@ describe("Circuit Matcher - RSA", () => {
         PASSPORTS.john.passportExpiry.split("").map((char) => char.charCodeAt(0)),
       ).formatForInput(),
       current_date: timestamp,
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -741,11 +941,11 @@ describe("Circuit Matcher - RSA", () => {
         PASSPORTS.john.passportExpiry.split("").map((char) => char.charCodeAt(0)),
       ).formatForInput(),
       current_date: timestamp,
-      comm_in: "0x0968fbc5ed611aea6929163f84e8d105106485df7d11e9d993bcfc9a0f3dc9bd",
+      comm_in: "0x0da83b7dfb7943772e3ca354e8c6e9ad93cb42a5e40c0df9c93b1d99e6007e95",
       salted_private_nullifier: SaltedValue.fromValue(SALT, EXPECTED_NULLIFIER).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -810,6 +1010,7 @@ describe("Circuit Matcher - ECDSA", () => {
       csc_expiry: 2061209142,
       csc_fingerprint: "0x0a5ff627895f7b54499fb864b0250acfd5f209cb2934af4d964e862a67d01010",
       revocation_tree_root: "0x0197f2171ef99c2d053ee1fb5ff5ab288d56b9b41b4716c9214a4d97facc4c4a",
+      revocation_proof: EMPTY_TREE_REVOCATION_PROOF,
       masterlist_tree_root: "0x23018223bd4413ac3342f1affbd3efe17b73d247ddc24de02915437b13e02f01",
       salt: EXPECTED_SALT,
       csc_pubkey_x: [
@@ -821,8 +1022,10 @@ describe("Circuit Matcher - ECDSA", () => {
         8, 154, 151, 127, 22, 55, 93, 197, 145, 218, 255, 163,
       ],
       dsc_signature: [
-        ...PASSPORTS.mary.sod.certificate.signature.toNumberArray().slice(4, 36)!,
-        ...PASSPORTS.mary.sod.certificate.signature.toNumberArray().slice(38)!,
+        240, 148, 90, 148, 186, 150, 134, 224, 37, 229, 199, 98, 242, 202, 140, 38, 88, 5, 126, 125,
+        193, 121, 234, 127, 192, 77, 199, 152, 172, 215, 134, 55, 94, 128, 11, 135, 3, 73, 180, 55,
+        44, 125, 41, 157, 161, 17, 152, 86, 7, 81, 249, 177, 199, 92, 121, 105, 238, 236, 114, 145,
+        184, 83, 14, 191,
       ],
       tbs_certificate: rightPadArrayWithZeros(
         PASSPORTS.mary.sod.certificate.tbs.bytes.toNumberArray(),
@@ -839,7 +1042,7 @@ describe("Circuit Matcher - ECDSA", () => {
         PASSPORTS.mary.sod.signerInfo.signedAttrs.bytes.toNumberArray(),
         SIGNED_ATTR_INPUT_SIZE,
       ),
-      comm_in: "0x2526a295a36f6467bc67c40cfb8f821b53973b40a78ca57530cef35ddd101123",
+      comm_in: "0x12e897c77698f0769a718ac56e002dee93b4bb292a690547e097a8511f7b7ca5",
       salt_in: EXPECTED_SALT,
       salt_out: EXPECTED_SALT,
       tbs_certificate: rightPadArrayWithZeros(
@@ -847,14 +1050,19 @@ describe("Circuit Matcher - ECDSA", () => {
         700,
       ),
       dsc_pubkey_x: [
-        38, 197, 165, 50, 70, 123, 24, 161, 149, 121, 124, 15, 43, 188, 231, 62, 245, 182, 9, 243,
-        33, 210, 173, 170, 110, 115, 18, 210, 168, 171, 190, 216,
+        95, 20, 62, 235, 192, 28, 84, 227, 8, 38, 76, 65, 88, 224, 236, 197, 71, 131, 209, 164, 6,
+        24, 157, 163, 82, 166, 21, 8, 184, 94, 246, 112,
       ],
       dsc_pubkey_y: [
-        180, 251, 221, 42, 12, 191, 223, 2, 98, 97, 236, 120, 27, 132, 144, 43, 43, 187, 100, 199,
-        222, 180, 166, 185, 133, 43, 134, 225, 103, 129, 152, 86,
+        108, 236, 60, 159, 135, 142, 23, 110, 33, 71, 172, 92, 170, 214, 2, 230, 225, 16, 119, 251,
+        105, 16, 212, 111, 82, 98, 51, 128, 176, 5, 198, 194,
       ],
-      sod_signature: PASSPORTS.mary.sod.signerInfo.signature.toNumberArray(),
+      sod_signature: [
+        248, 240, 168, 6, 240, 161, 214, 82, 39, 202, 78, 76, 179, 57, 196, 91, 249, 188, 238, 197,
+        180, 136, 54, 197, 236, 176, 222, 134, 210, 69, 27, 29, 118, 224, 104, 176, 39, 6, 138, 89,
+        192, 223, 249, 13, 183, 35, 220, 0, 28, 18, 190, 223, 38, 200, 9, 75, 112, 107, 236, 138,
+        179, 7, 33, 142,
+      ],
       e_content: rightPadArrayWithZeros(
         PASSPORTS.mary.sod.encapContentInfo.eContent.bytes.toNumberArray(),
         E_CONTENT_INPUT_SIZE,
@@ -887,7 +1095,7 @@ describe("Circuit Matcher - ECDSA", () => {
         PASSPORTS.mary.sod.encapContentInfo.eContent.bytes.toNumberArray(),
         E_CONTENT_INPUT_SIZE,
       ),
-      comm_in: "0x20c677937edf1436f0c9aa087b31c4bfee837481eaf4c24242a41d628793c6d6",
+      comm_in: "0x0ccf761654b6143e7463b30a2565ffdfe85e69919fdf3c688397f0c9eeaf8393",
       expiry_date_salt: `0x${SALT.toString(16)}`,
       dg2_hash_salt: `0x${SALT.toString(16)}`,
       salted_private_nullifier: SaltedValue.fromValue(
@@ -952,14 +1160,14 @@ describe("Circuit Matcher - ECDSA", () => {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       ],
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -997,14 +1205,14 @@ describe("Circuit Matcher - ECDSA", () => {
         PASSPORTS.mary.passportExpiry.split("").map((char) => char.charCodeAt(0)),
       ).formatForInput(),
       current_date: CURRENT_DATE,
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1040,14 +1248,14 @@ describe("Circuit Matcher - ECDSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["ZKR", "FRA", "GBR", "USA"], 200),
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1082,16 +1290,16 @@ describe("Circuit Matcher - ECDSA", () => {
       current_date: CURRENT_DATE,
       // Notice how the country code are sorted compared to above
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1125,14 +1333,14 @@ describe("Circuit Matcher - ECDSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["ZKR", "FRA", "GBR", "USA"], 200),
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1166,16 +1374,16 @@ describe("Circuit Matcher - ECDSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       country_list: rightPadCountryCodeArray(["FRA", "GBR", "USA"], 200).map((country) =>
-        getCountryWeightedSum(country as Alpha3Code),
+        getCountryWeightedSum(country as CountryCode),
       ),
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1209,14 +1417,14 @@ describe("Circuit Matcher - ECDSA", () => {
         PASSPORTS.mary.passportExpiry.split("").map((char) => char.charCodeAt(0)),
       ).formatForInput(),
       current_date: timestamp,
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1252,14 +1460,14 @@ describe("Circuit Matcher - ECDSA", () => {
         PASSPORTS.mary.passportExpiry.split("").map((char) => char.charCodeAt(0)),
       ).formatForInput(),
       current_date: timestamp,
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       service_scope: EXPECTED_SERVICE_SCOPE,
@@ -1297,14 +1505,14 @@ describe("Circuit Matcher - ECDSA", () => {
       ).formatForInput(),
       current_date: CURRENT_DATE,
       is_strict: 1,
-      comm_in: "0x068a6174dfe5cbd439ca9097479bc6dc66c3ed912fba74e26fef02efd106bb5b",
+      comm_in: "0x2bb6932057d2de11506e771c89c37b91cacceba7396d4fbdae597a8ed5c9cd7b",
       salted_private_nullifier: SaltedValue.fromValue(
         SALT,
         EXPECTED_NULLIFIER_ECDSA,
       ).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALT,
-        "0xb63a53787021a4a962a452c2921b3663aff1ffd8d5510540f8e659e782956f1",
+        "0x13d6975513069f41c10b22aa678c090ba2093e4879aab1f2fc9a20a096b7a65f",
       ).formatForInput(),
       salted_dg2_hash_type: SaltedValue.fromValue(SALT, HASH_ALGORITHM_SHA256).formatForInput(),
       root: root,

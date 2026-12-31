@@ -41,9 +41,24 @@ export interface RegistryClientOptions {
   packagedCircuitUrlGenerator?: (chainId: number, hash: string, cid?: string) => string
 
   /**
+   * Serialised sanctions tree file URL generator
+   */
+  sanctionsTreeUrlGenerator?: (chainId: number, root: string) => string
+  /**
+   * Attestation revocation tree leaves file URL generator
+   */
+  attestationRevocationLeavesUrlGenerator?: (chainId: number, root: string) => string
+
+  /**
    * Number of retries for fetching data. Set to 0 to disable retries; defaults to 3.
    */
   retryCount?: number
+
+  fallbackRpcUrls?: string[]
+
+  rpcTimeoutMs?: number
+
+  fallbackRpcTimeoutMs?: number
 }
 
 /**

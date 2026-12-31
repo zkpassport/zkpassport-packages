@@ -3,6 +3,11 @@
 import {
   type ProofResult,
   type QueryResult,
+  AADHAAR_CIRCUIT_NAME,
+  getCertificateRegistryRootFromAadhaarProof,
+  isAadhaarNationalityConditionAllowed,
+  getCommitmentOutFromAadhaarProof,
+  getChainFromQuery,
   getProofData,
   getCommitmentFromDSCProof,
   getCommitmentInFromIDDataProof,
@@ -10,6 +15,21 @@ import {
   getNullifierFromDisclosureProof,
   getCommitmentInFromIntegrityProof,
   getCommitmentOutFromIntegrityProof,
+  EMPTY_ATTESTATION_REVOCATION_ROOT,
+  getCommitmentOutFromAttestedIdProof,
+  getParameterCommitmentFromAttestedIdProof,
+  getVerificationMethodFromAttestedIdProof,
+  getCurrentDateFromAttestedIdProof,
+  isAndroidAttestedIdCircuit,
+  GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH,
+  getVerificationMethodFromIntegrityProof,
+  getVerificationMethodFromOuterProof,
+  commitsAttestationRevocationRoot,
+  hasVerificationMethod,
+  isVerificationMethodAllowed,
+  DEFAULT_ALLOWED_VERIFICATION_METHODS,
+  VerificationMethod,
+  type AllowedVerificationMethod,
   getCommitmentInFromDisclosureProof,
   getMerkleRootFromDSCProof,
   getCurrentDateFromDisclosureProof,
@@ -49,15 +69,22 @@ import {
   getBindParameterCommitment,
   formatBoundData,
   getCircuitRegistryRootFromOuterProof,
+  normaliseHash,
   areDatesEqual,
   getBirthdateMinDateTimestamp,
   getBirthdateMaxDateTimestamp,
   SanctionsCommittedInputs,
-  SanctionsBuilder,
+  getSanctionsEvmParameterCommitment,
+  getSanctionsParameterCommitment,
   SECONDS_BETWEEN_1900_AND_1970,
   FacematchCommittedInputs,
+  AttestedIdCommittedInputs,
   getFacematchEvmParameterCommitment,
   getFacematchParameterCommitment,
+  getAttestedIdEvmParameterCommitment,
+  getAttestedIdParameterCommitment,
+  getTierForVerificationMethod,
+  VerificationTier,
   NullifierType,
   getNullifierTypeFromOuterProof,
   getNullifierTypeFromDisclosureProof,
@@ -66,13 +93,17 @@ import {
   getOprfPkHashFromDisclosureProof,
   getOprfPkHashFromOuterProof,
   OPRF_DEFAULT_KEY_ID,
+  DEFAULT_OPRF_PUB_KEY_HASH,
   getOprfPublicKey,
   hashOprfPublicKey,
   Query,
+  IDCredential,
+  IDCredentialConfig,
+  getDiscloseMask,
+  type PassportViewModel,
 } from "@zkpassport/utils"
 import { QueryResultErrors } from "./types"
-import { RegistryClient } from "@zkpassport/registry"
-// import { MockRegistryClient as RegistryClient } from "@zkpassport/registry/mock"
+import { createRegistryClient, type RegistryClient } from "@zkpassport/registry"
 import {
   APPLE_APP_ATTEST_ROOT_KEY_HASH,
   DEFAULT_DATE_VALUE,
@@ -80,11 +111,46 @@ import {
   GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH,
   GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH,
   ZKPASSPORT_ANDROID_APP_ID_HASH,
+  ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH,
   ZKPASSPORT_IOS_APP_ID_HASH,
 } from "./constants"
 
 // Allowance for clock/timezone skew between the proving device and the verifier
 const CURRENT_DATE_FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000
+// How old an attested ID proof's date may be; the app renews its proofs after 28 days
+const ATTESTED_ID_PROOF_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+export function withDocumentType(query: Query): Query {
+  const needed = (
+    [
+      "firstname",
+      "lastname",
+      "fullname",
+      "birthdate",
+      "expiry_date",
+      "nationality",
+      "gender",
+      "document_number",
+    ] as const
+  ).some((key) => query[key]?.disclose || query[key]?.eq !== undefined)
+  if (!needed || query.document_type?.disclose || query.document_type?.eq !== undefined) {
+    return query
+  }
+  return { ...query, document_type: { ...query.document_type, disclose: true } }
+}
+
+/** Whether the disclosure is made of bytes and reveals every requested field, names without gaps */
+function disclosesRequestedFields(bytes?: number[], mask?: number[], query: Query = {}): boolean {
+  if (bytes?.length !== 90 || mask?.length !== 90) return false
+  if (!bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) return false
+  if (!mask.every((b) => b === 0 || b === 1)) return false
+  const document = { mrz: "<".repeat(bytes[0] === 80 ? 88 : 90) } as PassportViewModel
+  const fields = Object.fromEntries(Object.entries(query).filter(([key]) => !key.endsWith("name")))
+  const required = getDiscloseMask(document, fields)
+  const nameWindow = getDiscloseMask(document, { fullname: { disclose: true } })
+  const nameMask = mask.filter((_, i) => nameWindow[i]).join("")
+  return required.every((bit, i) => !bit || mask[i] === 1) && !/10+1/.test(nameMask)
+}
 
 export class PublicInputChecker {
   public static checkDiscloseBytesPublicInputs(
@@ -94,13 +160,40 @@ export class PublicInputChecker {
   ) {
     const queryResultErrors: Partial<QueryResultErrors> = {}
     let isCorrect = true
+    // Expose document_type if any fields are disclosed
+    originalQuery = withDocumentType(originalQuery)
     // We can't be certain that the disclosed data is for a passport or an ID card
     // so we need to check both (unless the document type is revealed)
     const disclosedBytes =
       (proof.committedInputs?.disclose_bytes as DiscloseCommittedInputs)?.disclosedBytes ??
       (proof.committedInputs?.disclose_bytes_evm as DiscloseCommittedInputs)?.disclosedBytes
-    const disclosedDataPassport = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
-    const disclosedDataIDCard = DisclosedData.fromDisclosedBytes(disclosedBytes, "id_card")
+    const discloseMask =
+      (proof.committedInputs?.disclose_bytes as DiscloseCommittedInputs)?.discloseMask ??
+      (proof.committedInputs?.disclose_bytes_evm as DiscloseCommittedInputs)?.discloseMask
+    if (!disclosesRequestedFields(disclosedBytes, discloseMask, originalQuery)) {
+      console.warn("The disclosed data does not reveal all the requested fields")
+      isCorrect = false
+      queryResultErrors.document_type = {
+        disclose: {
+          expected: "All requested fields disclosed",
+          received: `Mask ${discloseMask?.join("")}`,
+          message: "The disclosed data does not reveal all the requested fields",
+        },
+      }
+    }
+    const layout = disclosedBytes?.[0]
+      ? String.fromCharCode(disclosedBytes[0]) === "P"
+        ? "passport"
+        : "id_card"
+      : undefined
+    const disclosedDataPassport = DisclosedData.fromDisclosedBytes(
+      disclosedBytes,
+      layout ?? "passport",
+    )
+    const disclosedDataIDCard = DisclosedData.fromDisclosedBytes(
+      disclosedBytes,
+      layout ?? "id_card",
+    )
     if (queryResult.document_type) {
       // Document type is always at the same index in the disclosed data
       if (
@@ -1593,6 +1686,9 @@ export class PublicInputChecker {
           (originalQuery.nationality.out as string[]).length ||
         !queryResult.nationality.out.expected?.every((country) =>
           (originalQuery.nationality!.out as string[]).includes(country),
+        ) ||
+        !(originalQuery.nationality.out as string[]).every((country) =>
+          countryList.includes(country),
         ))
     ) {
       console.warn("Nationality exclusion list does not match the original query")
@@ -1671,6 +1767,9 @@ export class PublicInputChecker {
           (originalQuery.issuing_country.out as string[]).length ||
         !queryResult.issuing_country.out.expected?.every((country) =>
           (originalQuery.issuing_country!.out as string[]).includes(country),
+        ) ||
+        !(originalQuery.issuing_country.out as string[]).every((country) =>
+          countryList.includes(country),
         ))
     ) {
       console.warn("Issuing country exclusion list does not match the original query")
@@ -1699,7 +1798,10 @@ export class PublicInputChecker {
       queryResult.nationality.in &&
       queryResult.nationality.in.result
     ) {
-      if (!queryResult.nationality.in.expected?.every((country) => countryList.includes(country))) {
+      if (
+        countryList.length !== queryResult.nationality.in.expected?.length ||
+        !queryResult.nationality.in.expected?.every((country) => countryList.includes(country))
+      ) {
         console.warn("Nationality inclusion list does not match the one from the query results")
         isCorrect = false
         queryResultErrors.nationality = {
@@ -1727,6 +1829,9 @@ export class PublicInputChecker {
         queryResult.nationality.in.expected?.length !==
           (originalQuery.nationality.in as string[]).length ||
         !queryResult.nationality.in.expected?.every((country) =>
+          (originalQuery.nationality!.in as string[]).includes(country),
+        ) ||
+        !countryList.every((country) =>
           (originalQuery.nationality!.in as string[]).includes(country),
         ))
     ) {
@@ -1758,6 +1863,7 @@ export class PublicInputChecker {
       queryResult.issuing_country.in.result
     ) {
       if (
+        countryList.length !== queryResult.issuing_country.in.expected?.length ||
         !queryResult.issuing_country.in.expected?.every((country) => countryList.includes(country))
       ) {
         console.warn("Issuing country inclusion list does not match the one from the query results")
@@ -1788,6 +1894,9 @@ export class PublicInputChecker {
           (originalQuery.issuing_country.in as string[]).length ||
         !queryResult.issuing_country.in.expected?.every((country) =>
           (originalQuery.issuing_country!.in as string[]).includes(country),
+        ) ||
+        !countryList.every((country) =>
+          (originalQuery.issuing_country!.in as string[]).includes(country),
         ))
     ) {
       console.warn("Issuing country inclusion list does not match the original query")
@@ -1811,8 +1920,12 @@ export class PublicInputChecker {
     key: string,
     scope?: string,
   ) {
+    // The OPRF nodes cannot know which domain or scope a proof was made for
+    if (domain === "*") {
+      return { isCorrect: true, queryResultErrors }
+    }
     let isCorrect = true
-    if (domain && getServiceScopeHash(domain) !== getServiceScopeFromDisclosureProof(proofData)) {
+    if (getServiceScopeHash(domain) !== getServiceScopeFromDisclosureProof(proofData)) {
       console.warn("The proof comes from a different domain than the one expected")
       isCorrect = false
       if (!queryResultErrors[key as keyof QueryResultErrors]) {
@@ -1820,21 +1933,55 @@ export class PublicInputChecker {
       }
       queryResultErrors[key as keyof QueryResultErrors]!.scope = {
         expected: `Scope: ${getServiceScopeHash(domain).toString()}`,
-        received: `Scope: ${BigInt(proofData.publicInputs[1]).toString()}`,
+        received: `Scope: ${getServiceScopeFromDisclosureProof(proofData).toString()}`,
         message: "The proof comes from a different domain than the one expected",
       }
     }
-    if (scope && getScopeHash(scope) !== getServiceSubScopeFromDisclosureProof(proofData)) {
-      console.warn("The proof uses a different scope than the one expected")
+    if (getScopeHash(scope) !== getServiceSubScopeFromDisclosureProof(proofData)) {
+      const scopeErrorMessage = scope
+        ? "The proof uses a different scope than the one expected"
+        : "The proof uses a scope but none was passed to verify()"
+      console.warn(scopeErrorMessage)
       isCorrect = false
       if (!queryResultErrors[key as keyof QueryResultErrors]) {
         queryResultErrors[key as keyof QueryResultErrors] = {}
       }
       queryResultErrors[key as keyof QueryResultErrors]!.scope = {
         expected: `Scope: ${getScopeHash(scope).toString()}`,
-        received: `Scope: ${BigInt(proofData.publicInputs[2]).toString()}`,
-        message: "The proof uses a different scope than the one expected",
+        received: `Scope: ${getServiceSubScopeFromDisclosureProof(proofData).toString()}`,
+        message: scopeErrorMessage,
       }
+    }
+    return { isCorrect, queryResultErrors }
+  }
+
+  private static async checkRegistryRoot(
+    check: (registry: RegistryClient) => Promise<boolean>,
+    devMode: boolean | undefined,
+    originalQuery: Query,
+    queryResultErrors: any,
+    invalid: {
+      section: string
+      field: string
+      expected: string
+      received: string
+      message: string
+    },
+    registryClient?: RegistryClient,
+  ) {
+    let isCorrect: boolean
+    try {
+      isCorrect = await check(
+        registryClient ?? createRegistryClient(getChainFromQuery(originalQuery, Boolean(devMode))),
+      )
+    } catch (error) {
+      console.warn(error)
+      isCorrect = false
+    }
+    if (!isCorrect) {
+      console.warn(invalid.message)
+      const { section, field, ...error } = invalid
+      queryResultErrors[section] = { ...queryResultErrors[section], [field]: error }
     }
     return { isCorrect, queryResultErrors }
   }
@@ -1846,37 +1993,23 @@ export class PublicInputChecker {
     devMode?: boolean,
     // Point in time to check validity at, in seconds; defaults to now
     timestamp?: number,
+    originalQuery: Query = {},
+    registryClient?: RegistryClient,
   ) {
-    let isCorrect = true
-    try {
-      const registryClient = new RegistryClient({ chainId: devMode ? 11155111 : 1 })
-      const isValid = await registryClient.isCertificateRootValid(root, timestamp)
-      if (!isValid) {
-        console.warn("The ID was signed by an unrecognized root certificate")
-        isCorrect = false
-        if (!queryResultErrors[outer ? "outer" : "sig_check_dsc"]) {
-          queryResultErrors[outer ? "outer" : "sig_check_dsc"] = {}
-        }
-        queryResultErrors[outer ? "outer" : "sig_check_dsc"].certificate = {
-          expected: `A valid root from ZKPassport Registry`,
-          received: `Got invalid certificate registry root: ${root}`,
-          message: "The ID was signed by an unrecognized root certificate",
-        }
-      }
-    } catch (error) {
-      console.warn(error)
-      console.warn("The ID was signed by an unrecognized root certificate")
-      isCorrect = false
-      if (!queryResultErrors[outer ? "outer" : "sig_check_dsc"]) {
-        queryResultErrors[outer ? "outer" : "sig_check_dsc"] = {}
-      }
-      queryResultErrors[outer ? "outer" : "sig_check_dsc"].certificate = {
-        expected: `A valid root from ZKPassport Registry`,
+    return this.checkRegistryRoot(
+      (registry) => registry.isCertificateRootValid(root, timestamp),
+      devMode,
+      originalQuery,
+      queryResultErrors,
+      {
+        section: outer ? "outer" : "sig_check_dsc",
+        field: "certificate",
+        expected: "A valid root from ZKPassport Registry",
         received: `Got invalid certificate registry root: ${root}`,
         message: "The ID was signed by an unrecognized root certificate",
-      }
-    }
-    return { isCorrect, queryResultErrors }
+      },
+      registryClient,
+    )
   }
 
   public static async checkCircuitRegistryRoot(
@@ -1885,33 +2018,82 @@ export class PublicInputChecker {
     devMode?: boolean,
     // Same as above, see checkCertificateRegistryRoot
     timestamp?: number,
+    originalQuery: Query = {},
+    registryClient?: RegistryClient,
   ) {
-    let isCorrect = true
-    try {
-      const registryClient = new RegistryClient({ chainId: devMode ? 11155111 : 1 })
-      const isValid = await registryClient.isCircuitRootValid(root, timestamp)
-      if (!isValid) {
-        console.warn("The proof uses unrecognized circuits")
-        isCorrect = false
-        if (!queryResultErrors.outer) queryResultErrors.outer = {}
-        queryResultErrors.outer.circuit = {
-          expected: `A valid circuit from ZKPassport Registry`,
-          received: `Got invalid circuit registry root: ${root}`,
-          message: "The proof uses an unrecognized circuit",
-        }
-      }
-    } catch (error) {
-      console.warn(error)
-      console.warn("The proof uses unrecognized circuits")
-      isCorrect = false
-      if (!queryResultErrors.outer) queryResultErrors.outer = {}
-      queryResultErrors.outer.circuit = {
-        expected: `A valid circuit from ZKPassport Registry`,
+    return this.checkRegistryRoot(
+      (registry) => registry.isCircuitRootValid(root, timestamp),
+      devMode,
+      originalQuery,
+      queryResultErrors,
+      {
+        section: "outer",
+        field: "circuit",
+        expected: "A valid circuit from ZKPassport Registry",
         received: `Got invalid circuit registry root: ${root}`,
         message: "The proof uses an unrecognized circuit",
-      }
-    }
-    return { isCorrect, queryResultErrors }
+      },
+      registryClient,
+    )
+  }
+
+  public static async checkSanctionsRegistryRoot(
+    root: string,
+    queryResultErrors: any,
+    devMode?: boolean,
+    // Same as above, see checkCertificateRegistryRoot
+    timestamp?: number,
+    originalQuery: Query = {},
+    registryClient?: RegistryClient,
+  ) {
+    return this.checkRegistryRoot(
+      (registry) => registry.isSanctionsRootValid(root, timestamp),
+      devMode,
+      originalQuery,
+      queryResultErrors,
+      {
+        section: "sanctions",
+        field: "eq",
+        expected: "A valid root from ZKPassport Registry",
+        received: `Got invalid sanctions registry root: ${root}`,
+        message: "Invalid sanctions registry root",
+      },
+      registryClient,
+    )
+  }
+
+  /**
+   * An Android attestation chain must have been checked against a revocation tree root the
+   * registry holds, or against the empty tree's root while the registry has no root yet
+   */
+  public static async checkAttestationRevocationRoot(
+    root: string,
+    queryResultErrors: any,
+    section: "facematch" | "attested_id",
+    devMode?: boolean,
+    // Same as above, see checkCertificateRegistryRoot
+    timestamp?: number,
+    originalQuery: Query = {},
+    registryClient?: RegistryClient,
+  ) {
+    const isEmptyRoot = BigInt(root) === BigInt(EMPTY_ATTESTATION_REVOCATION_ROOT)
+    return this.checkRegistryRoot(
+      async (registry) =>
+        isEmptyRoot
+          ? BigInt(await registry.getLatestAttestationRevocationRoot()) === 0n
+          : registry.isAttestationRevocationRootValid(root, timestamp),
+      devMode,
+      originalQuery,
+      queryResultErrors,
+      {
+        section,
+        field: "revocation",
+        expected: "A valid root from ZKPassport Registry",
+        received: `Got invalid attestation revocation root: ${root}`,
+        message: "The device attestation was checked against an unrecognized revocation list",
+      },
+      registryClient,
+    )
   }
 
   public static checkBindPublicInputs(
@@ -1988,7 +2170,10 @@ export class PublicInputChecker {
     originalQuery: Query,
     queryResult: QueryResult,
     sanctionsCommittedInputs: SanctionsCommittedInputs,
-    sanctionsBuilder: SanctionsBuilder,
+    devMode?: boolean,
+    // Same as above, see checkCertificateRegistryRoot
+    timestamp?: number,
+    registryClient?: RegistryClient,
   ) {
     const queryResultErrors: Partial<QueryResultErrors> = {}
     let isCorrect = true
@@ -2005,21 +2190,16 @@ export class PublicInputChecker {
         },
       }
     }
+    const { isCorrect: isCorrectRoot } = await this.checkSanctionsRegistryRoot(
+      sanctionsCommittedInputs.rootHash,
+      queryResultErrors,
+      devMode,
+      timestamp,
+      originalQuery,
+      registryClient,
+    )
+    isCorrect = isCorrect && isCorrectRoot
     if (queryResult.sanctions && queryResult.sanctions.passed) {
-      // For now it's fixed until we streamline the update of the sanctions registry
-      const EXPECTED_ROOT = await sanctionsBuilder.getRoot()
-      if (sanctionsCommittedInputs.rootHash !== EXPECTED_ROOT) {
-        console.warn("Invalid sanctions registry root")
-        isCorrect = false
-        queryResultErrors.sanctions = {
-          ...queryResultErrors.sanctions,
-          eq: {
-            expected: EXPECTED_ROOT,
-            received: sanctionsCommittedInputs.rootHash,
-            message: "Invalid sanctions registry root",
-          },
-        }
-      }
       if (queryResult.sanctions.isStrict !== sanctionsCommittedInputs.isStrict) {
         console.warn("Invalid sanctions strict mode")
         isCorrect = false
@@ -2056,6 +2236,12 @@ export class PublicInputChecker {
     originalQuery: Query,
     queryResult: QueryResult,
     facematchCommittedInputs: FacematchCommittedInputs,
+    devMode?: boolean,
+    // Same as above, see checkCertificateRegistryRoot
+    timestamp?: number,
+    registryClient?: RegistryClient,
+    // False for a proof of circuits before 0.23.0, which has no revocation root to check
+    commitsRevocationRoot: boolean = true,
   ) {
     let isCorrect = true
     const queryResultErrors: Partial<QueryResultErrors> = {}
@@ -2092,6 +2278,7 @@ export class PublicInputChecker {
     }
     if (
       facematchCommittedInputs.appIdHash !== ZKPASSPORT_IOS_APP_ID_HASH &&
+      facematchCommittedInputs.appIdHash !== ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH &&
       facematchCommittedInputs.appIdHash !== ZKPASSPORT_ANDROID_APP_ID_HASH
     ) {
       console.warn(
@@ -2101,16 +2288,17 @@ export class PublicInputChecker {
       queryResultErrors.facematch = {
         ...queryResultErrors.facematch,
         eq: {
-          expected: `${ZKPASSPORT_IOS_APP_ID_HASH} (iOS) or ${ZKPASSPORT_ANDROID_APP_ID_HASH} (Android)`,
+          expected: `${ZKPASSPORT_IOS_APP_ID_HASH} (iOS) or ${ZKPASSPORT_IOS_APP_CLIP_APP_ID_HASH} (iOS App Clip) or ${ZKPASSPORT_ANDROID_APP_ID_HASH} (Android)`,
           received: facematchCommittedInputs.appIdHash,
           message:
             "Invalid facematch app id hash, the attestation should be coming from the ZKPassport app",
         },
       }
     }
+    const requestedMode = originalQuery.facematch?.mode
     if (
       (queryResult.facematch && facematchCommittedInputs.mode !== queryResult.facematch.mode) ||
-      facematchCommittedInputs.mode !== originalQuery.facematch?.mode
+      (requestedMode !== undefined && facematchCommittedInputs.mode !== requestedMode)
     ) {
       console.warn("Invalid facematch mode")
       isCorrect = false
@@ -2122,6 +2310,33 @@ export class PublicInputChecker {
           message: "Invalid facematch mode",
         },
       }
+    }
+    if (!commitsRevocationRoot) return { isCorrect, queryResultErrors }
+    const revocationRoot = facematchCommittedInputs.revocationRoot ?? "0x0"
+    if (facematchCommittedInputs.rootKeyLeaf === APPLE_APP_ATTEST_ROOT_KEY_HASH) {
+      if (BigInt(revocationRoot) !== 0n) {
+        console.warn("An iOS face match has no revocation root")
+        isCorrect = false
+        queryResultErrors.facematch = {
+          ...queryResultErrors.facematch,
+          revocation: {
+            expected: "0",
+            received: revocationRoot,
+            message: "An iOS face match has no revocation root",
+          },
+        }
+      }
+    } else {
+      const { isCorrect: isCorrectRevocationRoot } = await this.checkAttestationRevocationRoot(
+        revocationRoot,
+        queryResultErrors,
+        "facematch",
+        devMode,
+        timestamp,
+        originalQuery,
+        registryClient,
+      )
+      isCorrect = isCorrect && isCorrectRevocationRoot
     }
     return { isCorrect, queryResultErrors }
   }
@@ -2312,6 +2527,8 @@ export class PublicInputChecker {
     scope?: string,
     oprfKeyId?: string,
     devMode?: boolean,
+    registryClient?: RegistryClient,
+    allowedVerificationMethods: readonly AllowedVerificationMethod[] = DEFAULT_ALLOWED_VERIFICATION_METHODS,
   ) {
     let commitmentIn: bigint | undefined
     let commitmentOut: bigint | undefined
@@ -2331,7 +2548,28 @@ export class PublicInputChecker {
     )
     let queryResultErrors: Partial<QueryResultErrors> = {}
 
+    // An outer proof has no commitment other proofs could link to, so it must come alone
+    if (proofs.length > 1 && proofs.some((p) => p.name?.startsWith("outer"))) {
+      console.warn("An outer proof must be the only proof provided")
+      queryResultErrors.outer = {
+        commitment: {
+          expected: "Number of proofs: 1",
+          received: `Number of proofs: ${proofs.length}`,
+          message: "An outer proof must be the only proof provided",
+        },
+      }
+      return {
+        isCorrect: false,
+        uniqueIdentifier: undefined,
+        uniqueIdentifierType: undefined,
+        queryResultErrors,
+      }
+    }
+
     const proofOrder = [
+      // Tier 2 base: the device attested the camera-read ID, in place of the three chip proofs
+      "attested_id",
+      AADHAAR_CIRCUIT_NAME,
       "sig_check_dsc",
       "sig_check_id_data",
       "data_check_integrity",
@@ -2358,7 +2596,9 @@ export class PublicInputChecker {
     })
 
     // Registry roots are checked as of the proofs' own date, so older proofs still verify
-    const disclosureProofNames = proofOrder.slice(3)
+    const disclosureProofNames = proofOrder.slice(5)
+    // What verified the ID, read from the base proof (or the outer)
+    let verificationMethod: VerificationMethod | undefined
     const firstDisclosureProof = sortedProofs.find((p) =>
       disclosureProofNames.some((name) => p.name?.startsWith(name)),
     )
@@ -2366,14 +2606,18 @@ export class PublicInputChecker {
       ? getCurrentDateFromDisclosureProof(
           getProofData(
             firstDisclosureProof.proof as string,
-            getNumberOfPublicInputs(firstDisclosureProof.name!),
+            getNumberOfPublicInputs(firstDisclosureProof.name!, firstDisclosureProof.version),
           ),
         )
       : undefined
     const bundleRootTimestamp = bundleDate ? Math.floor(bundleDate.getTime() / 1000) : undefined
+    let outerCircuitRegistryRoot: string | undefined
 
     for (const proof of sortedProofs!) {
-      const proofData = getProofData(proof.proof as string, getNumberOfPublicInputs(proof.name!))
+      const proofData = getProofData(
+        proof.proof as string,
+        getNumberOfPublicInputs(proof.name!, proof.version),
+      )
       if (proof.name?.startsWith("outer")) {
         const isForEVM = proof.name?.startsWith("outer_evm")
         const currentDate = getCurrentDateFromOuterProof(proofData)
@@ -2388,6 +2632,8 @@ export class PublicInputChecker {
           true,
           devMode,
           rootTimestamp,
+          originalQuery,
+          registryClient,
         )
         isCorrect = isCorrect && isCorrectCertificateRegistryRoot
         queryResultErrors = {
@@ -2396,6 +2642,7 @@ export class PublicInputChecker {
         }
 
         const circuitRegistryRoot = getCircuitRegistryRootFromOuterProof(proofData)
+        outerCircuitRegistryRoot = normaliseHash(circuitRegistryRoot)
         const {
           isCorrect: isCorrectCircuitRegistryRoot,
           queryResultErrors: queryResultErrorsCircuitRegistryRoot,
@@ -2404,6 +2651,8 @@ export class PublicInputChecker {
           queryResultErrors,
           devMode,
           rootTimestamp,
+          originalQuery,
+          registryClient,
         )
         isCorrect = isCorrect && isCorrectCircuitRegistryRoot
         queryResultErrors = {
@@ -2441,7 +2690,42 @@ export class PublicInputChecker {
             },
           }
         }
-        const paramCommitments = getParamCommitmentsFromOuterProof(proofData)
+        const paramCommitments = getParamCommitmentsFromOuterProof(proofData, proof.version)
+        // A Tier 2 outer proof always carries its scheme, whatever version it states, so a proof
+        // can't pass as a chip read by leaving out its version
+        const isAttestedOuter = proof.name!.includes("_attested_")
+        const isAadhaarOuter = proof.name!.includes("_aadhaar_")
+        verificationMethod =
+          isAttestedOuter || isAadhaarOuter || hasVerificationMethod(proof.version)
+            ? getVerificationMethodFromOuterProof(proofData)
+            : VerificationMethod.ICAO_CHIP
+        if (isAadhaarOuter && verificationMethod !== VerificationMethod.UIDAI_AADHAAR) {
+          console.warn("An Aadhaar outer proof states another verification method")
+          isCorrect = false
+          queryResultErrors.outer = {
+            ...queryResultErrors.outer,
+            certificate: {
+              expected: `Verification method ${VerificationMethod.UIDAI_AADHAAR}`,
+              received: `Verification method ${verificationMethod}`,
+              message: "An Aadhaar outer proof states another verification method",
+            },
+          }
+        }
+        if (
+          isAttestedOuter &&
+          getTierForVerificationMethod(verificationMethod) !== VerificationTier.DEVICE_ATTESTED
+        ) {
+          console.warn("A Tier 2 outer proof states a scheme of another tier")
+          isCorrect = false
+          queryResultErrors.outer = {
+            ...queryResultErrors.outer,
+            certificate: {
+              expected: "A device-attested verification method",
+              received: `Verification method ${verificationMethod}`,
+              message: "A Tier 2 outer proof states a scheme of another tier",
+            },
+          }
+        }
         const committedInputs = proof.committedInputs
         const keysInCommittedInputs = Object.keys(committedInputs || {})
         if (keysInCommittedInputs.length !== paramCommitments.length) {
@@ -2456,7 +2740,18 @@ export class PublicInputChecker {
             },
           }
         }
-        if (domain && getServiceScopeHash(domain) !== getScopeFromOuterProof(proofData)) {
+        if (getTierForVerificationMethod(verificationMethod) === VerificationTier.DEVICE_ATTESTED) {
+          const { isCorrect: isCorrectAttestation, queryResultErrors: attestationErrors } =
+            await this.checkOuterDeviceAttestation(
+              verificationMethod,
+              committedInputs,
+              paramCommitments[0],
+              isForEVM,
+            )
+          isCorrect = isCorrect && isCorrectAttestation
+          queryResultErrors = { ...queryResultErrors, ...attestationErrors }
+        }
+        if (getServiceScopeHash(domain) !== getScopeFromOuterProof(proofData)) {
           console.warn("The proof comes from a different domain than the one expected")
           isCorrect = false
           queryResultErrors.outer = {
@@ -2468,15 +2763,18 @@ export class PublicInputChecker {
             },
           }
         }
-        if (scope && getScopeHash(scope) !== getSubscopeFromOuterProof(proofData)) {
-          console.warn("The proof uses a different scope than the one expected")
+        if (getScopeHash(scope) !== getSubscopeFromOuterProof(proofData)) {
+          const scopeErrorMessage = scope
+            ? "The proof uses a different scope than the one expected"
+            : "The proof uses a scope but none was passed to verify()"
+          console.warn(scopeErrorMessage)
           isCorrect = false
           queryResultErrors.outer = {
             ...queryResultErrors.outer,
             scope: {
               expected: `Scope: ${getScopeHash(scope).toString()}`,
               received: `Scope: ${getSubscopeFromOuterProof(proofData).toString()}`,
-              message: "The proof uses a different scope than the one expected",
+              message: scopeErrorMessage,
             },
           }
         }
@@ -2802,15 +3100,16 @@ export class PublicInputChecker {
           !!committedInputs?.exclusion_check_sanctions ||
           !!committedInputs?.exclusion_check_sanctions_evm
         ) {
-          const sanctionsBuilder = await SanctionsBuilder.create()
           const exclusionCheckSanctionsCommittedInputs =
             (committedInputs?.exclusion_check_sanctions as SanctionsCommittedInputs) ??
             (committedInputs?.exclusion_check_sanctions_evm as SanctionsCommittedInputs)
           const exclusionCheckSanctionsParameterCommitment = isForEVM
-            ? await sanctionsBuilder.getSanctionsEvmParameterCommitment(
+            ? await getSanctionsEvmParameterCommitment(
+                exclusionCheckSanctionsCommittedInputs.rootHash,
                 exclusionCheckSanctionsCommittedInputs.isStrict,
               )
-            : await sanctionsBuilder.getSanctionsParameterCommitment(
+            : await getSanctionsParameterCommitment(
+                exclusionCheckSanctionsCommittedInputs.rootHash,
                 exclusionCheckSanctionsCommittedInputs.isStrict,
               )
           if (!paramCommitments.includes(exclusionCheckSanctionsParameterCommitment)) {
@@ -2832,7 +3131,9 @@ export class PublicInputChecker {
             originalQuery,
             queryResult,
             exclusionCheckSanctionsCommittedInputs,
-            sanctionsBuilder,
+            devMode,
+            rootTimestamp,
+            registryClient,
           )
           isCorrect = isCorrect && isCorrectSanctionsExclusion
           queryResultErrors = {
@@ -2844,18 +3145,25 @@ export class PublicInputChecker {
           const facematchCommittedInputs =
             (committedInputs?.facematch as FacematchCommittedInputs) ??
             (committedInputs?.facematch_evm as FacematchCommittedInputs)
+          const commitsRevocationRoot = commitsAttestationRevocationRoot(proof.version)
           const facematchParameterCommitment = isForEVM
             ? await getFacematchEvmParameterCommitment(
                 BigInt(facematchCommittedInputs.rootKeyLeaf),
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
+                undefined,
+                BigInt(facematchCommittedInputs.revocationRoot ?? 0),
+                commitsRevocationRoot,
               )
             : await getFacematchParameterCommitment(
                 BigInt(facematchCommittedInputs.rootKeyLeaf),
                 facematchCommittedInputs.environment === "development" ? 0n : 1n,
                 BigInt(facematchCommittedInputs.appIdHash),
                 facematchCommittedInputs.mode === "regular" ? 1n : 2n,
+                undefined,
+                BigInt(facematchCommittedInputs.revocationRoot ?? 0),
+                commitsRevocationRoot,
               )
           if (!paramCommitments.includes(facematchParameterCommitment)) {
             console.warn("This proof does not verify FaceMatch")
@@ -2874,6 +3182,10 @@ export class PublicInputChecker {
               originalQuery,
               queryResult,
               facematchCommittedInputs,
+              devMode,
+              bundleRootTimestamp,
+              registryClient,
+              commitsRevocationRoot,
             )
           isCorrect = isCorrect && isCorrectFacematch
           queryResultErrors = {
@@ -2881,9 +3193,93 @@ export class PublicInputChecker {
             ...queryResultErrorsFacematch,
           }
         }
-        uniqueIdentifier = getNullifierFromOuterProof(proofData).toString(10)
-        uniqueIdentifierType = getNullifierTypeFromOuterProof(proofData)
-        oprfPublicKeyHash = getOprfPkHashFromOuterProof(proofData)
+        uniqueIdentifier = getNullifierFromOuterProof(proofData, proof.version).toString(10)
+        uniqueIdentifierType = getNullifierTypeFromOuterProof(proofData, proof.version)
+        oprfPublicKeyHash = getOprfPkHashFromOuterProof(proofData, proof.version)
+      } else if (proof.name?.startsWith("attested_id")) {
+        commitmentOut = getCommitmentOutFromAttestedIdProof(proofData)
+        verificationMethod = getVerificationMethodFromAttestedIdProof(proofData)
+        const committedKey = isAndroidAttestedIdCircuit(proof.name)
+          ? "attested_id_android"
+          : "attested_id_ios"
+        const committed = proof.committedInputs?.[committedKey] as
+          AttestedIdCommittedInputs | undefined
+        const attestedAt = getCurrentDateFromAttestedIdProof(proofData)
+        const { isCorrect: isCorrectDate, queryResultErrors: dateErrors } =
+          this.checkAttestedIdDate(attestedAt)
+        isCorrect = isCorrect && isCorrectDate
+        queryResultErrors = { ...queryResultErrors, ...dateErrors }
+        if (!committed) {
+          console.warn("The attested ID proof carries no committed attestation parameters")
+          isCorrect = false
+          queryResultErrors.attested_id = {
+            ...queryResultErrors.attested_id,
+            commitment: {
+              expected: `Committed inputs for ${committedKey}`,
+              received: "none",
+              message: "The attested ID proof carries no committed attestation parameters",
+            },
+          }
+        } else {
+          const expectedParamCommitment = await getAttestedIdParameterCommitment(
+            BigInt(committed.rootKeyLeaf),
+            committed.environment === "development" ? 0n : 1n,
+            BigInt(committed.appIdHash),
+            committed.mode === "regular" ? 1n : 2n,
+            BigInt(committed.integrityPubkeyHash),
+            BigInt(committed.revocationRoot ?? 0),
+          )
+          const paramCommitment = getParameterCommitmentFromAttestedIdProof(proofData)
+          if (paramCommitment !== expectedParamCommitment) {
+            console.warn("The attested ID proof does not match its committed parameters")
+            isCorrect = false
+            queryResultErrors.attested_id = {
+              ...queryResultErrors.attested_id,
+              commitment: {
+                expected: `Parameter commitment: ${expectedParamCommitment.toString()}`,
+                received: `Parameter commitment: ${paramCommitment.toString()}`,
+                message: "The attested ID proof does not match its committed parameters",
+              },
+            }
+          }
+          const { isCorrect: isCorrectAttestation, queryResultErrors: attestationErrors } =
+            this.checkAttestedIdParameters(committed, committedKey === "attested_id_android")
+          isCorrect = isCorrect && isCorrectAttestation
+          queryResultErrors = { ...queryResultErrors, ...attestationErrors }
+          if (committedKey === "attested_id_android") {
+            const { isCorrect: isCorrectRevocationRoot } =
+              await this.checkAttestationRevocationRoot(
+                committed.revocationRoot ?? "0x0",
+                queryResultErrors,
+                "attested_id",
+                devMode,
+                attestedAt ? Math.floor(attestedAt.getTime() / 1000) : bundleRootTimestamp,
+                originalQuery,
+                registryClient,
+              )
+            isCorrect = isCorrect && isCorrectRevocationRoot
+          }
+        }
+      } else if (proof.name === AADHAAR_CIRCUIT_NAME) {
+        commitmentOut = getCommitmentOutFromAadhaarProof(proofData)
+        verificationMethod = getVerificationMethodFromAttestedIdProof(proofData)
+        const {
+          isCorrect: isCorrectCertificateRegistryRoot,
+          queryResultErrors: queryResultErrorsCertificateRegistryRoot,
+        } = await this.checkCertificateRegistryRoot(
+          getCertificateRegistryRootFromAadhaarProof(proofData).toString(16),
+          queryResultErrors,
+          false,
+          devMode,
+          bundleRootTimestamp,
+          originalQuery,
+          registryClient,
+        )
+        isCorrect = isCorrect && isCorrectCertificateRegistryRoot
+        queryResultErrors = {
+          ...queryResultErrors,
+          ...queryResultErrorsCertificateRegistryRoot,
+        }
       } else if (proof.name?.startsWith("sig_check_dsc")) {
         commitmentOut = getCommitmentFromDSCProof(proofData)
         const merkleRoot = getMerkleRootFromDSCProof(proofData)
@@ -2896,6 +3292,8 @@ export class PublicInputChecker {
           false,
           devMode,
           bundleRootTimestamp,
+          originalQuery,
+          registryClient,
         )
         isCorrect = isCorrect && isCorrectCertificateRegistryRoot
         queryResultErrors = {
@@ -2935,6 +3333,9 @@ export class PublicInputChecker {
           }
         }
         commitmentOut = getCommitmentOutFromIntegrityProof(proofData)
+        // Integrity proofs made before circuit version 0.23.0 carry no scheme: they are ICAO
+        verificationMethod =
+          getVerificationMethodFromIntegrityProof(proofData) ?? VerificationMethod.ICAO_CHIP
       } else if (proof.name === "disclose_bytes") {
         commitmentIn = getCommitmentInFromDisclosureProof(proofData)
         if (commitmentIn !== commitmentOut) {
@@ -3569,10 +3970,10 @@ export class PublicInputChecker {
             },
           }
         }
-        const sanctionsBuilder = await SanctionsBuilder.create()
         const exclusionCheckSanctionsCommittedInputs = proof.committedInputs
           ?.exclusion_check_sanctions as SanctionsCommittedInputs
-        const calculatedParamCommitment = await sanctionsBuilder.getSanctionsParameterCommitment(
+        const calculatedParamCommitment = await getSanctionsParameterCommitment(
+          exclusionCheckSanctionsCommittedInputs.rootHash,
           exclusionCheckSanctionsCommittedInputs.isStrict,
         )
         const paramCommittment = getParameterCommitmentFromDisclosureProof(proofData)
@@ -3606,7 +4007,9 @@ export class PublicInputChecker {
           originalQuery,
           queryResult,
           exclusionCheckSanctionsCommittedInputs,
-          sanctionsBuilder,
+          devMode,
+          bundleRootTimestamp,
+          registryClient,
         )
         isCorrect = isCorrect && isCorrectSanctionsExclusion && isCorrectScope
         queryResultErrors = {
@@ -3648,11 +4051,15 @@ export class PublicInputChecker {
         const facematchCommittedInputs = proof.committedInputs
           ?.facematch as FacematchCommittedInputs
         const paramCommittment = getParameterCommitmentFromDisclosureProof(proofData)
+        const commitsRevocationRoot = commitsAttestationRevocationRoot(proof.version)
         const calculatedParamCommitment = await getFacematchParameterCommitment(
           BigInt(facematchCommittedInputs.rootKeyLeaf),
           facematchCommittedInputs.environment === "development" ? 0n : 1n,
           BigInt(facematchCommittedInputs.appIdHash),
           facematchCommittedInputs.mode === "regular" ? 1n : 2n,
+          undefined,
+          BigInt(facematchCommittedInputs.revocationRoot ?? 0),
+          commitsRevocationRoot,
         )
         if (paramCommittment !== calculatedParamCommitment) {
           console.warn("The FaceMatch verification does not match the ones from the proof")
@@ -3679,6 +4086,10 @@ export class PublicInputChecker {
             originalQuery,
             queryResult,
             facematchCommittedInputs,
+            devMode,
+            bundleRootTimestamp,
+            registryClient,
+            commitsRevocationRoot,
           )
         isCorrect = isCorrect && isCorrectFacematch && isCorrectScope
         queryResultErrors = {
@@ -3702,17 +4113,71 @@ export class PublicInputChecker {
         // but will always come with at least one other disclosure proof with a non-zero nullifier
         // uniqueIdentifier = getNullifierFromDisclosureProof(proofData).toString(10)
         // uniqueIdentifierType = getNullifierTypeFromDisclosureProof(proofData)
+      } else {
+        // No check covered this proof, e.g. a standalone `_evm` disclosure proof
+        console.warn(`Unexpected proof: ${proof.name}`)
+        isCorrect = false
       }
+    }
+
+    // As in the outer circuit, each disclosure proof carries no nullifier or the bundle's one
+    const nullifierProofs = sortedProofs
+      .filter((p) => p.name !== "facematch" && disclosureProofNames.includes(p.name!))
+      .map((p) => getProofData(p.proof as string, getNumberOfPublicInputs(p.name!, p.version)))
+    if (nullifierProofs.length > 0) {
+      const distinct = <T>(values: T[], none: T) => [...new Set(values.filter((v) => v !== none))]
+      const nullifiers = distinct(nullifierProofs.map(getNullifierFromDisclosureProof), 0n)
+      const nullifierTypes = distinct(
+        nullifierProofs.map(getNullifierTypeFromDisclosureProof),
+        NullifierType.NONE,
+      )
+      const oprfPkHashes = distinct(nullifierProofs.map(getOprfPkHashFromDisclosureProof), 0n)
+      if (nullifiers.length > 1 || nullifierTypes.length > 1 || oprfPkHashes.length > 1) {
+        console.warn("The disclosure proofs do not share the same nullifier")
+        isCorrect = false
+      }
+      uniqueIdentifier = nullifiers[0]?.toString(10)
+      uniqueIdentifierType = nullifierTypes[0] ?? NullifierType.NONE
+      oprfPublicKeyHash = oprfPkHashes[0]
+    }
+
+    const isOuterBundle = sortedProofs.some((p) => p.name?.startsWith("outer"))
+    if (!isOuterBundle && !firstDisclosureProof) {
+      console.warn("The proofs do not include any disclosure proof")
+      isCorrect = false
     }
 
     const committedInputKeys = new Set<string>()
     for (const p of sortedProofs!) {
-      for (const key of Object.keys(p.committedInputs ?? {})) committedInputKeys.add(key)
+      if (isOuterBundle) {
+        for (const [key, value] of Object.entries(p.committedInputs ?? {})) {
+          if (value) committedInputKeys.add(key)
+        }
+        continue
+      }
+      const ownKey = p.name?.startsWith("facematch") ? "facematch" : p.name
+      if (ownKey && p.committedInputs?.[ownKey as keyof typeof p.committedInputs]) {
+        committedInputKeys.add(ownKey)
+      }
     }
     const { isCorrect: isQueryComplete, queryResultErrors: completenessErrors } =
       this.checkQueryCompleteness(originalQuery, committedInputKeys)
     isCorrect = isCorrect && isQueryComplete
     queryResultErrors = { ...queryResultErrors, ...completenessErrors }
+
+    // Some checks above only run when the result says the condition held
+    for (const [field, config] of Object.entries(originalQuery)) {
+      if (["bind", "sanctions", "facematch", "policy"].includes(field) || !config) continue
+      const result = queryResult[field as IDCredential] as Record<string, any> | undefined
+      for (const op of ["eq", "gte", "gt", "lte", "lt", "range", "in", "out", "disclose"]) {
+        const requested = (config as IDCredentialConfig)[op as keyof IDCredentialConfig]
+        if (requested === undefined || requested === false) continue
+        if (op === "disclose" ? result?.disclose === undefined : result?.[op]?.result !== true) {
+          console.warn(`The result does not satisfy the requested ${field} ${op}`)
+          isCorrect = false
+        }
+      }
+    }
 
     // Verify OPRF public key if the proof uses a salted nullifier
     if (
@@ -3722,29 +4187,13 @@ export class PublicInputChecker {
         uniqueIdentifierType === NullifierType.SALTED_MOCK)
     ) {
       try {
-        const oprfPk = await getOprfPublicKey(oprfKeyId ?? OPRF_DEFAULT_KEY_ID)
-        const expectedPkHash = await hashOprfPublicKey(oprfPk)
+        const keyId = oprfKeyId ?? OPRF_DEFAULT_KEY_ID
+        const expectedPkHash =
+          keyId === OPRF_DEFAULT_KEY_ID
+            ? DEFAULT_OPRF_PUB_KEY_HASH
+            : await hashOprfPublicKey(await getOprfPublicKey(keyId))
 
-        let proofPkHash: bigint | undefined = oprfPublicKeyHash
-        // Find a disclosure proof to extract oprfPkHash from
-
-        if (proofPkHash === undefined) {
-          const disclosureProof = sortedProofs.find(
-            (p) =>
-              p.name &&
-              !p.name.startsWith("sig_check_") &&
-              !p.name.startsWith("data_check_") &&
-              !p.name.startsWith("outer") &&
-              !p.name.startsWith("facematch"),
-          )
-          if (disclosureProof) {
-            const dpData = getProofData(
-              disclosureProof.proof as string,
-              getNumberOfPublicInputs(disclosureProof.name!),
-            )
-            proofPkHash = getOprfPkHashFromDisclosureProof(dpData)
-          }
-        }
+        const proofPkHash = oprfPublicKeyHash
         if (proofPkHash === undefined || proofPkHash !== expectedPkHash) {
           console.warn("OPRF public key hash mismatch: proof uses an unknown OPRF key")
           isCorrect = false
@@ -3755,6 +4204,205 @@ export class PublicInputChecker {
       }
     }
 
-    return { isCorrect, uniqueIdentifier, uniqueIdentifierType, queryResultErrors }
+    if (uniqueIdentifierType === NullifierType.NONE) {
+      if (uniqueIdentifier !== undefined && BigInt(uniqueIdentifier) !== 0n) {
+        console.warn("Proofs with the NONE nullifier type cannot carry a unique identifier")
+        isCorrect = false
+      }
+      uniqueIdentifier = undefined
+    } else if (uniqueIdentifier !== undefined && BigInt(uniqueIdentifier) === 0n) {
+      uniqueIdentifier = undefined
+    }
+
+    if (
+      verificationMethod === VerificationMethod.UIDAI_AADHAAR &&
+      !sortedProofs.some(
+        (p) =>
+          p.name?.startsWith("facematch") ||
+          (p.name?.startsWith("outer") &&
+            (!!p.committedInputs?.facematch || !!p.committedInputs?.facematch_evm)),
+      )
+    ) {
+      console.warn("An Aadhaar proof must come with a face match against its photo")
+      isCorrect = false
+      queryResultErrors.facematch = {
+        ...queryResultErrors.facematch,
+        eq: {
+          expected: "A FaceMatch proof",
+          received: "none",
+          message: "An Aadhaar proof must come with a face match against its photo",
+        },
+      }
+    }
+    if (
+      verificationMethod === VerificationMethod.UIDAI_AADHAAR &&
+      !isAadhaarNationalityConditionAllowed(originalQuery.nationality)
+    ) {
+      console.warn(
+        "An Aadhaar does not prove a nationality, so it can only pass an exclusion check",
+      )
+      isCorrect = false
+      queryResultErrors.nationality = {
+        ...queryResultErrors.nationality,
+        eq: {
+          expected: "An ID that proves a nationality",
+          received: "Aadhaar",
+          message:
+            "An Aadhaar does not prove a nationality, so it can only pass an exclusion check",
+        },
+      }
+    }
+    // Proofs made before the scheme existed came from a chip
+    const scheme = verificationMethod ?? VerificationMethod.ICAO_CHIP
+    if (!isVerificationMethodAllowed(scheme, allowedVerificationMethods)) {
+      console.warn("The service does not accept the verification method the ID was verified with")
+      isCorrect = false
+      queryResultErrors.verification_method = {
+        ...queryResultErrors.verification_method,
+        eq: {
+          expected: `Allowed credentials: ${allowedVerificationMethods.join(", ")}`,
+          received: `Verification method: ${scheme}`,
+          message: "The service does not accept the verification method the ID was verified with",
+        },
+      }
+    }
+    return {
+      isCorrect,
+      uniqueIdentifier,
+      uniqueIdentifierType,
+      queryResultErrors,
+      rootTimestamp: bundleRootTimestamp,
+      circuitRegistryRoot: outerCircuitRegistryRoot,
+      verificationMethod: scheme,
+    }
+  }
+
+  /**
+   * An attested ID proof carries its attestation's date, which must be recent: the face match
+   * is at most 30 days old. The app reuses the proof, so it may be older than a disclosure proof's.
+   */
+  public static checkAttestedIdDate(attestedAt: Date | undefined) {
+    let isCorrect = true
+    const queryResultErrors: Partial<QueryResultErrors> = {}
+    // A proof without a date is refused as not recent
+    const age = attestedAt ? Date.now() - attestedAt.getTime() : Infinity
+    if (age > ATTESTED_ID_PROOF_MAX_AGE_MS || -age > CURRENT_DATE_FUTURE_TOLERANCE_MS) {
+      const message = "The attested ID proof's date is not recent"
+      console.warn(message)
+      isCorrect = false
+      queryResultErrors.attested_id = {
+        ...queryResultErrors.attested_id,
+        date: {
+          expected: `Within ${ATTESTED_ID_PROOF_MAX_AGE_MS / 1000} seconds of now`,
+          received: attestedAt?.toISOString() ?? "no date",
+          message,
+        },
+      }
+    }
+    return { isCorrect, queryResultErrors }
+  }
+
+  /**
+   * A Tier 2 outer proof's first parameter commitment is its base proof's device attestation, which
+   * the circuit cannot judge: it must match the committed attestation, and that attestation must
+   * be a genuine one for the scheme's platform.
+   */
+  public static async checkOuterDeviceAttestation(
+    verificationMethod: VerificationMethod,
+    committedInputs: ProofResult["committedInputs"],
+    attestationParamCommitment: bigint | undefined,
+    isForEVM: boolean,
+  ) {
+    let isCorrect = true
+    const queryResultErrors: Partial<QueryResultErrors> = {}
+    const fail = (expected: string, received: string, message: string) => {
+      console.warn(message)
+      isCorrect = false
+      queryResultErrors.attested_id = {
+        ...queryResultErrors.attested_id,
+        commitment: { expected, received, message },
+      }
+    }
+    const android = verificationMethod === VerificationMethod.ATTESTED_CAPTURE_ANDROID
+    if (!android && verificationMethod !== VerificationMethod.ATTESTED_CAPTURE_IOS) {
+      fail(
+        "A camera read scheme",
+        String(verificationMethod),
+        "No circuit proves this verification method",
+      )
+      return { isCorrect, queryResultErrors }
+    }
+    const key = android ? "attested_id_android" : "attested_id_ios"
+    const committed = committedInputs?.[key] as AttestedIdCommittedInputs | undefined
+    if (!committed) {
+      fail(`Committed inputs for ${key}`, "none", "The proof carries no device attestation")
+      return { isCorrect, queryResultErrors }
+    }
+    const commit = isForEVM ? getAttestedIdEvmParameterCommitment : getAttestedIdParameterCommitment
+    const expected = await commit(
+      BigInt(committed.rootKeyLeaf),
+      committed.environment === "development" ? 0n : 1n,
+      BigInt(committed.appIdHash),
+      committed.mode === "regular" ? 1n : 2n,
+    )
+    if (attestationParamCommitment !== expected) {
+      fail(
+        `First parameter commitment: ${expected.toString()}`,
+        `First parameter commitment: ${attestationParamCommitment?.toString()}`,
+        "The proof's device attestation does not match its committed parameters",
+      )
+    }
+    const parameters = this.checkAttestedIdParameters(committed, android)
+    return {
+      isCorrect: isCorrect && parameters.isCorrect,
+      queryResultErrors: { ...queryResultErrors, ...parameters.queryResultErrors },
+    }
+  }
+
+  /**
+   * The attestation behind a Tier 2 base proof must come from a genuine ZKPassport build on a
+   * real device, in the production attestation environment, with a strict face match: that
+   * face match is the only thing binding a camera-read ID to its holder.
+   */
+  public static checkAttestedIdParameters(committed: AttestedIdCommittedInputs, android = false) {
+    let isCorrect = true
+    const queryResultErrors: Partial<QueryResultErrors> = {}
+    const fail = (expected: string, received: string, message: string) => {
+      console.warn(message)
+      isCorrect = false
+      queryResultErrors.attested_id = {
+        ...queryResultErrors.attested_id,
+        eq: { expected, received, message },
+      }
+    }
+    // Each value must come from the platform the circuit is for, so iOS and Android ones can't mix
+    const rootKeys = android
+      ? [GOOGLE_APP_ATTEST_RSA_ROOT_KEY_HASH, GOOGLE_APP_ATTEST_ECDSA_P384_ROOT_KEY_HASH]
+      : [APPLE_APP_ATTEST_ROOT_KEY_HASH]
+    if (!rootKeys.includes(committed.rootKeyLeaf)) {
+      fail(rootKeys.join(" or "), committed.rootKeyLeaf, "Invalid attested ID root key hash")
+    }
+    const appIdHash = android ? ZKPASSPORT_ANDROID_APP_ID_HASH : ZKPASSPORT_IOS_APP_ID_HASH
+    if (committed.appIdHash !== appIdHash) {
+      fail(appIdHash, committed.appIdHash, "Invalid attested ID app id hash")
+    }
+    const integrityAnchors = android ? [GOOGLE_PLAY_INTEGRITY_PUBKEY_HASH] : [0n]
+    if (!integrityAnchors.includes(BigInt(committed.integrityPubkeyHash))) {
+      fail(
+        integrityAnchors.join(" or "),
+        committed.integrityPubkeyHash,
+        "Invalid attested ID integrity key",
+      )
+    }
+    if (!android && BigInt(committed.revocationRoot ?? 0) !== 0n) {
+      fail("0", committed.revocationRoot!, "An iOS attested ID has no revocation root")
+    }
+    if (committed.environment !== "production") {
+      fail("production", committed.environment, "Invalid attested ID environment")
+    }
+    if (committed.mode !== "strict") {
+      fail("strict", committed.mode, "A Tier 2 ID requires a strict face match")
+    }
+    return { isCorrect, queryResultErrors }
   }
 }

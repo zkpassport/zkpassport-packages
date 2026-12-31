@@ -1,0 +1,6 @@
+# The mobile SDK's Android libraries (mobile-sdk/android). JitPack does not build Rust: the native libraries and
+# their Kotlin come from the SDK's GitHub release.
+jdk:
+  - openjdk17
+install:
+  - sh mobile-sdk/scripts/download-android-release.sh && cd mobile-sdk/android && ./gradlew :zkpassport:publishToMavenLocal :camera-read:publishToMavenLocal

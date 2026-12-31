@@ -1,12 +1,18 @@
-import { PackagedCertificate } from "@zkpassport/utils"
+import { PackagedCertificate, VerificationTier } from "@zkpassport/utils"
+import type { CountryData } from "@/lib/types"
 
 const CertificateSummary = ({
   certificates,
-  certificatesByCountry,
+  countryData,
 }: {
   certificates: PackagedCertificate[]
-  certificatesByCountry: Record<string, PackagedCertificate[]>
+  countryData: CountryData
 }) => {
+  const tiers = Object.values(countryData).map((country) => country.tier)
+  const chipBased = tiers.filter((tier) => tier === VerificationTier.GOVERNMENT_SIGNED).length
+  const attestedOnly = tiers.filter((tier) => tier === VerificationTier.DEVICE_ATTESTED).length
+  const loaded = chipBased + attestedOnly > 0
+
   return (
     <div className="bg-blue-50 dark:bg-blue-950/50 rounded-lg p-4 mb-6">
       <div className="text-center">
@@ -15,9 +21,14 @@ const CertificateSummary = ({
       </div>
       <div className="mt-3 text-center">
         <p className="text-lg font-semibold text-blue-800 dark:text-blue-200">
-          {Object.keys(certificatesByCountry).length}
+          {loaded ? chipBased + attestedOnly : "…"}
         </p>
-        <p className="text-xs text-blue-600 dark:text-blue-400">Countries Covered</p>
+        <p className="text-xs text-blue-600 dark:text-blue-400">Countries and regions covered</p>
+        {loaded && (
+          <p className="mt-1 text-xs text-blue-600 dark:text-blue-400">
+            {chipBased} chip based · {attestedOnly} attested ID only
+          </p>
+        )}
       </div>
     </div>
   )

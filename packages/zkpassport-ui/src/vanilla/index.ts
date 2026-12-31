@@ -34,4 +34,19 @@ export function mount(element: HTMLElement, options: ZKPassportQRCodeOptions): Q
   }
 }
 
+export { VerifyWithZKPassport, type RenderTarget, type VerifyButtonHandle } from "../button/index"
+export type {
+  ServiceConfig,
+  VerificationOverrides,
+  VerificationOptions,
+  VerificationState,
+  VerificationStatus,
+} from "../verification"
+export type { VerifyWithZKPassportOptions } from "../verify-button"
 export * from "../types"
+export {
+  VerificationMethod,
+  VerificationTier,
+  DEFAULT_ALLOWED_VERIFICATION_METHODS,
+  type AllowedVerificationMethod,
+} from "@zkpassport/sdk"

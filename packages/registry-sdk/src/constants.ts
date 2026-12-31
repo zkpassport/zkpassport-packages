@@ -1,22 +1,20 @@
-import { normaliseHash } from "./utils"
+import { findNetworkConstants, getNetworkConstants } from "./networks"
+import { normaliseHash } from "@zkpassport/utils"
 
 /**
  * Default number of retries for fetching data
  */
 export const DEFAULT_RETRY_COUNT = 3
 
+export const DEFAULT_RPC_TIMEOUT_MS = 5_000
+
+export const DEFAULT_FALLBACK_RPC_TIMEOUT_MS = 15_000
+
 /**
  * Certificate Registry ID
  * Used to identify the certificate registry in the root registry
  */
 export const CERTIFICATE_REGISTRY_ID = 1
-
-/**
- * Packaged certificates URLs
- */
-export const PACKAGED_CERTIFICATES_URL_MAINNET = "https://certificates.zkpassport.id/mainnet"
-export const PACKAGED_CERTIFICATES_URL_TESTNET = "https://certificates.zkpassport.id/testnet"
-export const PACKAGED_CERTIFICATES_URL_DEV = "http://localhost:8000/root"
 
 /**
  * Packaged certificates URL generator
@@ -29,21 +27,58 @@ export const PACKAGED_CERTIFICATES_URL_TEMPLATE = (chainId: number, root: string
     return `https://ipfs.zkpassport.id/ipfs/${cid}`
   }
   root = normaliseHash(root)
-  if (chainId === 1 || chainId === 8453) {
-    return `${PACKAGED_CERTIFICATES_URL_MAINNET}/${root}.json`
-  } else if (chainId === 11155111) {
-    return `${PACKAGED_CERTIFICATES_URL_TESTNET}/${root}.json`
+  return `${getNetworkConstants(chainId).packagedCertificatesUrl}/${root}.json`
+}
+
+/**
+ * Serialised sanctions tree URLs
+ */
+export const SANCTIONS_TREE_URL_MAINNET = "https://sanctions.zkpassport.id/mainnet"
+export const SANCTIONS_TREE_URL_TESTNET = "https://sanctions.zkpassport.id/testnet"
+export const SANCTIONS_TREE_URL_DEV = "http://localhost:8000/sanctions"
+
+/**
+ * Serialised sanctions tree URL generator
+ * @param chainId - The chain ID
+ * @param root - The sanctions root hash
+ */
+export const SANCTIONS_TREE_URL_TEMPLATE = (chainId: number, root: string) => {
+  root = normaliseHash(root)
+  const networkType = findNetworkConstants(chainId)?.type
+  if (networkType === "mainnet") {
+    return `${SANCTIONS_TREE_URL_MAINNET}/${root}.tree.json.gz`
+  } else if (networkType === "testnet") {
+    return `${SANCTIONS_TREE_URL_TESTNET}/${root}.tree.json.gz`
   } else {
-    return `${PACKAGED_CERTIFICATES_URL_DEV}/${root}.json`
+    return `${SANCTIONS_TREE_URL_DEV}/${root}.tree.json.gz`
   }
 }
 
 /**
- * Circuit URLs
+ * Attestation revocation tree leaves URLs
  */
-export const CIRCUIT_URL_MAINNET = "https://circuits2.zkpassport.id/mainnet"
-export const CIRCUIT_URL_SEPOLIA = "https://circuits2.zkpassport.id/testnet"
-export const CIRCUIT_URL_DEV = "http://localhost:8000"
+export const ATTESTATION_REVOCATION_LEAVES_URL_MAINNET =
+  "https://attestations.zkpassport.id/mainnet"
+export const ATTESTATION_REVOCATION_LEAVES_URL_TESTNET =
+  "https://attestations.zkpassport.id/testnet"
+export const ATTESTATION_REVOCATION_LEAVES_URL_DEV = "http://localhost:8000/attestations"
+
+/**
+ * Attestation revocation tree leaves URL generator
+ * @param chainId - The chain ID
+ * @param root - The attestation revocation root hash
+ */
+export const ATTESTATION_REVOCATION_LEAVES_URL_TEMPLATE = (chainId: number, root: string) => {
+  root = normaliseHash(root)
+  const networkType = findNetworkConstants(chainId)?.type
+  if (networkType === "mainnet") {
+    return `${ATTESTATION_REVOCATION_LEAVES_URL_MAINNET}/${root}.leaves.json`
+  } else if (networkType === "testnet") {
+    return `${ATTESTATION_REVOCATION_LEAVES_URL_TESTNET}/${root}.leaves.json`
+  } else {
+    return `${ATTESTATION_REVOCATION_LEAVES_URL_DEV}/${root}.leaves.json`
+  }
+}
 
 /**
  * Circuit manifest URL generator
@@ -58,21 +93,9 @@ export const CIRCUIT_MANIFEST_URL_TEMPLATE = (
 ) => {
   if (root) {
     root = normaliseHash(root)
-    if (chainId === 1) {
-      return `${CIRCUIT_URL_MAINNET}/by-root/${root}/manifest.json`
-    } else if (chainId === 11155111) {
-      return `${CIRCUIT_URL_SEPOLIA}/by-root/${root}/manifest.json`
-    } else {
-      return `${CIRCUIT_URL_DEV}/by-root/${root}/manifest.json`
-    }
+    return `${getNetworkConstants(chainId).circuitUrl}/by-root/${root}/manifest.json`
   } else if (version) {
-    if (chainId === 1) {
-      return `${CIRCUIT_URL_MAINNET}/by-version/${version}/manifest.json`
-    } else if (chainId === 11155111) {
-      return `${CIRCUIT_URL_SEPOLIA}/by-version/${version}/manifest.json`
-    } else {
-      return `${CIRCUIT_URL_DEV}/by-version/${version}/manifest.json`
-    }
+    return `${getNetworkConstants(chainId).circuitUrl}/by-version/${version}/manifest.json`
   } else if (cid) {
     return `https://ipfs.zkpassport.id/ipfs/${cid}`
   } else {
@@ -91,13 +114,7 @@ export const PACKAGED_CIRCUIT_URL_TEMPLATE = (chainId: number, hash: string, cid
     return `https://ipfs.zkpassport.id/ipfs/${cid}`
   }
   hash = normaliseHash(hash)
-  if (chainId === 1) {
-    return `${CIRCUIT_URL_MAINNET}/by-hash/${hash}.json`
-  } else if (chainId === 11155111) {
-    return `${CIRCUIT_URL_SEPOLIA}/by-hash/${hash}.json`
-  } else {
-    return `${CIRCUIT_URL_DEV}/by-hash/${hash}.json`
-  }
+  return `${getNetworkConstants(chainId).circuitUrl}/by-hash/${hash}.json`
 }
 
 /**

@@ -124,8 +124,8 @@ export const useCertificates = () => {
 
         // Sort by country name rather than code
         countryList.sort((a, b) => {
-          const nameA = countryCodeAlpha3ToName(a)
-          const nameB = countryCodeAlpha3ToName(b)
+          const nameA = countryCodeAlpha3ToName(a) ?? a
+          const nameB = countryCodeAlpha3ToName(b) ?? b
           return nameA.localeCompare(nameB)
         }) as string[]
 

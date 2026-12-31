@@ -1,10 +1,10 @@
-import { Alpha3Code, getAlpha3Code, registerLocale } from "i18n-iso-countries"
 import {
   type DisclosableIDCredential,
   type IDCredential,
   type IDCredentialValue,
   type NumericalIDCredential,
   type ProofResult,
+  type AztecVerifierParameters,
   type QueryResult,
   type CountryName,
   type JsonRpcRequest,
@@ -17,16 +17,21 @@ import {
   type BoundData,
   type Service,
   NullifierType,
-  getProofData,
-  getNumberOfPublicInputs,
   formatQueryResultDates,
+  getChainFromQuery,
+  VerificationMethod,
+  VerificationTier,
+  serializeAllowedVerificationMethods,
+  isCircuitVersion,
+  isSupportedCircuitVersion,
+  isVerificationMethodAllowed,
+  normalizeHostname,
+  type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 import { noLogger as logger } from "./logger"
-import i18en from "i18n-iso-countries/langs/en.json"
 import { Buffer } from "buffer/"
-import { RegistryClient } from "@zkpassport/registry"
-// import { MockRegistryClient as RegistryClient } from "@zkpassport/registry/mock"
-import { Bridge, BridgeInterface } from "@obsidion/bridge"
+import { createRegistryClient } from "@zkpassport/registry"
+import { Bridge, BridgeInterface, type KeyPair } from "@obsidion/bridge"
 import {
   QueryBuilder,
   QueryBuilderResult,
@@ -34,11 +39,26 @@ import {
   DashboardConfig,
   Policy,
   QueryResultErrors,
+  RequestSuccess,
+  OnSuccessVerdict,
+  VerifierMode,
+  VerificationResult,
+  RequestedNullifierType,
+  VerificationConfig,
 } from "./types"
-import { PublicInputChecker } from "./public-input-checker"
+import {
+  createOfflineQuery,
+  generalCompare,
+  normalizeCountry,
+  numericalCompare,
+  rangeCompare,
+} from "./offline-query"
+import { PublicInputChecker, withDocumentType } from "./public-input-checker"
 import { SolidityVerifier } from "./solidity-verifier"
+import { AztecVerifier, type AztecNetwork } from "./aztec-verifier"
 import { submitProof } from "./dashboard-api"
-import { createUltraHonkVerifier, getBBVersionForCircuitVersion } from "./bb-verifier"
+import { BBVerifier } from "./bb-verifier"
+import { verifyWithVerifierApi } from "./verifier-api"
 import { DASHBOARD_API_BASE_URL, DEFAULT_VALIDITY, VERSION } from "./constants"
 
 // If Buffer is not defined, then we use the Buffer from the buffer package
@@ -49,73 +69,104 @@ if (typeof globalThis.Buffer === "undefined") {
   }
 }
 
-registerLocale(i18en)
-
-function policyScope(policy: { id: string; version: number }): string {
-  return `${policy.id}:${policy.version}`
-}
-
 const DEFAULT_PURPOSE = "Verify identity privately"
+const BRIDGE_CONNECT_TIMEOUT_MS = 10_000
 
-function normalizeCountry(country: CountryName | Alpha3Code) {
-  if (country === "Zero Knowledge Republic") {
-    return "ZKR"
-  }
-  let normalizedCountry: Alpha3Code | "ZKR" | undefined = undefined
-  const alpha3 = getAlpha3Code(country as CountryName, "en") as Alpha3Code | "ZKR" | undefined
-  normalizedCountry = alpha3 || (country as Alpha3Code) || "ZKR"
-  return normalizedCountry as Alpha3Code | "ZKR"
+/** Resolves once the bridge connection is open, or after the timeout if it never opens */
+function waitForBridgeConnection(bridge: BridgeInterface, timeoutMs: number): Promise<void> {
+  if (bridge.isBridgeConnected()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const settle = () => {
+      clearTimeout(timer)
+      unsubscribe.forEach((stop) => stop())
+      resolve()
+    }
+    const timer = setTimeout(settle, timeoutMs)
+    const unsubscribe = [bridge.onConnect(settle), bridge.onFailedToConnect(settle)]
+  })
 }
 
-function numericalCompare(
-  fnName: "gte" | "gt" | "lte" | "lt",
-  key: NumericalIDCredential,
-  value: number | Date,
-  requestId: string,
-  requestIdToConfig: Record<string, Query>,
-) {
-  requestIdToConfig[requestId][key] = {
-    ...requestIdToConfig[requestId][key],
-    [fnName]: value,
+type RegistryClientOptions = NonNullable<Parameters<typeof createRegistryClient>[1]>
+
+/** The registry client overrides a {@link VerificationConfig} asks for */
+export function getRegistryClientOptions(
+  config: VerificationConfig | undefined,
+): RegistryClientOptions {
+  if (!config) return {}
+  const { circuitsUrl, registryChain: _registryChain, ...options } = config
+  if (!circuitsUrl) return options
+  const base = circuitsUrl.replace(/\/+$/, "")
+  return {
+    ...options,
+    circuitManifestUrlGenerator: (_chainId, { root, version }) =>
+      root
+        ? `${base}/by-root/${root}/manifest.json`
+        : `${base}/by-version/${version}/manifest.json`,
+    packagedCircuitUrlGenerator: (_chainId, hash) => `${base}/by-hash/${hash}.json`,
   }
 }
 
-function rangeCompare(
-  key: NumericalIDCredential,
-  value: [number | Date, number | Date],
-  requestId: string,
-  requestIdToConfig: Record<string, Query>,
-) {
-  requestIdToConfig[requestId][key] = {
-    ...requestIdToConfig[requestId][key],
-    range: value,
+function realNullifierType({
+  uniqueIdentifier,
+  uniqueIdentifierType,
+}: VerificationResult): NullifierType | undefined {
+  if (uniqueIdentifierType === NullifierType.SALTED_MOCK) return NullifierType.SALTED
+  if (uniqueIdentifierType === NullifierType.NON_SALTED_MOCK) {
+    // Mock IDs keep their mock type even when the identifier is hidden
+    return uniqueIdentifier === undefined ? NullifierType.NONE : NullifierType.NON_SALTED
+  }
+  return uniqueIdentifierType
+}
+
+/**
+ * Applies the service's credential policy to a result, whichever verifier gave it: the hosted
+ * verifier checks proofs under the default policy, not the service's. A result without a scheme
+ * comes from a verifier that predates it, which only knew chip reads.
+ */
+function enforceVerificationMethodPolicy(
+  result: VerificationResult,
+  allowedVerificationMethods: AllowedVerificationMethod[] | undefined,
+): VerificationResult {
+  if (!result.verified) return result
+  const scheme = result.verificationMethod ?? VerificationMethod.ICAO_CHIP
+  if (isVerificationMethodAllowed(scheme, allowedVerificationMethods)) return result
+  console.warn(`The verification method ${scheme} is not one the service accepts`)
+  return {
+    ...result,
+    verified: false,
+    uniqueIdentifier: undefined,
+    uniqueIdentifierType: undefined,
   }
 }
 
-function generalCompare(
-  fnName: "in" | "out" | "eq",
-  key: IDCredential,
-  value: any, // eslint-disable-line
-  requestId: string,
-  requestIdToConfig: Record<string, Query>,
-) {
-  requestIdToConfig[requestId][key] = {
-    ...requestIdToConfig[requestId][key],
-    [fnName]: value,
+function enforceUniqueIdentifierType(
+  result: VerificationResult,
+  requestedType: RequestedNullifierType | undefined,
+): VerificationResult {
+  if (requestedType == null || !result.verified) return result
+  if (realNullifierType(result) === requestedType) return result
+  const proofType = result.uniqueIdentifierType
+  const proofTypeName = proofType === undefined ? "missing" : NullifierType[proofType]
+  console.warn(
+    `Unique identifier type mismatch: requested ${NullifierType[requestedType]}, got ${proofTypeName}`,
+  )
+  return {
+    ...result,
+    uniqueIdentifier: undefined,
+    uniqueIdentifierType: undefined,
+    verified: false,
   }
 }
 
 export {
-  SANCTIONED_COUNTRIES,
-  EU_COUNTRIES,
-  EEA_COUNTRIES,
-  SCHENGEN_COUNTRIES,
-  ASEAN_COUNTRIES,
-  MERCOSUR_COUNTRIES,
+  getChainFromId,
+  getIdFromChain,
   ProofType,
   ProofTypeLength,
   NullifierType,
   type ProofResult,
+  type AztecCapsule,
+  type AztecVerifierParameters,
   type DisclosableIDCredential,
   type IDCredential,
   type IDCredentialValue,
@@ -131,14 +182,33 @@ export {
   type ProofMode,
   type BoundData,
   type Service,
+  VerificationMethod,
+  VerificationTier,
+  DEFAULT_ALLOWED_VERIFICATION_METHODS,
+  getTierForVerificationMethod,
+  isVerificationMethodAllowed,
+  expandAllowedVerificationMethods,
+  type AllowedVerificationMethod,
 } from "@zkpassport/utils"
 
 export * from "./types"
+export { createOfflineQuery, normalizeCountry } from "./offline-query"
+export type { AztecNetwork } from "./aztec-verifier"
+export type { KeyPair } from "@obsidion/bridge"
+export { VERSION } from "./constants"
+
+let onResultDeprecationWarned = false
+function warnOnResultDeprecated() {
+  if (onResultDeprecationWarned) return
+  onResultDeprecationWarned = true
+  console.warn(
+    "[zkpassport] onResult is deprecated. Use onSuccess and verify the proofs on your backend with verify().",
+  )
+}
 
 export class ZKPassport {
   private domain: string
   private domainProvided: boolean
-  private disableProofStorage: boolean
   private topicToConfig: Record<string, Query> = {}
   private topicToLocalConfig: Record<
     string,
@@ -146,9 +216,12 @@ export class ZKPassport {
       validity: number
       mode: ProofMode
       devMode: boolean
-      uniqueIdentifierType: NullifierType | undefined
+      uniqueIdentifierType: RequestedNullifierType | undefined
       oprfKeyId: string | null
       returnDeepLink: string | undefined
+      verifierMode: VerifierMode | undefined
+      config: VerificationConfig | undefined
+      allowedVerificationMethods: AllowedVerificationMethod[] | undefined
     }
   > = {}
   private topicToPublicKey: Record<string, string> = {}
@@ -159,15 +232,20 @@ export class ZKPassport {
   private topicToProofs: Record<string, Array<ProofResult>> = {}
   private topicToFailedProofCount: Record<string, number> = {}
   private topicToResults: Record<string, QueryResult> = {}
-  private topicToPolicy: Record<string, { id: string; version: number }> = {}
+  private topicToPolicy: Record<string, { id: string; proofStorageEnabled: boolean }> = {}
   private dashboardConfig: DashboardConfig | null = null
-  private dashboardConfigPromise: Promise<DashboardConfig> | null = null
+  private dashboardConfigPromise: Promise<DashboardConfig | null> | null = null
   private dashboardConfigError: Error | null = null
 
   private onRequestReceivedCallbacks: Record<string, Array<() => void>> = {}
   private onGeneratingProofCallbacks: Record<string, Array<(topic: string) => void>> = {}
   private onBridgeConnectCallbacks: Record<string, Array<() => void>> = {}
+  private onBridgeConnectionLostCallbacks: Record<string, Array<() => void>> = {}
   private onProofGeneratedCallbacks: Record<string, Array<(proof: ProofResult) => void>> = {}
+  private onSuccessCallbacks: Record<
+    string,
+    Array<(response: RequestSuccess) => OnSuccessVerdict>
+  > = {}
   private onResultCallbacks: Record<
     string,
     Array<
@@ -175,6 +253,7 @@ export class ZKPassport {
         uniqueIdentifier: string | undefined
         uniqueIdentifierType: NullifierType | undefined
         verified: boolean
+        verificationMethod?: VerificationMethod
         result: QueryResult
         queryResultErrors?: Partial<QueryResultErrors>
         proofs: ProofResult[]
@@ -186,42 +265,68 @@ export class ZKPassport {
   private onErrorCallbacks: Record<string, Array<(topic: string) => void>> = {}
   //private wasmVerifierInit: boolean = false
 
-  private normalizeDomain(domain: string) {
-    return (
-      domain
-        .trim()
-        // Remove protocol
-        .replace(/^https?:\/\//, "")
-        // Remove trailing slash and anything after it
-        .replace(/\/[^/]*$/, "")
-        // Remove port
-        .replace(/:[0-9]+/, "")
-        // Remove query parameters
-        .replace(/\?.*$/, "")
-        // Remove hash
-        .replace(/#.*$/, "")
-        .toLowerCase()
-    )
-  }
-
-  constructor(_domain?: string, options?: { disableProofStorage?: boolean }) {
+  constructor(_domain?: string) {
     if (!_domain && typeof window === "undefined") {
       throw new Error("Domain argument is required in Node.js environment")
     }
     this.domainProvided = !!_domain
-    this.domain = this.normalizeDomain(_domain || window.location.hostname)
-    this.disableProofStorage = options?.disableProofStorage ?? false
+    this.domain = normalizeHostname(_domain || window.location.hostname)
   }
 
   private async handleResult(topic: string) {
-    logger.debug("Starting verification for topic:", topic)
+    logger.debug("Handling result for topic:", topic)
     const result = this.topicToResults[topic]
     // Clear the results straight away to avoid concurrency issues
     delete this.topicToResults[topic]
     const proofs = this.topicToProofs[topic]
-    // Verify the proofs and extract the unique identifier (aka nullifier) and the verification result
-    const { uniqueIdentifier, uniqueIdentifierType, verified, queryResultErrors } =
-      await this.verify({
+    const hasFailedProofs = this.topicToFailedProofCount[topic] > 0
+    const requestSucceeded = !hasFailedProofs && proofs.length > 0
+
+    if (requestSucceeded) {
+      // A throwing callback must not block proof storage or the onResult flow below
+      try {
+        await Promise.all(
+          this.onSuccessCallbacks[topic].map((callback) => callback({ proofs, result })),
+        )
+      } catch (reason) {
+        logger.error("onSuccess callback failed:", reason)
+      }
+    }
+
+    // Browser-only callers (no explicit domain) can't be authenticated; devMode submits would
+    // pollute real-domain stats.
+    const devMode = this.topicToLocalConfig[topic]?.devMode === true
+    const proofStorageEnabled = this.topicToPolicy[topic]?.proofStorageEnabled === true
+    if (requestSucceeded && proofStorageEnabled && this.domainProvided && !devMode) {
+      void submitProof({
+        domain: this.domain,
+        proofs,
+        query: this.topicToConfig[topic],
+        queryResult: result,
+        scope: this.topicToService[topic]?.scope,
+        policyId: this.topicToPolicy[topic]?.id,
+        requestId: this.topicToPublicKey[topic],
+      })
+    }
+
+    // Verification only runs for the deprecated onResult listeners
+    if (this.onResultCallbacks[topic].length > 0) {
+      await this.verifyAndReportResult(topic, proofs, result, hasFailedProofs)
+    }
+
+    delete this.topicToProofs[topic]
+    delete this.topicToFailedProofCount[topic]
+  }
+
+  private async verifyAndReportResult(
+    topic: string,
+    proofs: Array<ProofResult>,
+    result: QueryResult,
+    hasFailedProofs: boolean,
+  ) {
+    let verification: VerificationResult
+    try {
+      verification = await this.verify({
         proofs,
         originalQuery: this.topicToConfig[topic],
         queryResult: result,
@@ -229,24 +334,24 @@ export class ZKPassport {
         scope: this.topicToService[topic]?.scope,
         devMode: this.topicToLocalConfig[topic]?.devMode,
         oprfKeyId: this.topicToLocalConfig[topic]?.oprfKeyId ?? undefined,
+        uniqueIdentifierType: this.topicToLocalConfig[topic]?.uniqueIdentifierType,
+        verifierMode: this.topicToLocalConfig[topic]?.verifierMode,
+        config: this.topicToLocalConfig[topic]?.config,
+        allowedVerificationMethods: this.topicToLocalConfig[topic]?.allowedVerificationMethods,
       })
-    logger.debug("Verification complete, verified:", verified)
-    const hasFailedProofs = this.topicToFailedProofCount[topic] > 0
-    const finalVerified = hasFailedProofs ? false : verified
-    // Browser-only callers (no explicit domain) can't be authenticated; devMode submits would
-    // pollute real-domain stats.
-    const devMode = this.topicToLocalConfig[topic]?.devMode === true
-    if (finalVerified && this.domainProvided && !this.disableProofStorage && !devMode) {
-      void submitProof({
-        domain: this.domain,
-        proofs: this.topicToProofs[topic],
-        query: this.topicToConfig[topic],
-        queryResult: result,
-        scope: this.topicToService[topic]?.scope,
-        requestId: this.topicToPublicKey[topic],
-      })
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      await Promise.all(this.onErrorCallbacks[topic].map((callback) => callback(message)))
+      return
     }
-    delete this.topicToProofs[topic]
+    const {
+      uniqueIdentifier,
+      uniqueIdentifierType,
+      verified,
+      queryResultErrors,
+      verificationMethod,
+    } = verification
+    logger.debug("Verification complete, verified:", verified)
     await Promise.all(
       this.onResultCallbacks[topic].map((callback) =>
         callback({
@@ -255,6 +360,7 @@ export class ZKPassport {
           uniqueIdentifier: hasFailedProofs ? undefined : uniqueIdentifier,
           uniqueIdentifierType: hasFailedProofs ? undefined : uniqueIdentifierType,
           verified: hasFailedProofs ? false : verified,
+          verificationMethod,
           result,
           queryResultErrors,
           proofs,
@@ -262,8 +368,6 @@ export class ZKPassport {
         }),
       ),
     )
-    // Clear the expected proof count and failed proof count
-    delete this.topicToFailedProofCount[topic]
   }
 
   /**
@@ -422,7 +526,7 @@ export class ZKPassport {
       sanctions: (
         countries: SanctionsCountries = "all",
         lists: SanctionsLists = "all",
-        options: { strict?: boolean } = { strict: false },
+        options: { strict?: boolean } = { strict: true },
       ) => {
         this.assertNotPolicyLocked(topic, "sanctions")
         this.topicToConfig[topic].sanctions = {
@@ -447,14 +551,28 @@ export class ZKPassport {
               : Array.isArray(lists)
                 ? [...(this.topicToConfig[topic].sanctions?.lists ?? []), ...lists]
                 : [...(this.topicToConfig[topic].sanctions?.lists ?? []), lists],*/
-          strict: options.strict ?? false,
+          strict: options.strict ?? true,
         }
         return this.getZkPassportRequest(topic)
       },
-      facematch: (mode: FacematchMode = "regular") => {
+      facematch: (mode: FacematchMode = "strict") => {
         this.assertNotPolicyLocked(topic, "facematch")
         this.topicToConfig[topic].facematch = {
           mode,
+        }
+        return this.getZkPassportRequest(topic)
+      },
+      raw: (query: Query) => {
+        this.assertNotPolicyLocked(topic, "raw")
+        const { policy, bind, ...conditions } = query
+        if (policy) {
+          if (Object.keys(conditions).length > 0) {
+            throw new Error("A query with `policy` cannot also carry conditions (bind is allowed).")
+          }
+          this.getZkPassportRequest(topic).policy(policy)
+          if (bind) this.topicToConfig[topic].bind = bind
+        } else {
+          this.topicToConfig[topic] = query
         }
         return this.getZkPassportRequest(topic)
       },
@@ -463,7 +581,8 @@ export class ZKPassport {
         if (!this.dashboardConfig) {
           if (this.dashboardConfigError) throw this.dashboardConfigError
           throw new Error(
-            `Cannot apply policy '${id}': dashboard config is unavailable for domain '${this.domain}'.`,
+            `${this.domain} is not set up for ZKPassport verification. If this is your site, ` +
+              `register the domain at https://dashboard.zkpassport.id.`,
           )
         }
         const policy = this.findPolicy(this.dashboardConfig, id)
@@ -471,19 +590,26 @@ export class ZKPassport {
         // later .bind() writes into it
         const { bind: _, ...policyQuery } = policy.query
         this.topicToConfig[topic] = policyQuery
-        // Policy locks scope; caller's purpose still wins when provided.
         const svc = this.topicToService[topic]
         if (svc) {
           if (!this.topicToCallerPurpose[topic]) {
             svc.purpose = policy.purpose || DEFAULT_PURPOSE
           }
-          svc.scope = policyScope(policy)
+          if (!svc.scope) {
+            svc.scope = policy.id
+          }
+          svc.policyId = policy.id
         }
-        this.topicToPolicy[topic] = { id: policy.id, version: policy.version }
+        this.topicToPolicy[topic] = {
+          id: policy.id,
+          proofStorageEnabled: policy.proofStorageEnabled === true,
+        }
         return this.getZkPassportRequest(topic)
       },
       done: (() => {
         this.topicToFailedProofCount[topic] = 0
+        // Expose document_type if any fields are disclosed
+        this.topicToConfig[topic] = withDocumentType(this.topicToConfig[topic])
         if (topic === "offline-query") {
           const query = this.topicToConfig[topic]
           delete this.topicToConfig[topic]
@@ -526,19 +652,27 @@ export class ZKPassport {
             this.onGeneratingProofCallbacks[topic].push(callback),
           onBridgeConnect: (callback: () => void) =>
             this.onBridgeConnectCallbacks[topic].push(callback),
+          onBridgeConnectionLost: (callback: () => void) =>
+            this.onBridgeConnectionLostCallbacks[topic].push(callback),
           onProofGenerated: (callback: (proof: ProofResult) => void) =>
             this.onProofGeneratedCallbacks[topic].push(callback),
+          onSuccess: (callback: (response: RequestSuccess) => OnSuccessVerdict) =>
+            this.onSuccessCallbacks[topic].push(callback),
           onResult: (
             callback: (response: {
               uniqueIdentifier: string | undefined
               uniqueIdentifierType: NullifierType | undefined
               verified: boolean
+              verificationMethod?: VerificationMethod
               result: QueryResult
               queryResultErrors?: Partial<QueryResultErrors>
               proofs: ProofResult[]
               sdkInstance: ZKPassport
             }) => void,
-          ) => this.onResultCallbacks[topic].push(callback),
+          ) => {
+            warnOnResultDeprecated()
+            this.onResultCallbacks[topic].push(callback)
+          },
           onReject: (callback: () => void) => this.onRejectCallbacks[topic].push(callback),
           onError: (callback: (error: string) => void) =>
             this.onErrorCallbacks[topic].push(callback),
@@ -549,7 +683,7 @@ export class ZKPassport {
     }
   }
 
-  private async getDashboardConfig(): Promise<DashboardConfig> {
+  private async getDashboardConfig(): Promise<DashboardConfig | null> {
     if (this.dashboardConfig) return this.dashboardConfig
     if (!this.dashboardConfigPromise) {
       this.dashboardConfigPromise = this.fetchDashboardConfig()
@@ -565,7 +699,9 @@ export class ZKPassport {
     return this.dashboardConfigPromise
   }
 
-  private async fetchDashboardConfig(): Promise<DashboardConfig> {
+  // Returns null when the domain is not registered with the dashboard.
+  // That answer gets cached like a normal config; only failed requests are retried.
+  private async fetchDashboardConfig(): Promise<DashboardConfig | null> {
     const url = `${DASHBOARD_API_BASE_URL}/public/project?domain=${encodeURIComponent(this.domain)}`
     let response: Response
     try {
@@ -575,17 +711,15 @@ export class ZKPassport {
         `Failed to fetch dashboard config for domain '${this.domain}': ${(e as Error).message}`,
       )
     }
-    if (response.status === 404) {
-      throw new Error(
-        `Domain '${this.domain}' is not registered with the ZKPassport dashboard. To use policies, register your domain at https://dashboard.zkpassport.id, or use self-serve mode (pass name/logo/purpose to request()).`,
-      )
-    }
     if (!response.ok) {
       throw new Error(
         `Failed to fetch dashboard config for domain '${this.domain}': ${response.status} ${response.statusText}`,
       )
     }
     const config = (await response.json()) as DashboardConfig
+    if (config && config.project === null) {
+      return null
+    }
     if (!config || !config.project || !Array.isArray(config.policies)) {
       throw new Error(`Invalid dashboard config response for domain '${this.domain}'`)
     }
@@ -597,11 +731,6 @@ export class ZKPassport {
     if (!policy) {
       throw new Error(
         `Policy '${policyId}' not found for domain '${this.domain}'. The dashboard returned ${config.policies.length} policies for this domain.`,
-      )
-    }
-    if (!Number.isInteger(policy.version) || policy.version < 1) {
-      throw new Error(
-        `Invalid policy '${policyId}' for domain '${this.domain}': version must be a positive integer (got ${JSON.stringify(policy.version)}).`,
       )
     }
     if (!policy.query || typeof policy.query !== "object") {
@@ -630,15 +759,22 @@ export class ZKPassport {
 
   /**
    * @notice Create a new request. To apply a policy, chain `.policy('<id>')` on
-   * the returned builder; a policy locks the query and scope.
+   * the returned builder; a policy locks the query.
    * @param name Your service name. Defaults to the dashboard branding, then the domain.
    * @param logo Your service logo. Defaults to the dashboard branding.
    * @param purpose Explanation shown to the user. Defaults to the policy's purpose (if any), then a generic message.
-   * @param scope Use-case scope (drives the nullifier). Defaults to the domain. Locked by `.policy()` (to `<id>:<version>`).
+   * @param scope Use-case scope (drives the nullifier). Defaults to the policy id (if any), then the domain.
    * @param projectID The project ID of your service
    * @param validity How many seconds ago the proof checking the expiry date of the ID should have been generated
    * @param mode The proof mode (e.g. "fast" / "compressed").
    * @param devMode Whether to enable dev mode. This will allow you to verify mock proofs (i.e. from ZKR)
+   * @param verifierMode How the received proofs are verified: "local", "api" or "auto" (default).
+   * @param keyPairOverride A keypair from {@link getRequestKeyPair}, which keeps the request ID and bridge topic.
+   * @param replayMissedMessages Redelivers what was already sent on this topic, for a request resumed on a new page.
+   * @param config Settings for verifying the received proofs, see {@link VerificationConfig}.
+   * @param allowedVerificationMethods The credentials your service accepts: tiers and/or exact schemes,
+   * see {@link AllowedVerificationMethod}. Defaults to signed credentials only (tier 1); an ID verified
+   * another way is refused by the app before proving and by `verify()` after.
    * @returns The query builder object.
    */
   public async request({
@@ -654,9 +790,13 @@ export class ZKPassport {
     oprfKeyId,
     topicOverride,
     keyPairOverride,
+    replayMissedMessages,
     cloudProverUrl,
     bridgeUrl,
     returnDeepLink,
+    verifierMode,
+    config,
+    allowedVerificationMethods,
   }: {
     name?: string
     logo?: string
@@ -666,21 +806,33 @@ export class ZKPassport {
     projectID?: string
     validity?: number
     devMode?: boolean
-    uniqueIdentifierType?: NullifierType.NON_SALTED | NullifierType.SALTED
+    uniqueIdentifierType?: RequestedNullifierType
     oprfKeyId?: string
     topicOverride?: string
-    keyPairOverride?: { privateKey: Uint8Array; publicKey: Uint8Array }
+    keyPairOverride?: KeyPair
+    replayMissedMessages?: boolean
     cloudProverUrl?: string
     bridgeUrl?: string
     returnDeepLink?: string
+    verifierMode?: VerifierMode
+    config?: VerificationConfig
+    allowedVerificationMethods?: AllowedVerificationMethod[]
   }): Promise<QueryBuilder> {
     if (topicOverride === "offline-query") {
       throw new Error("You cannot override the topic with 'offline-query'")
     }
+    // Rejects unknown entries now rather than in the app
+    if (allowedVerificationMethods) serializeAllowedVerificationMethods(allowedVerificationMethods)
 
-    let config: DashboardConfig | undefined
+    if (oprfKeyId && uniqueIdentifierType === NullifierType.NONE) {
+      throw new Error(
+        "An OPRF key cannot be used with the NONE unique identifier type. Remove the oprfKeyId option or use the SALTED type.",
+      )
+    }
+
+    let dashboardConfig: DashboardConfig | null = null
     try {
-      config = await this.getDashboardConfig()
+      dashboardConfig = await this.getDashboardConfig()
       this.dashboardConfigError = null
     } catch (e) {
       this.dashboardConfigError = e as Error
@@ -690,15 +842,21 @@ export class ZKPassport {
       keyPair: keyPairOverride,
       bridgeId: topicOverride,
       bridgeUrl,
+      replayFrom: replayMissedMessages ? 1 : undefined,
     })
+
+    // The bridge takes the first connection to a request as the website's. The request must not
+    // be handed out, to be scanned, before this connection is open: a phone that got there first
+    // would be reported as the website, and its handshake would be missed.
+    await waitForBridgeConnection(bridge, BRIDGE_CONNECT_TIMEOUT_MS)
 
     const topic = bridge.connection.getBridgeId()
 
     this.topicToConfig[topic] = {}
     this.topicToCallerPurpose[topic] = purpose
     this.topicToService[topic] = {
-      name: name || config?.project?.name || this.domain,
-      logo: logo || config?.project?.logoUrl || "",
+      name: name || dashboardConfig?.project?.name || this.domain,
+      logo: logo || dashboardConfig?.project?.logoUrl || "",
       purpose: purpose || DEFAULT_PURPOSE,
       scope,
       projectID,
@@ -713,12 +871,17 @@ export class ZKPassport {
       uniqueIdentifierType: oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType,
       oprfKeyId: oprfKeyId ?? null,
       returnDeepLink,
+      verifierMode,
+      config,
+      allowedVerificationMethods,
     }
 
     this.onRequestReceivedCallbacks[topic] = []
     this.onGeneratingProofCallbacks[topic] = []
     this.onBridgeConnectCallbacks[topic] = []
+    this.onBridgeConnectionLostCallbacks[topic] = []
     this.onProofGeneratedCallbacks[topic] = []
+    this.onSuccessCallbacks[topic] = []
     this.onResultCallbacks[topic] = []
     this.onRejectCallbacks[topic] = []
     this.onErrorCallbacks[topic] = []
@@ -726,10 +889,16 @@ export class ZKPassport {
     this.topicToPublicKey[topic] = bridge.getPublicKey()
 
     this.topicToBridge[topic] = bridge
+
     bridge.onConnect(async (reconnection: boolean) => {
       logger.debug("Bridge connected")
       logger.debug("Is reconnection:", reconnection)
       await Promise.all(this.onBridgeConnectCallbacks[topic].map((callback) => callback()))
+    })
+    bridge.onDisconnect(async (event) => {
+      if (event.wasIntentionalClose || event.willReconnect) return
+      logger.debug("Bridge connection lost")
+      await Promise.all(this.onBridgeConnectionLostCallbacks[topic].map((callback) => callback()))
     })
     bridge.onSecureChannelEstablished(async () => {
       logger.debug("Secure channel established")
@@ -738,7 +907,11 @@ export class ZKPassport {
     // eslint-disable-next-line
     bridge.onSecureMessage(async (message: any) => {
       logger.debug("Received message:", message)
-      this.handleEncryptedMessage(topic, message)
+      try {
+        await this.handleEncryptedMessage(topic, message)
+      } catch (reason) {
+        logger.error("Failed to handle a bridge message:", reason)
+      }
     })
     return this.getZkPassportRequest(topic)
   }
@@ -752,8 +925,7 @@ export class ZKPassport {
    * @returns The query builder object.
    */
   public createQuery(): QueryBuilder<"offline"> {
-    this.topicToConfig["offline-query"] = {}
-    return this.getZkPassportRequest("offline-query")
+    return createOfflineQuery()
   }
 
   /**
@@ -762,10 +934,19 @@ export class ZKPassport {
    * @param originalQuery The original query that was sent to the mobile app.
    * @param queryResult The query result to verify against
    * @param validity How many seconds ago the proof checking the expiry date of the ID should have been generated
-   * @param scope Scope this request to a specific use case
+   * @param scope The scope used in the original request, if any. Proofs generated for a different scope fail verification.
    * @param devMode Whether to enable dev mode. This will allow you to verify mock proofs (i.e. from ZKR)
    * @param writingDirectory The directory (e.g. `./tmp`) where the necessary temporary artifacts for verification are written to.
    * It should only be needed when running the `verify` function on a server with restricted write access (e.g. Vercel)
+   * @param oprfKeyId The OPRF key id used in the original request, if any.
+   * @param uniqueIdentifierType The unique identifier type requested in the original request, if any.
+   * Proofs using a different type fail verification.
+   * @param verifierMode "local" verifies with the verifier bundled in this SDK, "api" with the
+   * ZKPassport verifier API, and "auto" (default) verifies locally but defers to the API when
+   * the local result is not verified — e.g. proofs from a newer bb version than this SDK supports.
+   * @param config Verification settings such as the RPC URL, see {@link VerificationConfig}.
+   * @param allowedVerificationMethods The credentials your service accepts, see {@link AllowedVerificationMethod}.
+   * Defaults to signed credentials only (tier 1).
    * @returns An object containing the unique identifier associated to the user
    * and a boolean indicating whether the proofs were successfully verified.
    */
@@ -778,6 +959,10 @@ export class ZKPassport {
     devMode = false,
     writingDirectory,
     oprfKeyId,
+    uniqueIdentifierType,
+    verifierMode = "auto",
+    config,
+    allowedVerificationMethods,
   }: {
     proofs: Array<ProofResult>
     originalQuery: Query
@@ -787,147 +972,228 @@ export class ZKPassport {
     devMode?: boolean
     writingDirectory?: string
     oprfKeyId?: string
-  }): Promise<{
-    uniqueIdentifier: string | undefined
-    uniqueIdentifierType: NullifierType | undefined
-    verified: boolean
-    queryResultErrors?: Partial<QueryResultErrors>
-  }> {
+    uniqueIdentifierType?: RequestedNullifierType
+    verifierMode?: VerifierMode
+    config?: VerificationConfig
+    allowedVerificationMethods?: AllowedVerificationMethod[]
+  }): Promise<VerificationResult> {
+    if (!originalQuery || !queryResult) {
+      throw new Error("verify() requires `originalQuery` and `queryResult`")
+    }
+    // Expose document_type if any fields are disclosed
+    originalQuery = withDocumentType(originalQuery)
+    const notVerified: VerificationResult = {
+      uniqueIdentifier: undefined,
+      uniqueIdentifierType: undefined,
+      verified: false,
+    }
     // If no proofs were generated, the results can't be trusted.
     // We still return it but verified will be false
     if (!proofs || proofs.length === 0) {
-      return {
-        uniqueIdentifier: undefined,
-        uniqueIdentifierType: undefined,
-        verified: false,
-      }
+      return notVerified
     }
+    const params = {
+      proofs,
+      originalQuery,
+      queryResult,
+      validity,
+      scope,
+      devMode,
+      oprfKeyId,
+      allowedVerificationMethods,
+    }
+    const localParams = { ...params, writingDirectory, config }
+    const apiParams = { ...params, domain: this.domain }
+    const requestedType = oprfKeyId ? NullifierType.SALTED : uniqueIdentifierType
+
+    let result: VerificationResult
+    // The hosted verifier only knows the published circuits and checks roots on the query's chain,
+    // so proofs made with circuits served from elsewhere, or checked on another registry chain,
+    // can only be verified locally, and its errors would be misleading
+    if (
+      verifierMode === "local" ||
+      (verifierMode === "auto" && (config?.circuitsUrl || config?.registryChain))
+    ) {
+      result = await this.verifyLocally(localParams)
+    } else if (verifierMode === "api") {
+      result = (await verifyWithVerifierApi(apiParams)) ?? notVerified
+    } else {
+      let localResult: VerificationResult | undefined
+      try {
+        localResult = await this.verifyLocally(localParams)
+      } catch (e) {
+        console.warn("Local proof verification failed:", e)
+      }
+      result = localResult?.verified
+        ? localResult
+        : ((await verifyWithVerifierApi(apiParams)) ?? localResult ?? notVerified)
+    }
+    return enforceUniqueIdentifierType(
+      enforceVerificationMethodPolicy(result, allowedVerificationMethods),
+      requestedType,
+    )
+  }
+
+  private async verifyLocally({
+    proofs,
+    originalQuery,
+    queryResult,
+    validity,
+    scope,
+    devMode = false,
+    writingDirectory,
+    oprfKeyId,
+    config,
+    allowedVerificationMethods,
+  }: {
+    proofs: Array<ProofResult>
+    originalQuery: Query
+    queryResult: QueryResult
+    validity?: number
+    scope?: string
+    devMode?: boolean
+    writingDirectory?: string
+    oprfKeyId?: string
+    config?: VerificationConfig
+    allowedVerificationMethods?: AllowedVerificationMethod[]
+  }): Promise<VerificationResult> {
     const formattedResult: QueryResult = formatQueryResultDates(queryResult)
+
+    // The version picks the public-input layout and the circuit manifest, so every proof must
+    // state the same well-formed one: a proof without it would be read with the layout of
+    // circuits made before the verification method existed, as a chip read
+    const version = proofs[0]?.version
+    if (
+      !isCircuitVersion(version) ||
+      !isSupportedCircuitVersion(version) ||
+      proofs.some((proof) => proof.version !== version)
+    ) {
+      console.warn("The proofs must all state the same circuit version, and a supported one")
+      return { uniqueIdentifier: undefined, uniqueIdentifierType: undefined, verified: false }
+    }
 
     // Automatically set the writing directory to `/tmp` if it is not provided
     // and the code is not running in the browser
     if (typeof window === "undefined" && !writingDirectory) {
       writingDirectory = "/tmp"
     }
-    const bbVersion = getBBVersionForCircuitVersion(proofs[0]?.version)
-    const { verifier, destroy: destroyVerifier } = await createUltraHonkVerifier(bbVersion, {
-      writingDirectory,
-    })
+    // Starts bb only once the public inputs check out and a proof needs it, so rejected proofs and
+    // outer EVM proofs, which are verified on chain, never spawn bb
+    const bbVerifier = new BBVerifier({ writingDirectory })
     let verified = true
     let uniqueIdentifier: string | undefined
     let uniqueIdentifierType: NullifierType | undefined
     let queryResultErrors: Partial<QueryResultErrors> | undefined = undefined
-    const {
-      isCorrect,
-      uniqueIdentifier: uniqueIdentifierFromPublicInputs,
-      uniqueIdentifierType: uniqueIdentifierTypeFromPublicInputs,
-      queryResultErrors: queryResultErrorsFromPublicInputs,
-    } = await PublicInputChecker.checkPublicInputs(
-      this.domain,
-      proofs,
-      originalQuery,
-      formattedResult,
-      validity,
-      scope,
-      oprfKeyId,
-      devMode,
-    )
-    uniqueIdentifier = uniqueIdentifierFromPublicInputs
-    uniqueIdentifierType = uniqueIdentifierTypeFromPublicInputs
-    verified = isCorrect
-    queryResultErrors = isCorrect ? undefined : queryResultErrorsFromPublicInputs
-    if (
-      uniqueIdentifier &&
-      uniqueIdentifierType &&
-      (uniqueIdentifierType === NullifierType.SALTED_MOCK ||
-        uniqueIdentifierType === NullifierType.NON_SALTED_MOCK) &&
-      !devMode
-    ) {
-      // If the unique identifier type is a mock nullifier and it is not in dev mode,
-      // the proofs are considered invalid as these are mock proofs only meant
-      // for testing purposes
-      verified = false
-      console.warn(
-        "You are trying to verify a mock proof. This is only allowed in dev mode. To enable dev mode, set the `devMode` parameter to `true` in the request function parameters.",
+    let verificationMethod: VerificationMethod | undefined
+    try {
+      const registryClient = createRegistryClient(
+        config?.registryChain ?? getChainFromQuery(originalQuery, devMode),
+        getRegistryClientOptions(config),
       )
-    }
-    // Only proceed with the proof verification if the public inputs are correct
-    if (verified) {
-      const registryClient = new RegistryClient({ chainId: devMode ? 11155111 : 1 })
-      const circuitManifest = await registryClient.getCircuitManifest(undefined, {
-        // We assume all proofs have the same version
-        version: proofs[0].version,
-      })
-      for (const proof of proofs) {
-        const isOuterEVM = proof.name?.startsWith("outer_evm_")
-        const proofName = proof.name!
-        const proofData = getProofData(proof.proof as string, getNumberOfPublicInputs(proofName))
-        const hostedPackagedCircuit = await registryClient.getPackagedCircuit(
-          proofName,
-          circuitManifest,
-          // TODO: set to always validate when the issue is vkey hash calculation is fixed
-          { validate: !isOuterEVM },
+      const {
+        isCorrect,
+        uniqueIdentifier: uniqueIdentifierFromPublicInputs,
+        uniqueIdentifierType: uniqueIdentifierTypeFromPublicInputs,
+        queryResultErrors: queryResultErrorsFromPublicInputs,
+        rootTimestamp,
+        circuitRegistryRoot,
+        verificationMethod: verificationMethodFromPublicInputs,
+      } = await PublicInputChecker.checkPublicInputs(
+        this.domain,
+        proofs,
+        originalQuery,
+        formattedResult,
+        validity,
+        scope,
+        oprfKeyId,
+        devMode,
+        registryClient,
+        allowedVerificationMethods,
+      )
+      verificationMethod = verificationMethodFromPublicInputs
+      uniqueIdentifier = uniqueIdentifierFromPublicInputs
+      uniqueIdentifierType = uniqueIdentifierTypeFromPublicInputs
+      verified = isCorrect
+      queryResultErrors = isCorrect ? undefined : queryResultErrorsFromPublicInputs
+      if (
+        (uniqueIdentifierType === NullifierType.SALTED_MOCK ||
+          uniqueIdentifierType === NullifierType.NON_SALTED_MOCK) &&
+        !devMode
+      ) {
+        // If the unique identifier type is a mock nullifier and it is not in dev mode,
+        // the proofs are considered invalid as these are mock proofs only meant
+        // for testing purposes
+        verified = false
+        console.warn(
+          "You are trying to verify a mock proof. This is only allowed in dev mode. To enable dev mode, set the `devMode` parameter to `true` in the request function parameters.",
         )
-        if (isOuterEVM) {
-          try {
-            const { createPublicClient, http } = await import("viem")
-            const { sepolia } = await import("viem/chains")
-            const { mainnet } = await import("viem/chains")
-            const { address, abi, functionName } = this.getSolidityVerifierDetails()
-            const rpcUrl = devMode
-              ? "https://eth-sepolia.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"
-              : "https://eth-mainnet.g.alchemy.com/v2/in6UjcATST36yyKuk83yb1yukKs65u8G"
-            const client = createPublicClient({
-              chain: devMode ? sepolia : mainnet,
-              transport: http(rpcUrl),
+      }
+      // Only proceed with the proof verification if the public inputs are correct
+      if (verified) {
+        // The public input checks accepted the root an outer proof commits to
+        const circuitManifest = circuitRegistryRoot
+          ? await registryClient.getCircuitManifest(circuitRegistryRoot)
+          : await registryClient.getCircuitManifest(undefined, {
+              // We assume all proofs have the same version
+              version: proofs[0].version,
             })
-            const params = this.getSolidityVerifierParameters({
+
+        if (!circuitRegistryRoot) {
+          const circuitRootCheck = await PublicInputChecker.checkCircuitRegistryRoot(
+            circuitManifest.root,
+            {},
+            devMode,
+            rootTimestamp,
+            originalQuery,
+            registryClient,
+          )
+          verified = circuitRootCheck.isCorrect
+          queryResultErrors = verified ? undefined : circuitRootCheck.queryResultErrors
+        }
+
+        for (const proof of proofs) {
+          if (!verified) {
+            // Break the loop if the proof is not valid
+            // and don't bother checking the other proofs
+            break
+          }
+          const isOuterEVM = proof.name?.startsWith("outer_evm_")
+          const proofName = proof.name!
+          const hostedPackagedCircuit = await registryClient.getPackagedCircuit(
+            proofName,
+            circuitManifest,
+            // TODO: set to always validate when the issue is vkey hash calculation is fixed
+            { validate: !isOuterEVM },
+          )
+          if (isOuterEVM) {
+            verified = await SolidityVerifier.verify({
               proof,
+              rpcUrl: registryClient.getRpcUrl(),
               validityPeriodInSeconds: validity,
               domain: this.domain,
               scope,
               devMode,
             })
-            const result = await client.readContract({
-              address,
-              abi,
-              functionName,
-              args: [params],
-            })
-            const isVerified = Array.isArray(result) ? Boolean(result[0]) : false
-            verified = isVerified
-          } catch (error) {
-            console.warn("Error verifying proof", error)
-            verified = false
+          } else {
+            verified = await bbVerifier.verify(proof, hostedPackagedCircuit)
           }
-        } else {
-          const vkeyBytes = Buffer.from(hostedPackagedCircuit.vkey, "base64")
-          try {
-            verified = await verifier.verifyProof({
-              proof: Buffer.from(proofData.proof.join(""), "hex"),
-              publicInputs: proofData.publicInputs,
-              verificationKey: new Uint8Array(vkeyBytes),
-            })
-          } catch (e) {
-            console.warn(`Error verifying proof ${proofName}`, e)
-            verified = false
-          }
-        }
-        if (!verified) {
-          // Break the loop if the proof is not valid
-          // and don't bother checking the other proofs
-          break
         }
       }
+    } finally {
+      // Always release the bb.js instance, or its worker threads keep the process alive
+      await bbVerifier.destroy()
     }
-
-    // Release the bb.js wasm instance loaded for this verify() call
-    await destroyVerifier()
 
     // If the proofs are not verified, we don't return the unique identifier
     uniqueIdentifier = verified ? uniqueIdentifier : undefined
     uniqueIdentifierType = verified ? uniqueIdentifierType : undefined
-    return { uniqueIdentifier, uniqueIdentifierType, verified, queryResultErrors }
+    return {
+      uniqueIdentifier,
+      uniqueIdentifierType,
+      verified,
+      queryResultErrors,
+      verificationMethod,
+    }
   }
 
   public getSolidityVerifierDetails(): {
@@ -949,14 +1215,12 @@ export class ZKPassport {
     domain,
     scope,
     devMode = false,
-    // oprfPubKeyHash,
   }: {
     proof: ProofResult
     validityPeriodInSeconds?: number
     domain?: string
     scope?: string
     devMode?: boolean
-    // oprfPubKeyHash?: string
   }) {
     return SolidityVerifier.getParameters({
       proof,
@@ -964,7 +1228,29 @@ export class ZKPassport {
       domain: domain ?? this.domain,
       scope,
       devMode,
-      // oprfPubKeyHash,
+    })
+  }
+
+  /**
+   * Get the capsules an Aztec contract's `verify_zkpassport_proof` reads for a proof, as plain
+   * data: `{ capsules: [{ slot, fields }] }`, fields as 0x-prefixed hex. `@zkpassport/aztec`'s
+   * `toAztecCapsules` turns them into aztec.js capsules for a contract and a sender.
+   * @param proof The `outer_count_N` proof of a circuits 0.23.x request made in `compressed` mode.
+   * @param network The Aztec network the proof will be verified on, `aztec` or `aztec_testnet`.
+   * Required for a proof bound to no Aztec network; for a bound one it must be the bound network.
+   * @returns The proof capsule, then a disclose, sanctions or face match capsule for each of those
+   * the proof carries.
+   */
+  public async getAztecVerifierParameters({
+    proof,
+    network,
+  }: {
+    proof: ProofResult
+    network?: AztecNetwork
+  }): Promise<AztecVerifierParameters> {
+    return AztecVerifier.getParameters({
+      proof,
+      registryClient: createRegistryClient(AztecVerifier.getChain(proof, network)),
     })
   }
 
@@ -982,8 +1268,10 @@ export class ZKPassport {
     const nullifierType = this.topicToLocalConfig[requestId].uniqueIdentifierType
     const oprfKeyId = this.topicToLocalConfig[requestId].oprfKeyId
     const returnDeepLink = this.topicToLocalConfig[requestId].returnDeepLink
-    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${base64Config}&s=${base64Service}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}`
-    if (nullifierType) {
+    // The popup moves a request the App Clip can start to the `/c` link; the SDK's own URL
+    // stays on `/r`
+    let url = `https://zkpassport.id/r?d=${this.domain}&t=${requestId}&c=${encodeURIComponent(base64Config)}&s=${encodeURIComponent(base64Service)}&p=${pubkey}&m=${this.topicToLocalConfig[requestId].mode}&v=${VERSION}&dt=${timestamp}&dev=${this.topicToLocalConfig[requestId].devMode ? "1" : "0"}&bv=2`
+    if (nullifierType != null) {
       url += `&nt=${nullifierType}`
     }
     if (oprfKeyId) {
@@ -991,6 +1279,10 @@ export class ZKPassport {
     }
     if (returnDeepLink) {
       url += `&r=${encodeURIComponent(returnDeepLink)}`
+    }
+    const allowedVerificationMethods = this.topicToLocalConfig[requestId].allowedVerificationMethods
+    if (allowedVerificationMethods) {
+      url += `&ac=${serializeAllowedVerificationMethods(allowedVerificationMethods)}`
     }
     return url
   }
@@ -1002,6 +1294,70 @@ export class ZKPassport {
    */
   public getUrl(requestId: string) {
     return this._getUrl(requestId)
+  }
+
+  /**
+   * @notice Returns the resolved service details (name, logo, purpose) shown to the
+   * user for a pending request, including branding resolved from the dashboard config.
+   * @param requestId The request ID.
+   */
+  public getServiceDetails(requestId: string): Service | undefined {
+    return this.topicToService[requestId]
+  }
+
+  /**
+   * @notice Returns the bridge keypair of a request. A request ID is its public key, so passing the
+   * keypair back as `keyPairOverride` rebuilds the same request on the same bridge topic.
+   * @param requestId The request ID.
+   * @returns The keypair, or undefined once the request has been cancelled.
+   */
+  public getRequestKeyPair(requestId: string): KeyPair | undefined {
+    return this.topicToBridge[requestId]?.getKeyPair()
+  }
+
+  /**
+   * @notice Checks whether the phone that picked up a request is still on its bridge, by sending a
+   * ping that the phone answers. A request read back after a reload only knows how far the phone
+   * once got, not that it is still there.
+   * @param requestId The request ID.
+   * @param timeoutMs How long to wait for the phone to answer.
+   * @returns True when the phone answers in time; false when it does not, or the request is gone.
+   */
+  public isPhoneConnected(requestId: string, timeoutMs = 5000): Promise<boolean> {
+    const bridge = this.topicToBridge[requestId]
+    if (!bridge) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      let settled = false
+      const ping = () => {
+        try {
+          bridge.connection
+            .getWebSocket()
+            ?.send(JSON.stringify({ method: "ping", params: {}, nocache: true }))
+        } catch (reason) {
+          logger.debug("Could not ping the phone:", reason)
+        }
+      }
+      const stopListening = bridge.onRawMessage((raw: unknown) => {
+        let method: unknown
+        try {
+          method = JSON.parse(String(raw))?.method
+        } catch {
+          return
+        }
+        if (method === "pong" || method === "ping") finish(true)
+      })
+      const stopWaitingForConnect = bridge.onConnect(ping)
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      function finish(connected: boolean) {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        stopListening()
+        stopWaitingForConnect()
+        resolve(connected)
+      }
+      if (bridge.isBridgeConnected()) ping()
+    })
   }
 
   /**
@@ -1023,7 +1379,10 @@ export class ZKPassport {
     this.onRequestReceivedCallbacks[requestId] = []
     this.onGeneratingProofCallbacks[requestId] = []
     this.onBridgeConnectCallbacks[requestId] = []
+    this.onBridgeConnectionLostCallbacks[requestId] = []
     this.onProofGeneratedCallbacks[requestId] = []
+    this.onSuccessCallbacks[requestId] = []
+    this.onResultCallbacks[requestId] = []
     this.onRejectCallbacks[requestId] = []
     this.onErrorCallbacks[requestId] = []
   }
