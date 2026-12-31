@@ -110,8 +110,12 @@ internal fun DocumentReaderResults.rejections(twoSided: Boolean): List<ScanRejec
         reasons += ScanRejection.SidesMismatch
     }
     if (portraitField == null) reasons += ScanRejection.PortraitMissing
-    if (optical.imageQA == ERROR) reasons += ScanRejection.ImageQuality
-    if (isOccluded) reasons += ScanRejection.Occluded
+    // A covered page also fails Regula's image quality verdict: one cause, one text
+    if (isOccluded) {
+        reasons += ScanRejection.Occluded
+    } else if (optical.imageQA == ERROR) {
+        reasons += ScanRejection.ImageQuality
+    }
     // Regula's verdict also weighs the printed date, and a misread one made a valid passport expired
     if (mrz.isNotEmpty() && (mrzExpired(mrz) ?: (optical.expiry == ERROR))) reasons += ScanRejection.Expired
     if (status.captureProcessIntegrity == ERROR) reasons += ScanRejection.DeviceIntegrity
