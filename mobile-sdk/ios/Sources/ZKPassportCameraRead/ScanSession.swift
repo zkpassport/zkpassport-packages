@@ -194,8 +194,9 @@ final class ScanSession {
         unseenSince = nil
         let start = tiltStartPosition ?? position
         tiltStartPosition = start
-        let turn = abs(position.angle - start.angle).truncatingRemainder(dividingBy: 360)
-        let jumped = min(turn, 360 - turn) > maxTurnDegrees || position.size.width < start.size.width * minWidthShare
+        // Regula's angle sometimes jumps by 90 degrees while the ID stays in place
+        let turn = abs(position.angle - start.angle).truncatingRemainder(dividingBy: 90)
+        let jumped = min(turn, 90 - turn) > maxTurnDegrees || position.size.width < start.size.width * minWidthShare
         awaySince = jumped ? awaySince ?? .now : nil
         return awaySince.map { $0.duration(to: .now) >= maxAway } ?? false
     }
