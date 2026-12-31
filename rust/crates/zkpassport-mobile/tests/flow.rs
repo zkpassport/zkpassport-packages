@@ -539,6 +539,22 @@ fn a_policy_request_proves_the_dashboard_policy_under_its_id() {
 }
 
 #[test]
+fn a_country_blocked_twice_is_proved_once() {
+    let phone = Phone::new(Setup::default());
+    let blocked = Countries { excluded: Some(["PRK", "IRN", "PRK"].map(String::from).to_vec()), ..Default::default() };
+    let request = phone.request(Query { nationality: Some(blocked), ..Default::default() }, None);
+
+    let result = phone.prove(&request, test_passport(), None).unwrap();
+
+    let (circuit, inputs) = phone.prover.proved.lock().unwrap().last().unwrap().clone();
+    assert_eq!(circuit, "exclusion_check_nationality");
+    let countries_in_circuit = inputs["country_list"].as_array().unwrap().iter().filter(|country| **country != 0);
+    assert_eq!(countries_in_circuit.count(), 2);
+    assert_eq!(result["proofs"][3]["committedInputs"][&circuit], json!({ "countries": ["IRN", "PRK"] }));
+    assert_eq!(result["queryResult"]["nationality"]["out"]["expected"], json!(["PRK", "IRN", "PRK"]));
+}
+
+#[test]
 fn a_patch_release_of_the_circuits_is_used_and_a_bigger_release_is_not() {
     let version_proved_with = |newest_circuit_version| {
         let phone = Phone::new(Setup { newest_circuit_version: Some(newest_circuit_version), ..Default::default() });

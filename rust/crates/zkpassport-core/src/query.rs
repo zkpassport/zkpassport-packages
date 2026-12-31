@@ -158,13 +158,13 @@ pub fn build_disclosures(
             let committed = json!({ "countries": inc });
             out.push(DisclosureResult { name: format!("inclusion_check_{circuit}{sfx}"), inputs, committed_inputs: committed, disclosed: None });
         }
-        let exc = str_list(query, field, "out");
+        let mut exc = str_list(query, field, "out");
         if !exc.is_empty() {
+            // The circuit refuses a list that is not sorted or names a country twice
+            exc.sort_by_key(|c| country_weighted_sum(c));
+            exc.dedup();
             let inputs = get_country_exclusion_circuit_inputs(input, &exc, salts, z, ss, sub, current_date, oprf_proof.clone())?;
-            // committedInputs decodes the weighted-sum list; equals the sorted input set.
-            let mut sorted = exc.clone();
-            sorted.sort_by_key(|c| country_weighted_sum(c));
-            let committed = json!({ "countries": sorted });
+            let committed = json!({ "countries": exc });
             out.push(DisclosureResult { name: format!("exclusion_check_{circuit}{sfx}"), inputs, committed_inputs: committed, disclosed: None });
         }
     }

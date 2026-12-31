@@ -26,6 +26,10 @@
       "hash": "0x0a26cf48da8a1d2707475d2e11a8d26d5df9935d7851ec9aaee9ae9e3c4a36a6",
       "size": 73706
     },
+    "exclusion_check_nationality": {
+      "hash": "0x1299e52d954b1865183448d25b58135a5a1f0325125f518789b03ac05a9a12b6",
+      "size": 81274
+    },
     "exclusion_check_sanctions": {
       "hash": "0x037fdf879307301ee86913f700de222cfc4614980a8deb15fc0799ee3f912b6c",
       "size": 121211
