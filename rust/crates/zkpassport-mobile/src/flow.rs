@@ -9,7 +9,7 @@ use crate::platform::{CircuitToProve, ProgressListener, ProofProgress, Prover, P
 use crate::query::UniqueIdentifierType;
 use crate::sdk::{ProofResult, Request};
 use base64::Engine;
-use futures_util::future::{try_join, try_join_all};
+use futures_util::future::{join, try_join, try_join_all};
 use futures_util::lock::Mutex as AsyncMutex;
 use num_bigint::BigUint;
 use serde::Deserialize;
@@ -142,6 +142,20 @@ impl Proof {
     }
 }
 
+/// Downloads the files `prove` needs for any ID. It does not load the setup file into the prover yet, to save memory
+/// during the camera scans. `prove` tries a failed download again and reports the error.
+pub(crate) async fn download_ahead(platform: &Platform, chain_id: u64, checks_sanctions: bool) {
+    let registry_files = async {
+        let roots = latest_roots(platform, chain_id).await?;
+        certificates_and_manifest(platform, chain_id, &roots).await?;
+        if checks_sanctions {
+            platform.downloads.sanctions_tree_file(chain_id, &roots.sanctions).await?;
+        }
+        Ok::<_, ZkPassportError>(())
+    };
+    let _ = join(platform.downloads.srs_file(PROVER_SETUP_CIRCUIT_SIZE), registry_files).await;
+}
+
 pub(crate) fn check_requirements(request: &Request, id: &IdData) -> Result<(), ZkPassportError> {
     let document = Document::resolve(&id.source()).map_err(ZkPassportError::unsupported_id)?;
     match failing_check(&request.wire_query, &document.mrz, phone_time()) {
@@ -176,14 +190,7 @@ pub(crate) async fn prove(
 
     progress.on_progress(ProofProgress::GettingReady);
     let roots = latest_roots(platform, chain_id).await?;
-    let certificates_url = certificates_url(chain_id, &roots.certificates).map_err(ZkPassportError::registry)?;
-    let (certificates_file, manifest) = try_join(
-        platform.downloads.registry_file(&certificates_url),
-        circuit_manifest(platform, chain_id, &roots.circuits),
-    )
-    .await?;
-    let certificates: CertificatesFile =
-        serde_json::from_slice(&certificates_file).map_err(ZkPassportError::registry)?;
+    let (certificates, manifest) = certificates_and_manifest(platform, chain_id, &roots).await?;
 
     progress.on_progress(ProofProgress::CheckingId);
     // One salt for all proofs, so that each proof's commitment matches the next proof's
@@ -502,6 +509,21 @@ fn random_salt() -> BigUint {
     let mut bytes = [0u8; 31];
     getrandom::getrandom(&mut bytes).expect("the system has a random source");
     BigUint::from_bytes_be(&bytes)
+}
+
+async fn certificates_and_manifest(
+    platform: &Platform,
+    chain_id: u64,
+    roots: &LatestRoots,
+) -> Result<(CertificatesFile, CircuitManifest), ZkPassportError> {
+    let certificates_url = certificates_url(chain_id, &roots.certificates).map_err(ZkPassportError::registry)?;
+    let (certificates_file, manifest) = try_join(
+        platform.downloads.registry_file(&certificates_url),
+        circuit_manifest(platform, chain_id, &roots.circuits),
+    )
+    .await?;
+    let certificates = serde_json::from_slice(&certificates_file).map_err(ZkPassportError::registry)?;
+    Ok((certificates, manifest))
 }
 
 /// The manifest of the newest circuit release when the SDK can use that release, else of the
