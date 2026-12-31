@@ -474,6 +474,7 @@ private fun ChipReadScreen(
                 when {
                     error == null -> chipRead = ChipRead.Done(outcome.getOrThrow())
                     error is KeyRefusedException -> chipRead = ChipRead.Refused
+                    error is FlowException -> onFailed(error)
                     // Nothing was read yet, so nothing was lost: the popup keeps waiting for the chip
                     error is ChipNotReachedException && chipRead !is ChipRead.Reading -> readIsWanted.set(true)
                     else -> {

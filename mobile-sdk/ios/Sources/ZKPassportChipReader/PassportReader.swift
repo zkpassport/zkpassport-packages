@@ -740,6 +740,7 @@ extension PassportReader {
     
     func startReading(tagReader : TagReader) async throws -> NFCPassportModel {
 
+        var paceRefusedKey = false
         if !skipPACE {
             do {
                 let data = try await tagReader.readCardAccess()
@@ -760,6 +761,10 @@ extension PassportReader {
                 try await paceHandler.doPACE(mrzKey: mrzKey )
                 passport.PACEStatus = .success
                 Log.debug( "PACE Succeeded" )
+            } catch PassportReaderError.InvalidMRZKey {
+                paceRefusedKey = true
+                passport.PACEStatus = .failed
+                Log.error( "PACE refused the MRZ key - falling back to BAC" )
             } catch let error as NSError {
                 // Check if this is a connection error during PACE
                 if error.domain == "NFCError" || error.localizedDescription.lowercased().contains("connection") {
@@ -793,6 +798,10 @@ extension PassportReader {
                 if case .InvalidMRZKey = error {
                     // Invalid MRZ is not a connection error - propagate as-is
                     throw error
+                }
+                // The chip does not offer BAC, so PACE's answer about the key counts
+                if paceRefusedKey, case .ResponseError = error {
+                    throw PassportReaderError.InvalidMRZKey
                 }
                 // Other errors during BAC are likely connection issues
                 Log.error("Error during BAC authentication: \(error.value) - checking if connection error")
