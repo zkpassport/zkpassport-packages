@@ -132,10 +132,10 @@ internal fun DocumentReaderResults.logRefusal(context: Context, rejections: List
         )
     }
     for (group in imageQuality.orEmpty()) {
-        val checks = group.imageQualityList.orEmpty().joinToString {
+        val qualityChecks = group.imageQualityList.orEmpty().joinToString {
             "${eImageQualityCheckType.getTranslation(context, it.type)}=${checkResultName(it.result)}"
         }
-        Log.i(LOG_TAG, "Regula image quality page ${group.pageIndex}: ${checkResultName(group.result)} [$checks]")
+        Log.i(LOG_TAG, "Regula image quality page ${group.pageIndex}: ${checkResultName(group.result)} [$qualityChecks]")
     }
 }
 

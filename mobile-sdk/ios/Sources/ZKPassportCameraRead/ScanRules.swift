@@ -99,11 +99,11 @@ extension DocumentReaderResults {
                 + "[\(elements.joined(separator: ", "))]")
         }
         for group in imageQualityGroup ?? [] {
-            let checks = group.imageQualityList.map {
+            let qualityChecks = group.imageQualityList.map {
                 "\(ImageQualityCheckType(rawValue: $0.type as String).stringValue)=\($0.result.name)"
             }
             NSLog("%@", "Regula image quality page \(group.pageIndex): \(group.result.name) "
-                + "[\(checks.joined(separator: ", "))]")
+                + "[\(qualityChecks.joined(separator: ", "))]")
         }
     }
 
