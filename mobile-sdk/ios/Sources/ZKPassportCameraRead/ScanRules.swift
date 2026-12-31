@@ -79,8 +79,12 @@ extension DocumentReaderResults {
             reasons.append(.sidesMismatch)
         }
         if portraitField == nil { reasons.append(.portraitMissing) }
-        if optical.imageQA == .error { reasons.append(.imageQuality) }
-        if isOccluded { reasons.append(.occluded) }
+        // A covered page also fails Regula's image quality verdict: one cause, one text
+        if isOccluded {
+            reasons.append(.occluded)
+        } else if optical.imageQA == .error {
+            reasons.append(.imageQuality)
+        }
         // Regula's verdict also weighs the printed date, and a misread one made a valid passport expired
         if !mrz.isEmpty, mrzExpired(mrz) ?? (optical.expiry == .error) { reasons.append(.expired) }
         if status.captureProcessIntegrity == .error { reasons.append(.deviceIntegrity) }
@@ -97,6 +101,13 @@ extension DocumentReaderResults {
             }
             NSLog("%@", "Regula security check \(check.typeName) page \(check.pageIndex): \(check.status.name) "
                 + "[\(elements.joined(separator: ", "))]")
+        }
+        for group in imageQualityGroup ?? [] {
+            let qualityChecks = group.imageQualityList.map {
+                "\(ImageQualityCheckType(rawValue: $0.type as String).stringValue)=\($0.result.name)"
+            }
+            NSLog("%@", "Regula image quality page \(group.pageIndex): \(group.result.name) "
+                + "[\(qualityChecks.joined(separator: ", "))]")
         }
     }
 

@@ -23,10 +23,17 @@ pub global VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS: Field = 200;
 pub global VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID: Field = 201;
 pub global VERIFICATION_TIER_GOVERNMENT_SIGNED: Field = 1;
 pub global VERIFICATION_TIER_DEVICE_ATTESTED: Field = 2;
+// Tier 3 (300-399): the holder typed an address on an attested device. It proves an address, never
+// an ID.
+pub global VERIFICATION_METHOD_SELF_DECLARED_IOS: Field = 300;
+pub global VERIFICATION_METHOD_SELF_DECLARED_ANDROID: Field = 301;
+pub global VERIFICATION_TIER_SELF_DECLARED: Field = 3;
 
 // The proof type of an attested ID entry, as circuits 0.23.0's utils lib numbers it. The circuits
 // tag the commitment libs are pinned to predates it.
 pub global PROOF_TYPE_ATTESTED_ID: u8 = 11;
+// The proof type of an address entry, which the same tag also predates
+pub global PROOF_TYPE_ADDRESS: u8 = 12;
 
 // NullifierType — mirrors lib/Types.sol
 pub global NULLIFIER_TYPE_NON_SALTED: u8 = 0;
@@ -47,6 +54,7 @@ pub global DISCLOSE_CAPSULE_SLOT: Field = 2;
 pub global SANCTIONS_CAPSULE_SLOT: Field = 3;
 pub global FACE_MATCH_CAPSULE_SLOT: Field = 4;
 pub global ATTESTED_ID_CAPSULE_SLOT: Field = 5;
+pub global ADDRESS_CAPSULE_SLOT: Field = 6;
 
 // Freshness: device clock may run ahead of the (past) anchor-block timestamp
 pub global CURRENT_DATE_MAX_SKEW: u64 = 3600;

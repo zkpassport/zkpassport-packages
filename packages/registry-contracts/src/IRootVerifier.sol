@@ -28,6 +28,10 @@ interface IVerifierHelper {
     function getProofTimestamp(bytes32[] calldata publicInputs) external view returns (uint256);
     function getNullifierType(bytes32[] calldata publicInputs) external view returns (NullifierType);
     function getVerificationMethod(bytes32[] calldata publicInputs) external view returns (uint256);
+    function getAddressVerificationMethod(uint256 timestamp, bytes calldata committedInputs)
+        external
+        view
+        returns (uint256);
 }
 
 interface IRootVerifier {

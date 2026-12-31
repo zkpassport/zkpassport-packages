@@ -2,6 +2,7 @@
 
 use crate::error::ZkPassportError;
 use crate::platform::{HttpClient, HttpError, HttpRequest, HttpResponse};
+use futures_util::lock::Mutex as AsyncMutex;
 use std::collections::HashMap;
 use std::fs;
 use std::future::Future;
@@ -14,6 +15,11 @@ const DOWNLOAD_TIMEOUT_SECONDS: u32 = 60;
 const SRS_URL: &str = "https://crs.aztec.network/g1.dat";
 const SRS_BYTES_PER_POINT: u64 = 64;
 const SANCTIONS_TREE_FILE_PREFIX: &str = "sanctions_";
+
+// Shared by all `ZkPassport` objects of the app, which use the same cache folder: whoever needs a file that is
+// downloading waits for it
+static SRS_DOWNLOAD: AsyncMutex<()> = AsyncMutex::new(());
+static SANCTIONS_TREE_DOWNLOAD: AsyncMutex<()> = AsyncMutex::new(());
 
 pub(crate) struct Downloads {
     http: Arc<dyn HttpClient>,
@@ -39,6 +45,7 @@ impl Downloads {
     /// The prover's setup file (SRS) for circuits up to `circuit_size`. It never changes, so it
     /// is downloaded once.
     pub async fn srs_file(&self, circuit_size: u32) -> Result<PathBuf, ZkPassportError> {
+        let _downloading = SRS_DOWNLOAD.lock().await;
         // The prover rounds the size up to a power of two and reads one more point
         let point_count = u64::from(circuit_size.next_power_of_two()) + 1;
         let byte_count = point_count * SRS_BYTES_PER_POINT;
@@ -55,12 +62,13 @@ impl Downloads {
         Ok(path)
     }
 
-    /// The sanctions tree with this registry root, as JSON.
-    pub async fn sanctions_tree(&self, chain_id: u64, root: &str) -> Result<Vec<u8>, ZkPassportError> {
+    /// The file with the sanctions tree of this registry root, as JSON.
+    pub async fn sanctions_tree_file(&self, chain_id: u64, root: &str) -> Result<PathBuf, ZkPassportError> {
+        let _downloading = SANCTIONS_TREE_DOWNLOAD.lock().await;
         let root_digits: String = root.trim_start_matches("0x").to_lowercase().chars().take(16).collect();
         let path = self.cache_folder.join(format!("{SANCTIONS_TREE_FILE_PREFIX}{root_digits}.json"));
-        if let Ok(tree) = fs::read(&path) {
-            return Ok(tree);
+        if path.exists() {
+            return Ok(path);
         }
         let url = sanctions_tree_url(chain_id, root).map_err(ZkPassportError::registry)?;
         // A tree is about 36 MB and every registry root has its own, so only the newest is kept
@@ -70,7 +78,11 @@ impl Downloads {
             }
         }
         self.download(get(url), &path).await?;
-        fs::read(&path).map_err(cache_folder_error)
+        Ok(path)
+    }
+
+    pub async fn sanctions_tree(&self, chain_id: u64, root: &str) -> Result<Vec<u8>, ZkPassportError> {
+        fs::read(self.sanctions_tree_file(chain_id, root).await?).map_err(cache_folder_error)
     }
 
     /// Downloads the body of a successful response straight into the file at `path`, and returns its size. Writes

@@ -7,7 +7,7 @@ import {
 import { AsnConvert, AsnSerializer, OctetString } from "@peculiar/asn1-schema"
 import { AlgorithmIdentifier, Certificate } from "@peculiar/asn1-x509"
 import { Binary, SOD, type PassportViewModel } from "@zkpassport/utils"
-import { AttributeSet } from "../cms/asn"
+import { AttributeSet, DataGroupNumber } from "../cms/asn"
 import type { HashAlgorithm } from "../passport-generator"
 import {
   generateSod,
@@ -40,9 +40,13 @@ export type MockPassportOptions = {
   expiryDate?: Date
   documentNumber?: string
   signature?: MockPassportSignature
+  /** A DG11 for the chip to carry and its SOD to hash, such as one with an address; none by default */
+  dg11?: Uint8Array
 }
 
-const DEFAULTS: Required<MockPassportOptions> = {
+type Holder = Required<Omit<MockPassportOptions, "dg11">>
+
+const DEFAULTS: Holder = {
   firstName: "John",
   middleName: "Miller",
   lastName: "Smith",
@@ -106,7 +110,8 @@ const DG1_HEADER = "615B5F1F58"
  * give the same passport. The MRZ's check digits are `_`, and the passport has no photo.
  */
 export function createMockPassport(options: MockPassportOptions = {}): PassportViewModel {
-  const holder = { ...DEFAULTS, ...options }
+  const { dg11, ...holderOptions } = options
+  const holder = { ...DEFAULTS, ...holderOptions }
   const mrz = buildMrz(holder)
   const dg1 = Binary.fromHex(DG1_HEADER).concat(Binary.from(mrz))
 
@@ -116,7 +121,13 @@ export function createMockPassport(options: MockPassportOptions = {}): PassportV
     Binary.fromBase64(dsc.certificate).toUInt8Array(),
     Certificate,
   )
-  const { sod } = generateSod(dg1, [certificate], hashAlgorithm, algorithm)
+  const { sod } = generateSod(
+    dg1,
+    [certificate],
+    hashAlgorithm,
+    algorithm,
+    dg11 ? [{ number: DataGroupNumber.dataGroup11, value: dg11 }] : [],
+  )
 
   const signerInfo = sod.signerInfos[0]
   const signedAttrs = AsnConvert.serialize(new AttributeSet(signerInfo.signedAttrs!.map((a) => a)))
@@ -126,10 +137,10 @@ export function createMockPassport(options: MockPassportOptions = {}): PassportV
   )
 
   const encoded = new Uint8Array(AsnSerializer.serialize(wrapSodInContentInfo(sod)))
-  return buildPassport(holder, mrz, dg1, SOD.fromDER(Binary.from(encoded)))
+  return buildPassport(holder, mrz, dg1, SOD.fromDER(Binary.from(encoded)), dg11)
 }
 
-function buildMrz(holder: Required<MockPassportOptions>) {
+function buildMrz(holder: Holder) {
   const givenNames = [holder.firstName, holder.middleName].filter(Boolean).map(toMrzText)
   const names = `${toMrzText(holder.lastName)}<<${givenNames.join("<")}`
   const nationality = toMrzText(holder.nationality)
@@ -146,10 +157,11 @@ function buildMrz(holder: Required<MockPassportOptions>) {
 }
 
 function buildPassport(
-  holder: Required<MockPassportOptions>,
+  holder: Holder,
   mrz: string,
   dg1: Binary,
   sod: SOD,
+  dg11?: Uint8Array,
 ): PassportViewModel {
   return {
     appVersion: "",
@@ -170,13 +182,13 @@ function buildPassport(
     chipAuthSuccess: false,
     chipAuthFailed: false,
     LDSVersion: "",
-    // Hashes come from the SOD; only DG1 is filled in
+    // Hashes come from the SOD; only DG1 and DG11 are filled in
     dataGroups: Object.entries(sod.encapContentInfo.eContent.dataGroupHashValues.values).map(
       ([key, hash]) => ({
         groupNumber: Number(key),
         name: `DG${key}`,
         hash: hash.toNumberArray(),
-        value: key === "1" ? dg1.toNumberArray() : [],
+        value: key === "1" ? dg1.toNumberArray() : key === "11" ? Array.from(dg11!) : [],
       }),
     ),
     dataGroupsHashAlgorithm: sod.encapContentInfo.eContent.hashAlgorithm,

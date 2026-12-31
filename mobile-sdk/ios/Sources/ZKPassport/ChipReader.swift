@@ -72,10 +72,14 @@ enum ChipReader {
         throw KeyRefused()
     }
 
-    /// A refused key gets the Android popup's warning on the NFC sheet. Nil keeps the reader's own text.
+    /// The NFC sheet's text for a failed read. Nil keeps the reader's own text.
     nonisolated private static func nfcSheetText(for message: NFCViewDisplayMessage) -> String? {
-        guard case .error(let error) = message, case .keyRejected = NFCOutcome.classify(error) else { return nil }
-        return "Details do not match. The chip did not accept the details of your ID."
+        guard case .error(let error) = message else { return nil }
+        switch NFCOutcome.classify(error) {
+        case .keyRejected: return "Details do not match. The chip did not accept the details of your ID."
+        case .terminal(let reason): return reason
+        case .connectionLost, .sessionBusy, .canceled: return nil
+        }
     }
 
     /// Sorts an NFC read failure into what to do next. Moved from the App Clip's ClipFlowView.
@@ -93,7 +97,7 @@ enum ChipReader {
                     // 0x63xx / 0x6982 during authentication = wrong BAC key.
                     // Any other status word is a genuine chip/read fault.
                     if sw1 == 0x63 || (sw1 == 0x69 && sw2 == 0x82) { return .keyRejected }
-                    return .terminal("Couldn't read the passport chip. Please try again.")
+                    return .terminal("Couldn't read the chip of your ID. Please try again.")
                 case .InvalidMRZKey, .InvalidResponseChecksum,
                      .UnableToProtectAPDU, .UnableToUnprotectAPDU, .PACEError:
                     return .keyRejected

@@ -24,7 +24,7 @@ describe("revoked DSCs, end to end on a Sepolia fork", () => {
   beforeAll(async () => {
     testEnv = await startTestEnv()
     certificates = await revokeSigner(testEnv)
-    await testEnv.registerCertificateRoot(certificates)
+    await testEnv.fork.registerCertificateRoot(certificates, testEnv.registry)
   }, 60_000)
 
   afterAll(() => testEnv?.stop())

@@ -48,9 +48,6 @@ internal object ChipReader {
     /** The parts of a read, in the order they run. The photo is read only for a face check. */
     enum class Step { Unlocking, ReadingSecurityData, ReadingDetails, ReadingPhoto }
 
-    /** Status words a chip answers with when it refuses the access key in PACE or BAC. */
-    private val keyRefusedStatusWords = setOf(0x6300, 0x6982, 0x6985)
-
     /** The last PACE step, where the chip checks the key. */
     private const val PACE_KEY_CHECK_STEP = 4
 
@@ -160,15 +157,22 @@ internal object ChipReader {
         if (runCatching { passportService.getInputStream(PassportService.EF_COM, READ_BLOCK_BYTES).read() }.isSuccess) return
         try {
             passportService.doBAC(accessKey)
-        } catch (error: Exception) {
-            // Without a refusal the real error stays, so a lost connection can be tried again
-            val refusal = error.takeIf(::isKeyRefused) ?: paceRefusal ?: throw error
-            throw KeyRefusedException(refusal)
+        } catch (error: CardServiceException) {
+            val refusal = error.takeIf(::isKeyRefusedByBac) ?: paceRefusal
+            if (refusal != null) throw KeyRefusedException(refusal)
+            // Without a status word the connection was lost, so the read can be tried again
+            if (error.sw == CardServiceException.SW_NONE) throw error
+            Log.w(LOG_TAG, "The chip opened with neither PACE nor BAC", error)
+            throw FlowException("Couldn't read the chip of your ID. Please try again.")
         }
     }
 
-    /** A lost connection or a timeout has no status word, so it never counts as a refused key. */
-    private fun isKeyRefused(error: Exception) = error is CardServiceException && error.sw in keyRefusedStatusWords
+    /** A chip refuses a wrong key with 6300, or with 63Cx when it counts the tries left. */
+    private fun isKeyRefused(error: Exception) =
+        error is CardServiceException && (error.sw == 0x6300 || error.sw in 0x63C0..0x63CF)
+
+    /** Some chips refuse a wrong key in BAC with 6982. In PACE it means that the chip cannot run PACE. */
+    private fun isKeyRefusedByBac(error: CardServiceException) = isKeyRefused(error) || error.sw == 0x6982
 
     /** An earlier PACE step can refuse for another reason, such as a chip without PACE for this key. */
     private fun isRefusedByPaceKeyCheck(error: Exception) =

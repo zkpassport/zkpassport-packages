@@ -183,6 +183,8 @@ struct VerificationFlowView: View {
     private var offeredIdTypes: [IdType] { request.offeredIdTypes(cameraReader: cameraReader) }
 
     private func chooseDocument() {
+        // Goes on when the user closes the flow: the files are kept for the next check
+        Task { await request.downloadAhead() }
         let offered = offeredIdTypes
         if offered.contains(.cameraRead) { cameraReader?.prepare() }
         if offered.count == 1 {
