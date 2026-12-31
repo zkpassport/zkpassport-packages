@@ -90,6 +90,7 @@ export async function runHeadlessApp({
     await bridge.sendMessage("done", queryResult)
   } catch (error) {
     if (!(error instanceof SanctionsCheckFailedError)) {
+      bridge.cleanup()
       throw error
     }
     await bridge.sendMessage("error", { error: "Sanctions check failed" })
