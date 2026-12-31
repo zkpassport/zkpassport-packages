@@ -98,7 +98,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -248,6 +250,9 @@ private sealed interface Step {
     data class Failed(val error: Throwable, val scannedId: Document? = null) : Step
 }
 
+/** Goes on when the user closes the flow: the files are kept for the next check. */
+private val downloadsAhead = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
 /** The screens of `Request.start`, one step at a time. */
 @Composable
 private fun VerificationFlow(
@@ -345,6 +350,7 @@ private fun VerificationFlow(
     }
 
     fun scanId() {
+        downloadsAhead.launch { request.downloadAhead() }
         if (IdType.CAMERA_READ in offeredIdTypes) cameraReader?.prepare(context)
         if (offeredIdTypes.size == 1) scan(offeredIdTypes.single()) else step = Step.ChooseIdType
     }

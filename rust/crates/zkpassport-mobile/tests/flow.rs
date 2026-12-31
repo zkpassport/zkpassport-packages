@@ -6,10 +6,12 @@ use ark_ec::{AffineRepr, CurveGroup};
 use ark_ff::PrimeField;
 use ark_serde_compat::babyjubjub;
 use base64::Engine;
+use futures_util::future::join;
 use futures_util::FutureExt;
 use num_bigint::BigUint;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use taceo_oprf_core::ddlog_equality::shamir::{DLogCommitmentsShamir, DLogSessionShamir, DLogShareShamir};
 use taceo_oprf_core::oprf::client::{blind_query, finalize_query};
 use taceo_oprf_core::oprf::{BlindedOprfResponse, BlindingFactor};
@@ -148,6 +150,7 @@ impl HttpClient for FakeServers {
 
     async fn download(&self, request: HttpRequest, path: String) -> Result<u16, HttpError> {
         let response = self.send(request).await?;
+        let_other_work_run().await;
         std::fs::write(path, response.body).unwrap();
         Ok(response.status)
     }
@@ -157,6 +160,19 @@ impl HttpClient for FakeServers {
         let nodes = self.oprf_nodes.clone();
         Arc::new(FakeOprfNode { nodes, url, party_id, session: Mutex::default(), answer: Mutex::default() })
     }
+}
+
+async fn let_other_work_run() {
+    let mut has_waited = false;
+    std::future::poll_fn(|context| {
+        if has_waited {
+            return Poll::Ready(());
+        }
+        has_waited = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await
 }
 
 /// TACEO's three OPRF nodes. Each holds a share of one key, and any two shares make it.
@@ -428,6 +444,41 @@ fn fast_mode_proves_each_circuit_on_the_phone() {
 
     assert_eq!(phone.prover.set_ups.lock().unwrap().len(), 1, "the prover is set up once");
     assert_eq!(phone.requests_to("/by-hash/").len(), 4, "circuit files are downloaded once");
+    assert_eq!(phone.requests_to("crs.aztec.network").len(), 1);
+}
+
+#[test]
+fn files_downloaded_ahead_are_not_downloaded_again_for_the_proof() {
+    let phone = Phone::new(Setup { first_run: true, ..Default::default() });
+    let request = phone.request(Query { sanctions: true, ..Default::default() }, None);
+
+    futures_executor::block_on(request.download_ahead());
+    assert!(phone.prover.set_ups.lock().unwrap().is_empty(), "the setup file is not loaded into memory yet");
+    phone.prove(&request, test_passport(), None).unwrap();
+
+    for file in ["crs.aztec.network", "certificates.zkpassport.id", "/by-version/", "sanctions.zkpassport.id"] {
+        assert_eq!(phone.requests_to(file).len(), 1, "{file}");
+    }
+}
+
+#[test]
+fn a_proof_waits_for_a_file_that_an_earlier_check_is_downloading() {
+    let mut phone = Phone::new(Setup { first_run: true, ..Default::default() });
+    let earlier_check = phone.request(age_18_or_older(), None);
+    phone.zk_passport = ZkPassport::new(
+        "client.example".into(),
+        phone.servers.clone(),
+        phone.prover.clone(),
+        phone.cache_folder.path().to_string_lossy().into_owned(),
+    );
+    let new_check = phone.request(age_18_or_older(), None);
+
+    let (_, result) = futures_executor::block_on(join(
+        earlier_check.download_ahead(),
+        new_check.prove(test_passport(), None, phone.steps.clone()),
+    ));
+
+    assert!(result.is_ok());
     assert_eq!(phone.requests_to("crs.aztec.network").len(), 1);
 }
 
@@ -817,10 +868,13 @@ fn a_check_closed_while_the_oprf_nodes_answer_closes_their_websockets() {
     let request = phone.zk_passport.create_request(query, salted_service(), None, None, None).unwrap();
 
     // As Kotlin does when the user closes the check: the proof is dropped where it waits
-    let proof = request.prove(test_passport(), Some(app_attest_face_scan()), phone.steps.clone());
-    assert!(proof.now_or_never().is_none());
+    let mut proof = request.prove(test_passport(), Some(app_attest_face_scan()), phone.steps.clone()).boxed_local();
+    // The proof first waits when another test is downloading the prover's setup file
+    while phone.servers.oprf_nodes.requests.lock().unwrap().len() < 3 {
+        assert!((&mut proof).now_or_never().is_none());
+    }
+    drop(proof);
 
-    assert_eq!(phone.servers.oprf_nodes.requests.lock().unwrap().len(), 3);
     assert_eq!(*phone.servers.oprf_nodes.disconnects.lock().unwrap(), 3);
 }
 

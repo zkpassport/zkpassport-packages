@@ -176,6 +176,13 @@ impl Request {
         flow::check_requirements(self, &id)
     }
 
+    /// Downloads what `prove` needs, such as the prover's setup file (64 MB on iOS, 128 MB on Android, once). Call it
+    /// when the user accepts the request, so that the files arrive during the ID scan.
+    pub async fn download_ahead(&self) {
+        let chain_id = registry_chain_id(self.bound_chain_id, self.dev_mode, false);
+        flow::download_ahead(&self.platform, chain_id, self.wire_query.get("sanctions").is_some()).await;
+    }
+
     /// Makes the proofs. Run it off the main thread: building the inputs keeps the CPU busy.
     pub async fn prove(
         &self,
