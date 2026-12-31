@@ -260,8 +260,24 @@ export function stringToAsciiStringArray(str: string): string[] {
   return asciiStringArray.map((b) => `0x${b.toString(16)}`)
 }
 
+/**
+ * The Starknet networks a proof can be bound to. Their chain IDs are ASCII strings ("SN_MAIN" and
+ * "SN_SEPOLIA") read as big-endian integers, too large for a JS number. Starknet has no registry of
+ * its own yet, so the roots are read from the registry of `registryChain`.
+ */
+export const STARKNET_CHAINS = {
+  starknet: { chainId: 0x534e5f4d41494en, registryChain: "ethereum" },
+  starknet_sepolia: { chainId: 0x534e5f5345504f4c4941n, registryChain: "ethereum_sepolia" },
+} as const
+
+type StarknetChain = keyof typeof STARKNET_CHAINS
+
+export function isStarknetChain(chain: SupportedChain): chain is StarknetChain {
+  return chain in STARKNET_CHAINS
+}
+
 /** The ID each supported chain is bound to a proof by */
-export const CHAIN_IDS: Record<SupportedChain, number> = {
+export const CHAIN_IDS: Record<Exclude<SupportedChain, StarknetChain>, number> = {
   // Mainnets
   ethereum: 1,
   base: 8453,
@@ -276,7 +292,7 @@ export const CHAIN_IDS: Record<SupportedChain, number> = {
 }
 
 export function getIdFromChain(chain: SupportedChain): number {
-  if (!CHAIN_IDS[chain]) {
+  if (isStarknetChain(chain) || !CHAIN_IDS[chain]) {
     throw new Error(`Unsupported chain: ${chain}`)
   }
   return CHAIN_IDS[chain]
@@ -284,7 +300,7 @@ export function getIdFromChain(chain: SupportedChain): number {
 
 export function getChainFromId(chainId: number): SupportedChain {
   for (const chain in CHAIN_IDS) {
-    if (CHAIN_IDS[chain as SupportedChain] === chainId) {
+    if (CHAIN_IDS[chain as keyof typeof CHAIN_IDS] === chainId) {
       return chain as SupportedChain
     }
   }
@@ -295,10 +311,13 @@ export function getChainFromId(chainId: number): SupportedChain {
  * Get the chain for a query
  * @param query - The query
  * @param devMode - Whether the query's request is in dev mode
- * @returns The bound chain, else Ethereum Sepolia in dev mode and Ethereum otherwise
+ * @returns The bound chain (for a Starknet network, the chain its registry roots are read from),
+ * else Ethereum Sepolia in dev mode and Ethereum otherwise
  */
 export function getChainFromQuery(query: Query, devMode: boolean): SupportedChain {
-  return query.bind?.chain ?? (devMode ? "ethereum_sepolia" : "ethereum")
+  const chain = query.bind?.chain
+  if (chain && isStarknetChain(chain)) return STARKNET_CHAINS[chain].registryChain
+  return chain ?? (devMode ? "ethereum_sepolia" : "ethereum")
 }
 
 export function getChainDisplayName(chain: SupportedChain): string {

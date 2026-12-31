@@ -7,7 +7,7 @@
 //! salted values) and the common tail (scopes / nullifier_secret / oprf_proof).
 //! Without a salted unique identifier, `nullifier_secret` = 0 with the zero proof.
 
-use crate::network::chain_id;
+use crate::network::chain_id_bytes;
 use crate::bytes::right_pad_with_zeros;
 use crate::commitments::{
     calculate_private_nullifier, hash_salt_dg1_dg2_hash_private_nullifier, normalize_dg2_hash,
@@ -595,8 +595,7 @@ pub fn format_bound_data(b: &BoundData) -> Result<Vec<u8>, String> {
         out.extend_from_slice(&bytes);
     }
     if let Some(chain) = &b.chain {
-        // The id's big-endian bytes without leading zeros, as TS gets from its hex string
-        let bytes: Vec<u8> = chain_id(chain)?.to_be_bytes().into_iter().skip_while(|&x| x == 0).collect();
+        let bytes = chain_id_bytes(chain)?;
         out.push(2);
         out.extend_from_slice(&[0, bytes.len() as u8]);
         out.extend_from_slice(&bytes);
@@ -769,6 +768,28 @@ mod tests {
         assert_eq!(
             bound_to("aztec"),
             [user_address_entry, vec![2, 0, 4, 0x7b, 0x6e, 0xd2, 0x98]].concat()
+        );
+    }
+
+    #[test]
+    fn bound_data_writes_a_starknet_networks_name_as_its_chain_id() {
+        let bound_to = |chain: &str, custom_data: Option<&str>| {
+            format_bound_data(&BoundData {
+                user_address: Some(format!("0x{}", "ab".repeat(32))),
+                chain: Some(chain.into()),
+                custom_data: custom_data.map(String::from),
+            })
+            .unwrap()
+        };
+        let user_address_entry = [vec![1, 0, 32], vec![0xab; 32]].concat();
+
+        assert_eq!(
+            bound_to("starknet", None),
+            [&user_address_entry, [2, 0, 7].as_slice(), b"SN_MAIN"].concat()
+        );
+        assert_eq!(
+            bound_to("starknet_sepolia", Some("order-42")),
+            [&user_address_entry, [2, 0, 10].as_slice(), b"SN_SEPOLIA", &[3, 0, 8], b"order-42"].concat()
         );
     }
 

@@ -3,6 +3,7 @@ import {
   getChainFromId,
   getChainFromQuery,
   getIdFromChain,
+  STARKNET_CHAINS,
   normaliseHash,
   packBeBitsIntoField,
   packBeBytesIntoFields,
@@ -150,6 +151,8 @@ describe("Utils", () => {
     expect(getChainDisplayName("aztec")).toBe("Aztec")
     expect(getChainDisplayName("ethereum_sepolia")).toBe("Ethereum Sepolia")
     expect(getChainDisplayName("aztec_testnet")).toBe("Aztec Testnet")
+    expect(getChainDisplayName("starknet")).toBe("Starknet")
+    expect(getChainDisplayName("starknet_sepolia")).toBe("Starknet Sepolia")
     expect(getChainDisplayName("local")).toBe("Local")
   })
 
@@ -170,6 +173,27 @@ describe("Utils", () => {
     expect(getChainFromQuery(unboundQuery, false)).toBe("ethereum")
     expect(getChainFromQuery(queryBoundWithoutChain, true)).toBe("ethereum_sepolia")
     expect(getChainFromQuery(queryBoundWithoutChain, false)).toBe("ethereum")
+  })
+
+  test("getChainFromQuery should read a Starknet network's roots from Ethereum in any mode", () => {
+    for (const devMode of [false, true]) {
+      expect(getChainFromQuery({ bind: { chain: "starknet" } }, devMode)).toBe("ethereum")
+      expect(getChainFromQuery({ bind: { chain: "starknet_sepolia" } }, devMode)).toBe(
+        "ethereum_sepolia",
+      )
+    }
+  })
+
+  test("a Starknet network's chain id is its name in ASCII", () => {
+    const ascii = (id: bigint) => Buffer.from(id.toString(16), "hex").toString("ascii")
+
+    expect(ascii(STARKNET_CHAINS.starknet.chainId)).toBe("SN_MAIN")
+    expect(ascii(STARKNET_CHAINS.starknet_sepolia.chainId)).toBe("SN_SEPOLIA")
+  })
+
+  test("getIdFromChain should throw for a Starknet network, whose id is not a safe number", () => {
+    expect(() => getIdFromChain("starknet")).toThrow("Unsupported chain: starknet")
+    expect(() => getIdFromChain("starknet_sepolia")).toThrow("Unsupported chain: starknet_sepolia")
   })
 })
 

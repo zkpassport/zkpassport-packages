@@ -142,6 +142,40 @@
       "commitment": "0x2cd32cda22a96a1553abdf79c0719ed6466eb38d9d69c882779fa8f921a27b07"
     },
     {
+      "name": "bind_user_address_starknet",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "starknet",
+        "chainId": "0x534e5f4d41494e",
+        "maxLength": 509
+      },
+      "commitment": "0x174db18b42141d1dc601f3fd7934a4a4f892a3f1f6cea6a94f82c6ea2a3407ab"
+    },
+    {
+      "name": "bind_user_address_starknet_sepolia",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "starknet_sepolia",
+        "chainId": "0x534e5f5345504f4c4941",
+        "maxLength": 509
+      },
+      "commitment": "0x228856936a2020d11addb8c8779686be03cdbe089459826d144b70c30d1580ba"
+    },
+    {
+      "name": "bind_user_address_custom_data_starknet_sepolia",
+      "proofType": "bind",
+      "params": {
+        "userAddress": "0x1122334455667788990011223344556677889900112233445566778899001122",
+        "chain": "starknet_sepolia",
+        "chainId": "0x534e5f5345504f4c4941",
+        "customData": "order-42",
+        "maxLength": 509
+      },
+      "commitment": "0x25b8f4ca1da3013d8c20e89d8e41d3950fc8a07525ec372abd3ab55b0ea3e982"
+    },
+    {
       "name": "nationality_in_fra_deu_ita",
       "proofType": "nationality_inclusion",
       "params": { "countries": ["FRA", "DEU", "ITA"] },

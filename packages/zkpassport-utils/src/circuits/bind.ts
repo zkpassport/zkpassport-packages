@@ -1,10 +1,12 @@
 import {
   getIdFromChain,
+  isStarknetChain,
   leftPadArrayWithZeros,
   numberToBytesBE,
   packBeBytesIntoField,
   packBeBytesIntoFields,
   rightPadArrayWithZeros,
+  STARKNET_CHAINS,
 } from "../utils"
 import { BindCommittedInputs, BoundData } from "../types"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
@@ -37,7 +39,9 @@ export function formatBoundData(boundData: BoundData): number[] {
     ]
   }
   if (boundData.chain) {
-    const chainId = getIdFromChain(boundData.chain)
+    const chainId = isStarknetChain(boundData.chain)
+      ? STARKNET_CHAINS[boundData.chain].chainId
+      : getIdFromChain(boundData.chain)
     const chainIdBytes = Binary.fromHex(chainId.toString(16)).toNumberArray()
     data = [...data, BoundDataIdentifier.CHAIN_ID, ...[0, chainIdBytes.length], ...chainIdBytes]
   }

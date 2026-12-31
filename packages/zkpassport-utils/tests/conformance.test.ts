@@ -6,7 +6,7 @@ import vectors from "../conformance/vectors.json"
 import { ProofType } from "../src/circuits"
 import { getAgeParameterCommitment } from "../src/circuits/age"
 import { formatBoundData, getBindParameterCommitment } from "../src/circuits/bind"
-import { getIdFromChain } from "../src/utils"
+import { getIdFromChain, STARKNET_CHAINS } from "../src/utils"
 import { getCountryParameterCommitment } from "../src/circuits/country"
 import { getDateParameterCommitment } from "../src/circuits/date"
 import { getDiscloseParameterCommitment } from "../src/circuits/disclose"
@@ -26,7 +26,7 @@ describe("Conformance vectors", () => {
       "age",
       "attested_id",
       "attested_id",
-      ...Array<string>(11).fill("bind"),
+      ...Array<string>(14).fill("bind"),
       "birthdate",
       "disclose",
       "expiry_date",
@@ -95,6 +95,25 @@ describe("Conformance vectors", () => {
     const data = formatBoundData({
       user_address: params.userAddress,
       chain: params.chain,
+      custom_data: params.customData,
+    })
+    const result = await getBindParameterCommitment(data, params.maxLength)
+    expect(hex(result)).toEqual(commitment)
+  })
+
+  // Starknet chain ids, written in 7 and 10 bytes. Too large for a JSON number, so in hex.
+  test.each([
+    ["bind_user_address_starknet", "starknet"],
+    ["bind_user_address_starknet_sepolia", "starknet_sepolia"],
+    ["bind_user_address_custom_data_starknet_sepolia", "starknet_sepolia"],
+  ] as const)("%s", async (name, chain) => {
+    const { params, commitment } = byName[name]
+    expect(params.chain).toEqual(chain)
+    expect(STARKNET_CHAINS[chain].chainId).toEqual(BigInt(params.chainId))
+
+    const data = formatBoundData({
+      user_address: params.userAddress,
+      chain,
       custom_data: params.customData,
     })
     const result = await getBindParameterCommitment(data, params.maxLength)
