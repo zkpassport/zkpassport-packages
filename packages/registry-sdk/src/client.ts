@@ -143,7 +143,7 @@ export class RegistryClient {
     this.sanctionsTreeUrlGenerator = sanctionsTreeUrlGenerator || SANCTIONS_TREE_URL_TEMPLATE
     this.attestationRevocationLeavesUrlGenerator =
       attestationRevocationLeavesUrlGenerator || ATTESTATION_REVOCATION_LEAVES_URL_TEMPLATE
-    this.retryCount = retryCount || DEFAULT_RETRY_COUNT
+    this.retryCount = retryCount ?? DEFAULT_RETRY_COUNT
     this.rpcTimeoutMs = rpcTimeoutMs || DEFAULT_RPC_TIMEOUT_MS
     this.fallbackRpcTimeoutMs = fallbackRpcTimeoutMs || DEFAULT_FALLBACK_RPC_TIMEOUT_MS
     this.aztecRegistry = isAztec
