@@ -78,6 +78,7 @@ function isDocument(v: unknown): boolean {
     isOptional(v.uniqueIdentifier, isBoolean) &&
     isOptional(v.deprecated, isBoolean) &&
     isOptional(v.available, isBoolean) &&
+    isOptional(v.chipVerifiable, isBoolean) &&
     isOptional(v.regulaId, isNumber)
   )
 }
